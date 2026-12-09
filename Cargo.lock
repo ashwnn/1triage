@@ -1751,12 +1751,14 @@ name = "triage-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "chrono",
  "clap",
  "reqwest",
  "serde",
  "serde_json",
+ "serde_yaml",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1764,6 +1766,7 @@ dependencies = [
  "triage-ingest",
  "triage-providers",
  "triage-server",
+ "triage-sinks",
 ]
 
 [[package]]

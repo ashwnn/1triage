@@ -1,0 +1,533 @@
+//! Runtime configuration loading for `1triage serve --config`.
+//!
+//! The supported schema is the implemented subset documented in
+//! `docs/configuration.md`: server/storage/auth, decision-provider adapters
+//! and fallback routing, sinks, outbox workers, policy selection, and shadow
+//! mode. Unknown keys are ignored so deployments can share a forward-compatible
+//! configuration file, but enabled adapters/sinks with unsupported types are
+/// startup errors rather than silent no-ops.
+use anyhow::{anyhow, Context, Result};
+use serde_json::Value as JsonValue;
+use serde_yaml::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use triage_core::{DecisionRequest, DecisionResponse};
+use triage_providers::{
+    AzureOpenAiAuth, AzureOpenAiConfig, AzureOpenAiProvider, DecisionProvider, FoundryAuth,
+    FoundryConfig, FoundryProvider, LocalConfig, LocalProvider, LocalWireFormat, MockProvider,
+    OpenRouterConfig, OpenRouterProvider, ProviderCapabilities, Router,
+};
+use triage_sinks::{GenericWebhookConfig, GenericWebhookSink, GrokConfig, GrokSink, Sink};
+
+/// Loaded runtime configuration.
+#[derive(Clone)]
+pub struct RuntimeConfig {
+    /// Bind address.
+    pub listen: String,
+    /// Public base URL.
+    public_base_url: String,
+    /// SQLite database path.
+    pub database: PathBuf,
+    /// Default tenant used for bootstrap keys.
+    pub default_tenant: String,
+    /// Enforce mode (false means shadow).
+    pub enforce: bool,
+    /// Authentication requirement.
+    pub require_auth: bool,
+    /// Bootstrap API keys to create in storage.
+    pub bootstrap_keys: Vec<BootstrapKey>,
+    /// Inline policy YAML when configured.
+    pub inline_policy_yaml: Option<String>,
+    /// Provider routing plan.
+    pub provider: Arc<dyn DecisionProvider>,
+    /// Configured delivery sinks by logical name.
+    pub sinks: BTreeMap<String, Arc<dyn Sink>>,
+    /// Number of outbox workers.
+    pub worker_count: usize,
+    /// Worker idle poll interval.
+    pub poll_interval: Duration,
+}
+
+impl RuntimeConfig {
+    /// Public base URL.
+    pub fn public_base_url(&self) -> &str {
+        &self.public_base_url
+    }
+}
+
+/// Bootstrap key loaded into the tenant-key store at startup.
+#[derive(Debug, Clone)]
+pub struct BootstrapKey {
+    /// Tenant id.
+    pub tenant_id: String,
+    /// Plaintext startup secret. It is never logged.
+    pub token: String,
+    /// API scopes.
+    pub scopes: Vec<String>,
+    /// Operator label.
+    pub label: String,
+}
+
+/// Load and interpolate a YAML configuration file.
+pub fn load(path: &Path) -> Result<RuntimeConfig> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    let mut yaml: Value =
+        serde_yaml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    interpolate_env(&mut yaml);
+
+    let server = yaml.get("server").cloned().unwrap_or(Value::Null);
+    let service = yaml.get("service").cloned().unwrap_or(Value::Null);
+    let listen = string_at(&server, "bind")
+        .or_else(|| string_at(&service, "bind"))
+        .unwrap_or_else(|| "127.0.0.1:8080".into());
+    let public_base_url = string_at(&server, "public_base_url")
+        .or_else(|| string_at(&service, "public_base_url"))
+        .unwrap_or_else(|| format!("http://{listen}"));
+
+    let database = string_path(&yaml, &["storage", "sqlite", "path"])
+        .or_else(|| string_path(&yaml, &["database", "path"]))
+        .or_else(|| {
+            string_path(&yaml, &["database", "url"]).map(|url| {
+                url.strip_prefix("sqlite://")
+                    .unwrap_or(&url)
+                    .trim_start_matches('/')
+                    .to_string()
+            })
+        })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("1triage.db"));
+
+    let default_tenant =
+        string_path(&yaml, &["tenancy", "default_tenant"]).unwrap_or_else(|| "default".into());
+    let mode = string_path(&yaml, &["mode"])
+        .or_else(|| string_path(&yaml, &["policy", "mode"]))
+        .unwrap_or_else(|| "shadow".into());
+    let enforce = matches!(mode.as_str(), "enforce" | "enforced" | "live");
+    let require_auth = bool_path(&yaml, &["auth", "required"]).unwrap_or(true);
+
+    let mut bootstrap_keys = Vec::new();
+    if let Some(token) = string_path(&yaml, &["auth", "admin", "token"]).filter(|v| !v.is_empty()) {
+        bootstrap_keys.push(BootstrapKey {
+            tenant_id: default_tenant.clone(),
+            token,
+            scopes: vec!["admin".into()],
+            label: "config-admin".into(),
+        });
+    }
+    if let Some(sources) = mapping_path(&yaml, &["auth", "ingest", "sources"]) {
+        for (name, value) in sources {
+            let tenant = string_at(value, "tenant_id").unwrap_or_else(|| default_tenant.clone());
+            if let Some(token) = string_at(value, "token").filter(|v| !v.is_empty()) {
+                bootstrap_keys.push(BootstrapKey {
+                    tenant_id: tenant,
+                    token,
+                    scopes: vec!["ingest".into()],
+                    label: format!("config-ingest-{}", yaml_key(name)),
+                });
+            }
+        }
+    }
+    if let Some(keys) = sequence_path(&yaml, &["auth", "mcp", "api_keys"]) {
+        for (index, value) in keys.iter().enumerate() {
+            let tenant = string_at(value, "tenant_id").unwrap_or_else(|| default_tenant.clone());
+            if let Some(token) = string_at(value, "value")
+                .or_else(|| string_at(value, "token"))
+                .filter(|v| !v.is_empty())
+            {
+                let mut scopes = vec!["mcp".into(), "read".into()];
+                if let Some(configured) = value.get("scopes").and_then(Value::as_sequence) {
+                    scopes.extend(
+                        configured
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string),
+                    );
+                }
+                scopes.sort();
+                scopes.dedup();
+                let label =
+                    string_at(value, "name").unwrap_or_else(|| format!("config-mcp-{index}"));
+                bootstrap_keys.push(BootstrapKey {
+                    tenant_id: tenant,
+                    token,
+                    scopes,
+                    label,
+                });
+            }
+        }
+    }
+
+    let provider = build_provider(&yaml)?;
+    let sinks = build_sinks(&yaml)?;
+    let worker_count = usize_path(&yaml, &["outbox", "worker_count"])
+        .unwrap_or(1)
+        .max(1);
+    let poll_interval =
+        duration_path(&yaml, &["outbox", "poll_interval"]).unwrap_or(Duration::from_millis(500));
+
+    let inline_policy_yaml = yaml.get("policy").and_then(|policy| {
+        let mut engine = serde_yaml::Mapping::new();
+        for key in ["shadow_mode", "default_action", "policies"] {
+            if let Some(value) = policy.get(key) {
+                engine.insert(Value::String(key.into()), value.clone());
+            }
+        }
+        if engine.is_empty() {
+            None
+        } else {
+            if !engine.contains_key(Value::String("shadow_mode".into())) {
+                engine.insert(Value::String("shadow_mode".into()), Value::Bool(!enforce));
+            }
+            serde_yaml::to_string(&Value::Mapping(engine)).ok()
+        }
+    });
+
+    Ok(RuntimeConfig {
+        listen,
+        public_base_url,
+        database,
+        default_tenant,
+        enforce,
+        require_auth,
+        bootstrap_keys,
+        inline_policy_yaml,
+        provider,
+        sinks,
+        worker_count,
+        poll_interval,
+    })
+}
+
+fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
+    let adapters_value = mapping_path(root, &["providers", "adapters"])
+        .ok_or_else(|| anyhow!("configuration missing providers.adapters"))?;
+    let mut adapters = BTreeMap::new();
+    for (name, config) in adapters_value {
+        if !bool_at(config, "enabled").unwrap_or(true) {
+            continue;
+        }
+        let name = yaml_key(name);
+        let provider =
+            build_adapter(&name, config).with_context(|| format!("provider adapter {name}"))?;
+        adapters.insert(name, provider);
+    }
+    if adapters.is_empty() {
+        return Err(anyhow!("no enabled decision provider adapters"));
+    }
+    let default = string_path(root, &["providers", "routing", "default"])
+        .or_else(|| adapters.keys().next().cloned())
+        .unwrap();
+    let default_provider = adapters.get(&default).cloned().ok_or_else(|| {
+        anyhow!("providers.routing.default `{default}` is not an enabled adapter")
+    })?;
+    let mut chain = vec![default_provider.clone()];
+    if let Some(items) = sequence_path(root, &["providers", "routing", "fallback_chain"]) {
+        for item in items.iter().filter_map(Value::as_str) {
+            if item == default {
+                continue;
+            }
+            let provider = adapters
+                .get(item)
+                .cloned()
+                .ok_or_else(|| anyhow!("fallback provider `{item}` is not an enabled adapter"))?;
+            chain.push(provider);
+        }
+    }
+    let capabilities = default_provider.capabilities();
+    let router = if chain.len() == 1 {
+        Router::Single(chain.remove(0))
+    } else {
+        Router::Fallback(chain)
+    };
+    Ok(Arc::new(RouterProvider {
+        router,
+        capabilities,
+    }))
+}
+
+fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>> {
+    let kind = string_at(config, "type").unwrap_or_else(|| "mock".into());
+    let timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(4));
+    match kind.as_str() {
+        "mock" => {
+            let model = string_at(config, "model").unwrap_or_else(|| format!("{name}-model"));
+            Ok(Arc::new(MockProvider::new(model)))
+        }
+        "local" => {
+            let endpoint = required_string(config, "endpoint")?;
+            let model = required_string(config, "model")?;
+            let mut local = LocalConfig::new(endpoint, model);
+            local.timeout = timeout;
+            local.calibrated = bool_at(config, "calibrated").unwrap_or(false);
+            local.wire_format = match string_at(config, "wire_format").as_deref() {
+                Some("systemone") => LocalWireFormat::SystemOne,
+                _ => LocalWireFormat::Canonical,
+            };
+            local.auth_token = auth_token(config).map(triage_providers::SecretString::new);
+            Ok(Arc::new(LocalProvider::new(local)?))
+        }
+        "openrouter" => {
+            let model = required_string(config, "model")?;
+            let mut openrouter = OpenRouterConfig::new(model);
+            openrouter.base_url =
+                string_at(config, "base_url").unwrap_or_else(|| "https://openrouter.ai".into());
+            openrouter.timeout = timeout;
+            openrouter.api_key = string_at(config, "api_key")
+                .or_else(|| auth_token(config))
+                .map(triage_providers::SecretString::new);
+            Ok(Arc::new(OpenRouterProvider::new(openrouter)?))
+        }
+        "foundry" => {
+            let endpoint = required_string(config, "endpoint")?;
+            let model = required_string(config, "model")?;
+            let mut foundry = FoundryConfig::new(endpoint, model);
+            foundry.timeout = timeout;
+            foundry.auth = foundry_auth(config)?;
+            Ok(Arc::new(FoundryProvider::new(foundry)?))
+        }
+        "azure_openai" | "azure" => {
+            let endpoint = required_string(config, "endpoint")?;
+            let model = required_string(config, "model")?;
+            let mut azure = AzureOpenAiConfig::new(endpoint, model);
+            azure.timeout = timeout;
+            azure.auth = azure_auth(config)?;
+            Ok(Arc::new(AzureOpenAiProvider::new(azure)?))
+        }
+        other => Err(anyhow!("unsupported enabled provider type `{other}`")),
+    }
+}
+
+fn foundry_auth(config: &Value) -> Result<Option<FoundryAuth>> {
+    if let Some(key) =
+        string_path(config, &["auth", "api_key"]).or_else(|| string_at(config, "api_key"))
+    {
+        return Ok(Some(FoundryAuth::ApiKey(
+            triage_providers::SecretString::new(key),
+        )));
+    }
+    if let Some(token) = auth_token(config) {
+        return Ok(Some(FoundryAuth::BearerToken(
+            triage_providers::SecretString::new(token),
+        )));
+    }
+    Ok(None)
+}
+
+fn azure_auth(config: &Value) -> Result<Option<AzureOpenAiAuth>> {
+    if let Some(key) =
+        string_path(config, &["auth", "api_key"]).or_else(|| string_at(config, "api_key"))
+    {
+        return Ok(Some(AzureOpenAiAuth::ApiKey(
+            triage_providers::SecretString::new(key),
+        )));
+    }
+    if let Some(token) = auth_token(config) {
+        return Ok(Some(AzureOpenAiAuth::BearerToken(
+            triage_providers::SecretString::new(token),
+        )));
+    }
+    Ok(None)
+}
+
+fn build_sinks(root: &Value) -> Result<BTreeMap<String, Arc<dyn Sink>>> {
+    let mut sinks = BTreeMap::new();
+    let Some(mapping) = mapping_path(root, &["sinks"]) else {
+        return Ok(sinks);
+    };
+    for (name, config) in mapping {
+        if !bool_at(config, "enabled").unwrap_or(true) {
+            continue;
+        }
+        let name = yaml_key(name);
+        let kind = string_at(config, "type").ok_or_else(|| anyhow!("sink {name} missing type"))?;
+        let timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(10));
+        match kind.as_str() {
+            "grok" => {
+                let url = string_at(config, "webhook_url")
+                    .or_else(|| string_at(config, "url"))
+                    .ok_or_else(|| anyhow!("grok sink {name} missing webhook_url"))?;
+                let key = string_at(config, "webhook_key")
+                    .or_else(|| string_at(config, "key"))
+                    .ok_or_else(|| anyhow!("grok sink {name} missing webhook_key"))?;
+                let mut grok = GrokConfig::new(url, key)
+                    .with_name(name.clone())
+                    .with_timeout(timeout);
+                if let Some(cap) = usize_at(config, "max_payload_bytes") {
+                    grok = grok.with_max_payload_bytes(cap);
+                }
+                sinks.insert(
+                    name.clone(),
+                    Arc::new(GrokSink::with_config(grok)?) as Arc<dyn Sink>,
+                );
+            }
+            "generic_webhook" | "webhook" => {
+                let url = string_at(config, "url")
+                    .or_else(|| string_at(config, "webhook_url"))
+                    .ok_or_else(|| anyhow!("generic webhook sink {name} missing url"))?;
+                let mut generic = GenericWebhookConfig::new(url)
+                    .with_name(name.clone())
+                    .with_timeout(timeout);
+                if let Some(secret) = string_at(config, "hmac_secret") {
+                    generic = generic.with_hmac_secret(secret);
+                }
+                if let Some(token) = string_at(config, "bearer_token") {
+                    generic = generic.with_bearer_token(token);
+                }
+                if let Some(cap) = usize_at(config, "max_payload_bytes") {
+                    generic = generic.with_max_payload_bytes(cap);
+                }
+                sinks.insert(
+                    name.clone(),
+                    Arc::new(GenericWebhookSink::with_config(generic)?) as Arc<dyn Sink>,
+                );
+            }
+            other => {
+                return Err(anyhow!(
+                    "unsupported enabled sink type `{other}` for {name}"
+                ))
+            }
+        }
+    }
+    Ok(sinks)
+}
+
+struct RouterProvider {
+    router: Router,
+    capabilities: ProviderCapabilities,
+}
+
+#[async_trait::async_trait]
+impl DecisionProvider for RouterProvider {
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.capabilities.clone()
+    }
+
+    async fn decide(
+        &self,
+        request: &DecisionRequest,
+    ) -> std::result::Result<DecisionResponse, triage_providers::ProviderError> {
+        Ok(self.router.decide(request).await?.response)
+    }
+}
+
+fn interpolate_env(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = expand_env(text),
+        Value::Sequence(items) => items.iter_mut().for_each(interpolate_env),
+        Value::Mapping(map) => map.values_mut().for_each(interpolate_env),
+        _ => {}
+    }
+}
+
+fn expand_env(input: &str) -> String {
+    let mut out = String::new();
+    let mut rest = input;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let expr = &after[..end];
+        let (name, default) = expr.split_once(":-").unwrap_or((expr, ""));
+        out.push_str(&std::env::var(name).unwrap_or_else(|_| default.to_string()));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn yaml_key(value: &Value) -> String {
+    value
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{value:?}"))
+}
+
+fn get_path<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut current = value;
+    for part in path {
+        current = current.get(*part)?;
+    }
+    Some(current)
+}
+
+fn string_path(value: &Value, path: &[&str]) -> Option<String> {
+    get_path(value, path)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+fn bool_path(value: &Value, path: &[&str]) -> Option<bool> {
+    get_path(value, path).and_then(Value::as_bool)
+}
+fn usize_path(value: &Value, path: &[&str]) -> Option<usize> {
+    get_path(value, path)
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+}
+fn mapping_path<'a>(value: &'a Value, path: &[&str]) -> Option<&'a serde_yaml::Mapping> {
+    get_path(value, path).and_then(Value::as_mapping)
+}
+fn sequence_path<'a>(value: &'a Value, path: &[&str]) -> Option<&'a serde_yaml::Sequence> {
+    get_path(value, path).and_then(Value::as_sequence)
+}
+fn string_at(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+fn bool_at(value: &Value, key: &str) -> Option<bool> {
+    value.get(key).and_then(Value::as_bool)
+}
+fn usize_at(value: &Value, key: &str) -> Option<usize> {
+    value.get(key).and_then(Value::as_u64).map(|v| v as usize)
+}
+fn required_string(value: &Value, key: &str) -> Result<String> {
+    string_at(value, key)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| anyhow!("missing required `{key}`"))
+}
+fn auth_token(value: &Value) -> Option<String> {
+    string_path(value, &["auth", "token"])
+        .or_else(|| string_path(value, &["auth", "bearer_token"]))
+        .or_else(|| string_at(value, "token"))
+        .or_else(|| string_at(value, "bearer_token"))
+        .filter(|v| !v.is_empty())
+}
+
+fn duration_at(value: &Value, key: &str) -> Option<Duration> {
+    value.get(key).and_then(duration_value)
+}
+fn duration_path(value: &Value, path: &[&str]) -> Option<Duration> {
+    get_path(value, path).and_then(duration_value)
+}
+fn duration_value(value: &Value) -> Option<Duration> {
+    if let Some(ms) = value.as_u64() {
+        return Some(Duration::from_millis(ms));
+    }
+    let text = value.as_str()?;
+    let split = text
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let number: u64 = text[..split].trim().parse().ok()?;
+    match text[split..].trim() {
+        "ms" => Some(Duration::from_millis(number)),
+        "s" => Some(Duration::from_secs(number)),
+        "m" => Some(Duration::from_secs(number * 60)),
+        "h" => Some(Duration::from_secs(number * 3600)),
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn json_type_name(value: &JsonValue) -> &'static str {
+    match value {
+        JsonValue::Null => "null",
+        JsonValue::Bool(_) => "bool",
+        JsonValue::Number(_) => "number",
+        JsonValue::String(_) => "string",
+        JsonValue::Array(_) => "array",
+        JsonValue::Object(_) => "object",
+    }
+}

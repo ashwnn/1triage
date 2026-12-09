@@ -56,6 +56,12 @@ impl StandardPipeline {
         })
     }
 
+    /// Explicitly select shadow/enforce mode for the packaged policy.
+    pub fn with_shadow_mode(mut self, shadow_mode: bool) -> Self {
+        self.policy = self.policy.with_shadow_mode(shadow_mode);
+        self
+    }
+
     /// Access the backing store for local CLI/evaluation reporting.
     pub fn store(&self) -> &Store {
         &self.store

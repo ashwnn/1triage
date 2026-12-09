@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod delivery;
 pub mod mcp;
 pub mod pipeline;
 pub mod service;

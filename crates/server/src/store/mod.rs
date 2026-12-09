@@ -628,6 +628,22 @@ impl Store {
         }
     }
 
+    /// Permanently dead-letter a claimed outbox message without further attempts.
+    pub fn deadletter_outbox(&self, id: &str, error: &str) -> Result<()> {
+        let conn = self.lock();
+        let changed = conn.execute(
+            "UPDATE outbox SET status = 'dead_lettered', attempts = attempts + 1, updated_at = ?2, last_error = ?3 WHERE id = ?1 AND status = 'in_flight'",
+            params![id, Utc::now().to_rfc3339(), error],
+        )?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::Constraint(format!(
+                "outbox row {id} was not in flight"
+            )))
+        }
+    }
+
     /// Mark a claimed outbox message failed, using exponential backoff or dead-letter.
     pub fn fail_outbox(&self, id: &str, error: &str) -> Result<OutboxStatus> {
         let conn = self.lock();
