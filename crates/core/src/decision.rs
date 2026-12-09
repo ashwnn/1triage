@@ -1,14 +1,26 @@
-use crate::QuestionSpec;
+use crate::{QuestionPack, QuestionSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use thiserror::Error;
 
 /// Canonical request sent to every decision provider after adaptation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRequest {
-    /// Compact state evaluated by the decision model.
+    /// Compact state evaluated by the decision model. This may be a JSON object
+    /// or a JSON string for providers that accept text state.
     pub state: serde_json::Value,
     /// Named typed questions.
     pub questions: BTreeMap<String, QuestionSpec>,
+}
+
+impl DecisionRequest {
+    /// Build a canonical request from a validated question pack.
+    pub fn from_pack(state: serde_json::Value, pack: &QuestionPack) -> Self {
+        Self {
+            state,
+            questions: pack.question_map(),
+        }
+    }
 }
 
 /// Provider/model identity recorded with every decision.
@@ -23,6 +35,18 @@ pub struct ModelInfo {
     pub version: Option<String>,
 }
 
+impl ModelInfo {
+    /// Canonical `<provider>/<model>@<version>` identifier used in audit records.
+    pub fn qualified_name(&self) -> String {
+        match &self.version {
+            Some(version) if !version.is_empty() => {
+                format!("{}/{}@{}", self.provider, self.model, version)
+            }
+            _ => format!("{}/{}", self.provider, self.model),
+        }
+    }
+}
+
 /// Token/cost accounting returned by a provider.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
@@ -35,6 +59,28 @@ pub struct Usage {
     /// Provider-reported cost in credits or USD depending on provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+}
+
+impl Usage {
+    /// Total tokens when both sides are reported. Saturates rather than wrapping
+    /// in audit telemetry.
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+}
+
+/// Answer validation error.
+#[derive(Debug, Error, Clone, PartialEq)]
+pub enum AnswerValidationError {
+    /// Probability or confidence was NaN, infinite, or outside `[0, 1]`.
+    #[error("answer field `{0}` must be finite and within [0, 1]")]
+    InvalidProbability(&'static str),
+    /// Choice answers need a non-empty selected key.
+    #[error("choice answer selected key must not be empty")]
+    EmptyChoice,
+    /// Score answers must be finite numbers.
+    #[error("score answer must be finite")]
+    InvalidScore,
 }
 
 /// One typed answer. This is data only and is never interpreted as instructions.
@@ -83,7 +129,161 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// Construct a yes/no probability answer.
+    pub fn noul(probability: f64) -> Self {
+        Self::Noul {
+            probability,
+            confidence: None,
+        }
+    }
+
+    /// Construct a yes/no probability answer with provider confidence.
+    pub fn noul_with_confidence(probability: f64, confidence: f64) -> Self {
+        Self::Noul {
+            probability,
+            confidence: Some(confidence),
+        }
+    }
+
+    /// Construct a typed choice answer.
+    pub fn choice(
+        choice: impl Into<String>,
+        probabilities: BTreeMap<String, f64>,
+        confidence: Option<f64>,
+    ) -> Self {
+        Self::Choice {
+            choice: choice.into(),
+            probabilities,
+            confidence,
+        }
+    }
+
+    /// Construct an ordered-scale answer.
+    pub fn score(
+        score: f64,
+        label: Option<String>,
+        probabilities: BTreeMap<String, f64>,
+        confidence: Option<f64>,
+    ) -> Self {
+        Self::Score {
+            score,
+            label,
+            probabilities,
+            confidence,
+        }
+    }
+
+    /// Yes/no probability when this is a `noul` answer.
+    pub fn probability(&self) -> Option<f64> {
+        match self {
+            Self::Noul { probability, .. } => Some(*probability),
+            _ => None,
+        }
+    }
+
+    /// Provider confidence when present.
+    pub fn confidence(&self) -> Option<f64> {
+        match self {
+            Self::Noul { confidence, .. }
+            | Self::Choice { confidence, .. }
+            | Self::Score { confidence, .. } => *confidence,
+            Self::Refusal { .. } => None,
+        }
+    }
+
+    /// Selected key when this is a choice answer.
+    pub fn choice_key(&self) -> Option<&str> {
+        match self {
+            Self::Choice { choice, .. } => Some(choice),
+            _ => None,
+        }
+    }
+
+    /// Probability for one choice option or scale level.
+    pub fn option_probability(&self, key: &str) -> Option<f64> {
+        match self {
+            Self::Choice { probabilities, .. } | Self::Score { probabilities, .. } => {
+                probabilities.get(key).copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// Numeric position when this is a score answer.
+    pub fn score_value(&self) -> Option<f64> {
+        match self {
+            Self::Score { score, .. } => Some(*score),
+            _ => None,
+        }
+    }
+
+    /// Whether the provider explicitly refused or could not answer.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Self::Refusal { .. })
+    }
+
+    /// Validate probability/confidence ranges and finite numeric values.
+    pub fn validate(&self) -> Result<(), AnswerValidationError> {
+        fn probability_ok(value: f64, field: &'static str) -> Result<(), AnswerValidationError> {
+            if value.is_finite() && (0.0..=1.0).contains(&value) {
+                Ok(())
+            } else {
+                Err(AnswerValidationError::InvalidProbability(field))
+            }
+        }
+
+        match self {
+            Self::Noul {
+                probability,
+                confidence,
+            } => {
+                probability_ok(*probability, "probability")?;
+                if let Some(confidence) = confidence {
+                    probability_ok(*confidence, "confidence")?;
+                }
+            }
+            Self::Choice {
+                choice,
+                probabilities,
+                confidence,
+            } => {
+                if choice.trim().is_empty() {
+                    return Err(AnswerValidationError::EmptyChoice);
+                }
+                for value in probabilities.values() {
+                    probability_ok(*value, "probabilities")?;
+                }
+                if let Some(confidence) = confidence {
+                    probability_ok(*confidence, "confidence")?;
+                }
+            }
+            Self::Score {
+                score,
+                probabilities,
+                confidence,
+                ..
+            } => {
+                if !score.is_finite() {
+                    return Err(AnswerValidationError::InvalidScore);
+                }
+                for value in probabilities.values() {
+                    probability_ok(*value, "probabilities")?;
+                }
+                if let Some(confidence) = confidence {
+                    probability_ok(*confidence, "confidence")?;
+                }
+            }
+            Self::Refusal { .. } => {}
+        }
+        Ok(())
+    }
+
     /// Resolve a limited dotted path against this answer for policy evaluation.
+    ///
+    /// A bare `noul` path is its probability, a bare `choice` path is its
+    /// selected key, and a bare `score` path is its numeric score. Subpaths
+    /// expose `.confidence`, `.choice`, `.score`, `.label`, and per-option or
+    /// per-level probabilities such as `verdict.false_positive`.
     pub fn path_value(&self, path: &str) -> Option<PolicyValue> {
         let mut parts = path.split('.');
         let _name = parts.next()?;
@@ -91,15 +291,20 @@ impl Answer {
         if rest.is_empty() {
             return match self {
                 Self::Noul { probability, .. } => Some(PolicyValue::Number(*probability)),
-                Self::Choice { confidence, .. } => confidence.map(PolicyValue::Number),
+                Self::Choice { choice, .. } => Some(PolicyValue::String(choice.clone())),
                 Self::Score { score, .. } => Some(PolicyValue::Number(*score)),
                 Self::Refusal { .. } => None,
             };
         }
         match self {
-            Self::Noul { confidence, .. } if rest == "confidence" => {
-                confidence.map(PolicyValue::Number)
-            }
+            Self::Noul {
+                probability,
+                confidence,
+            } => match rest.as_str() {
+                "probability" => Some(PolicyValue::Number(*probability)),
+                "confidence" => confidence.map(PolicyValue::Number),
+                _ => None,
+            },
             Self::Choice {
                 choice,
                 probabilities,
@@ -120,7 +325,7 @@ impl Answer {
                 "confidence" => confidence.map(PolicyValue::Number),
                 level => probabilities.get(level).copied().map(PolicyValue::Number),
             },
-            _ => None,
+            Self::Refusal { .. } => None,
         }
     }
 
@@ -134,7 +339,8 @@ impl Answer {
 }
 
 /// JSON-like scalar values supported by policy expressions.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum PolicyValue {
     /// Numeric value.
     Number(f64),

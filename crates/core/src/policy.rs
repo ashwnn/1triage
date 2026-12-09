@@ -1,8 +1,11 @@
-use crate::{Answer, Fact, PolicyValue};
+use crate::{matching_facts, Answer, Fact, PolicyValue};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
 use thiserror::Error;
+
+const MAX_EXPRESSION_BYTES: usize = 4096;
 
 /// Errors parsing or evaluating policies.
 #[derive(Debug, Error)]
@@ -10,7 +13,7 @@ pub enum PolicyError {
     /// YAML parse error.
     #[error("yaml error: {0}")]
     Yaml(#[from] serde_yaml::Error),
-    /// Expression syntax error.
+    /// Expression syntax or runtime type error.
     #[error("policy expression error: {0}")]
     Expression(String),
     /// Policy validation error.
@@ -40,31 +43,24 @@ impl fmt::Display for PolicyAction {
     }
 }
 
-/// Result of evaluating policies.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PolicyOutcome {
-    /// Selected action. In shadow mode this is always annotate.
-    pub action: PolicyAction,
-    /// Action that would have been selected outside shadow mode.
-    pub requested_action: PolicyAction,
-    /// Matching policy name or `default`.
-    pub policy_name: String,
-    /// Optional sink for escalations.
-    pub sink: Option<String>,
-    /// Whether shadow mode changed the enforcement action.
-    pub shadowed: bool,
-    /// Human/machine-readable deterministic explanation.
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct PolicyConfig {
+/// Serializable policy configuration.
+///
+/// Both the original top-level `default_action` form and PLAN-style inline
+/// entries (`- default: annotate`) are supported. Inline default entries win
+/// over `default_action` when both are present. Rules are evaluated in order;
+/// default entries are order-independent fallbacks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyConfig {
+    /// Shadow mode rewrites every requested non-annotate action to annotate,
+    /// while preserving the requested action in the outcome.
     #[serde(default = "default_shadow")]
-    shadow_mode: bool,
+    pub shadow_mode: bool,
+    /// Fallback action for the original configuration shape.
     #[serde(default = "default_action")]
-    default_action: PolicyAction,
+    pub default_action: PolicyAction,
+    /// Ordered rules plus at most one inline default entry.
     #[serde(default)]
-    policies: Vec<PolicyRule>,
+    pub policies: Vec<PolicyEntry>,
 }
 
 fn default_shadow() -> bool {
@@ -75,22 +71,112 @@ fn default_action() -> PolicyAction {
     PolicyAction::Annotate
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct PolicyRule {
-    name: String,
-    when: String,
-    action: PolicyAction,
-    #[serde(default)]
-    sink: Option<String>,
+/// One YAML policy list entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PolicyEntry {
+    /// A conditional first-match rule.
+    Rule(PolicyRule),
+    /// PLAN-style fallback entry, for example `- default: annotate`.
+    Default(DefaultPolicy),
 }
 
-/// Deterministic policy set loaded from YAML.
+/// Conditional policy rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyRule {
+    /// Unique deterministic rule name.
+    pub name: String,
+    /// Safe boolean expression over answer and fact paths.
+    pub when: String,
+    /// Requested action when the expression evaluates true.
+    pub action: PolicyAction,
+    /// Optional sink for escalation delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sink: Option<String>,
+    /// Optional operator-supplied explanation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Inline fallback policy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DefaultPolicy {
+    /// Fallback action serialized as YAML key `default`.
+    #[serde(rename = "default")]
+    pub action: PolicyAction,
+    /// Optional fallback sink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sink: Option<String>,
+    /// Optional fallback explanation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Structured deterministic explanation for a policy outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyExplanation {
+    /// Original matching expression, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    /// Boolean result for the expression, if evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<bool>,
+    /// Resolved scalar values for paths referenced by the expression. A fact
+    /// path with several distinct values is represented as a deterministic array.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, Value>,
+    /// Referenced paths that had no value. Missing paths evaluate as false in
+    /// comparisons and boolean positions; use `not <comparison>` to detect that
+    /// class of uncertainty explicitly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_paths: Vec<String>,
+    /// Runtime type errors encountered while evaluating earlier rules. These
+    /// are data for audit/policy debugging, never instructions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    /// Whether this is the default/fallback outcome.
+    #[serde(default)]
+    pub default: bool,
+}
+
+/// Result of evaluating policies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyOutcome {
+    /// Selected action. In shadow mode this is always annotate.
+    pub action: PolicyAction,
+    /// Action that would have been selected outside shadow mode.
+    pub requested_action: PolicyAction,
+    /// Matching policy name, `default`, or `fail-open`.
+    pub policy_name: String,
+    /// Optional sink for escalations.
+    pub sink: Option<String>,
+    /// Whether shadow mode changed the enforcement action.
+    pub shadowed: bool,
+    /// Human/machine-readable deterministic explanation.
+    pub reason: String,
+    /// Structured expression explanation.
+    pub explanation: PolicyExplanation,
+}
+
+impl PolicyOutcome {
+    /// Alias for the matching policy name.
+    pub fn policy(&self) -> &str {
+        &self.policy_name
+    }
+}
+
+/// Deterministic policy set loaded from YAML or serde config.
 #[derive(Debug, Clone)]
 pub struct PolicySet {
     shadow_mode: bool,
     default_action: PolicyAction,
+    default_sink: Option<String>,
+    default_reason: Option<String>,
     rules: Vec<CompiledRule>,
 }
+
+/// Backwards-compatible engine alias: a compiled `PolicySet` is the engine.
+pub type PolicyEngine = PolicySet;
 
 #[derive(Debug, Clone)]
 struct CompiledRule {
@@ -99,64 +185,153 @@ struct CompiledRule {
     source: String,
     action: PolicyAction,
     sink: Option<String>,
+    reason: Option<String>,
 }
 
 impl PolicySet {
     /// Parse and compile a YAML policy set.
     pub fn from_yaml(yaml: &str) -> Result<Self, PolicyError> {
         let config: PolicyConfig = serde_yaml::from_str(yaml)?;
+        Self::from_config(config)
+    }
+
+    /// Validate and compile a serde policy configuration.
+    pub fn from_config(config: PolicyConfig) -> Result<Self, PolicyError> {
         let mut rules = Vec::new();
         let mut names = std::collections::HashSet::new();
-        for rule in config.policies {
-            if rule.name.trim().is_empty() {
-                return Err(PolicyError::Validation(
-                    "policy name must not be empty".into(),
-                ));
+        let mut default_action = config.default_action;
+        let mut default_sink = None;
+        let mut default_reason = None;
+        let mut saw_inline_default = false;
+
+        for entry in config.policies {
+            match entry {
+                PolicyEntry::Default(default) => {
+                    if saw_inline_default {
+                        return Err(PolicyError::Validation(
+                            "only one inline default policy is allowed".into(),
+                        ));
+                    }
+                    saw_inline_default = true;
+                    default_action = default.action;
+                    default_sink = default.sink;
+                    default_reason = default.reason;
+                }
+                PolicyEntry::Rule(rule) => {
+                    if rule.name.trim().is_empty() {
+                        return Err(PolicyError::Validation(
+                            "policy name must not be empty".into(),
+                        ));
+                    }
+                    if !names.insert(rule.name.clone()) {
+                        return Err(PolicyError::Validation(format!(
+                            "duplicate policy {}",
+                            rule.name
+                        )));
+                    }
+                    if rule.when.trim().is_empty() {
+                        return Err(PolicyError::Validation(format!(
+                            "policy {} expression must not be empty",
+                            rule.name
+                        )));
+                    }
+                    let expr = Parser::parse(&rule.when)?;
+                    rules.push(CompiledRule {
+                        name: rule.name,
+                        expr,
+                        source: rule.when,
+                        action: rule.action,
+                        sink: rule.sink,
+                        reason: rule.reason,
+                    });
+                }
             }
-            if !names.insert(rule.name.clone()) {
-                return Err(PolicyError::Validation(format!(
-                    "duplicate policy {}",
-                    rule.name
-                )));
-            }
-            let expr = Parser::new(&rule.when).parse()?;
-            rules.push(CompiledRule {
-                name: rule.name,
-                expr,
-                source: rule.when,
-                action: rule.action,
-                sink: rule.sink,
-            });
         }
         Ok(Self {
             shadow_mode: config.shadow_mode,
-            default_action: config.default_action,
+            default_action,
+            default_sink,
+            default_reason,
             rules,
         })
     }
 
     /// Evaluate rules in order against typed answers and facts.
+    ///
+    /// Missing paths evaluate as false rather than aborting evaluation. Runtime
+    /// type errors skip only the offending rule and are included in audit
+    /// explanation data. If any runtime error occurred and no rule matched, the
+    /// outcome is fail-open escalation even when the configured fallback is
+    /// annotate/drop; deterministic mistakes must not silently suppress alerts.
     pub fn evaluate(
         &self,
         answers: &BTreeMap<String, Answer>,
         facts: &[Fact],
     ) -> Result<PolicyOutcome, PolicyError> {
+        let context = Context { answers, facts };
+        let mut evaluation_errors = Vec::new();
+
         for rule in &self.rules {
-            let matched = rule.expr.eval(&Context { answers, facts })?;
-            if matched {
-                return Ok(self.outcome(
-                    rule.action,
-                    rule.name.clone(),
-                    rule.sink.clone(),
-                    format!("matched `{}`", rule.source),
-                ));
+            match rule.expr.eval(&context) {
+                Ok(true) => {
+                    let mut explanation =
+                        explanation_for(&rule.expr, Some(true), &context, &rule.source);
+                    explanation.errors = evaluation_errors.clone();
+                    let reason = rule.reason.clone().unwrap_or_else(|| {
+                        format!("policy `{}` matched `{}`", rule.name, rule.source)
+                    });
+                    return Ok(self.outcome(
+                        rule.action,
+                        rule.name.clone(),
+                        rule.sink.clone(),
+                        reason,
+                        explanation,
+                    ));
+                }
+                Ok(false) => {}
+                Err(error) => evaluation_errors.push(format!("{}: {}", rule.name, error)),
             }
         }
+
+        if !evaluation_errors.is_empty() {
+            let mut explanation = PolicyExplanation {
+                expression: None,
+                result: None,
+                inputs: BTreeMap::new(),
+                missing_paths: Vec::new(),
+                errors: evaluation_errors,
+                default: false,
+            };
+            explanation.errors.insert(
+                0,
+                "policy evaluation error fallback: fail-open escalation".to_string(),
+            );
+            return Ok(self.outcome(
+                PolicyAction::Escalate,
+                "fail-open".to_string(),
+                None,
+                "policy evaluation error; escalated fail-open".to_string(),
+                explanation,
+            ));
+        }
+
+        let reason = self
+            .default_reason
+            .clone()
+            .unwrap_or_else(|| "no policy matched; default applied".to_string());
         Ok(self.outcome(
             self.default_action,
             "default".to_string(),
-            None,
-            "no policy matched".to_string(),
+            self.default_sink.clone(),
+            reason,
+            PolicyExplanation {
+                expression: None,
+                result: None,
+                inputs: BTreeMap::new(),
+                missing_paths: Vec::new(),
+                errors: Vec::new(),
+                default: true,
+            },
         ))
     }
 
@@ -166,6 +341,7 @@ impl PolicySet {
         policy_name: String,
         sink: Option<String>,
         reason: String,
+        explanation: PolicyExplanation,
     ) -> PolicyOutcome {
         let shadowed = self.shadow_mode && requested != PolicyAction::Annotate;
         PolicyOutcome {
@@ -179,6 +355,7 @@ impl PolicySet {
             sink,
             shadowed,
             reason,
+            explanation,
         }
     }
 
@@ -186,27 +363,173 @@ impl PolicySet {
     pub fn shadow_mode(&self) -> bool {
         self.shadow_mode
     }
+
+    /// Number of conditional rules in evaluation order.
+    pub fn rule_count(&self) -> usize {
+        self.rules.len()
+    }
 }
 
+/// Public policy evaluation context.
+///
+/// Paths resolve first against answer names and then against fact
+/// `source.key` pairs. `answers.<name>...` and `facts.<source>.<key>` are
+/// accepted as explicit namespaces for rare name collisions. Fact paths are
+/// multi-valued: comparisons use existential semantics, so
+/// `intel.kev == true` is true when any matching fact is true, independent of
+/// input ordering.
+pub struct PolicyContext<'a> {
+    inner: Context<'a>,
+}
+
+impl<'a> PolicyContext<'a> {
+    /// Construct a context from typed answers and facts.
+    pub fn new(answers: &'a BTreeMap<String, Answer>, facts: &'a [Fact]) -> Self {
+        Self {
+            inner: Context { answers, facts },
+        }
+    }
+
+    /// Resolve all deterministic scalar values for a path.
+    pub fn resolve_values(&self, path: &str) -> Vec<PolicyValue> {
+        self.inner.resolve_values(path)
+    }
+}
+
+/// Boolean expression evaluation result with deterministic path evidence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpressionResult {
+    /// Result value.
+    pub value: bool,
+    /// Resolved values for referenced paths.
+    pub inputs: BTreeMap<String, Value>,
+    /// Referenced paths with no value.
+    pub missing_paths: Vec<String>,
+}
+
+/// Parsed safe policy expression. It is an AST evaluator only; expressions
+/// have no functions, recursion, mutation, or execution of model/alert text.
+#[derive(Debug, Clone)]
+pub struct Expression {
+    source: String,
+    expr: Expr,
+}
+
+impl Expression {
+    /// Parse a policy expression.
+    pub fn parse(source: &str) -> Result<Self, PolicyError> {
+        Ok(Self {
+            source: source.to_string(),
+            expr: Parser::parse(source)?,
+        })
+    }
+
+    /// Original expression source.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Evaluate against a policy context. Missing paths evaluate as false.
+    pub fn evaluate(&self, context: &PolicyContext<'_>) -> Result<ExpressionResult, PolicyError> {
+        let value = self.expr.eval(&context.inner)?;
+        Ok(result_for(&self.expr, value, &context.inner, &self.source))
+    }
+}
+
+fn result_for(expr: &Expr, value: bool, context: &Context<'_>, source: &str) -> ExpressionResult {
+    let explanation = explanation_for(expr, Some(value), context, source);
+    ExpressionResult {
+        value,
+        inputs: explanation.inputs,
+        missing_paths: explanation.missing_paths,
+    }
+}
+
+fn explanation_for(
+    expr: &Expr,
+    result: Option<bool>,
+    context: &Context<'_>,
+    source: &str,
+) -> PolicyExplanation {
+    let mut inputs = BTreeMap::new();
+    let mut missing_paths = Vec::new();
+    for path in expr.paths() {
+        let values = context.resolve_values(&path);
+        if values.is_empty() {
+            missing_paths.push(path);
+        } else if values.len() == 1 {
+            inputs.insert(path, policy_value_json(&values[0]));
+        } else {
+            inputs.insert(
+                path,
+                Value::Array(values.iter().map(policy_value_json).collect()),
+            );
+        }
+    }
+    PolicyExplanation {
+        expression: Some(source.to_string()),
+        result,
+        inputs,
+        missing_paths,
+        errors: Vec::new(),
+        default: false,
+    }
+}
+
+#[derive(Debug, Clone)]
 struct Context<'a> {
     answers: &'a BTreeMap<String, Answer>,
     facts: &'a [Fact],
 }
 
 impl Context<'_> {
-    fn resolve(&self, path: &str) -> Option<PolicyValue> {
-        let first = path.split('.').next()?;
-        if let Some(answer) = self.answers.get(first) {
-            return answer.path_value(path);
+    fn resolve_values(&self, path: &str) -> Vec<PolicyValue> {
+        if let Some(answer_path) = path.strip_prefix("answers.") {
+            return self.resolve_answer_values(answer_path);
         }
+        if let Some(fact_path) = path.strip_prefix("facts.") {
+            return self.resolve_fact_values(fact_path);
+        }
+        let first = match path.split('.').next() {
+            Some(first) => first,
+            None => return Vec::new(),
+        };
+        if self.answers.contains_key(first) {
+            return self.resolve_answer_values(path);
+        }
+        self.resolve_fact_values(path)
+    }
+
+    fn resolve_answer_values(&self, path: &str) -> Vec<PolicyValue> {
+        let first = match path.split('.').next() {
+            Some(first) => first,
+            None => return Vec::new(),
+        };
+        self.answers
+            .get(first)
+            .and_then(|answer| answer.path_value(path))
+            .into_iter()
+            .collect()
+    }
+
+    fn resolve_fact_values(&self, path: &str) -> Vec<PolicyValue> {
         let mut parts = path.splitn(2, '.');
-        let source = parts.next()?;
-        let key = parts.next()?;
-        self.facts
-            .iter()
-            .filter(|fact| fact.source == source && fact.key == key)
-            .max_by_key(|fact| fact.observed_at)
-            .and_then(|fact| json_scalar(&fact.value))
+        let Some(source) = parts.next() else {
+            return Vec::new();
+        };
+        let Some(key) = parts.next() else {
+            return Vec::new();
+        };
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let mut values = matching_facts(self.facts, source, key)
+            .into_iter()
+            .filter_map(|fact| json_scalar(&fact.value))
+            .collect::<Vec<_>>();
+        values.sort_by(policy_value_cmp);
+        values.dedup();
+        values
     }
 }
 
@@ -217,6 +540,27 @@ fn json_scalar(value: &serde_json::Value) -> Option<PolicyValue> {
         serde_json::Value::String(value) => Some(PolicyValue::String(value.clone())),
         _ => None,
     }
+}
+
+fn policy_value_cmp(left: &PolicyValue, right: &PolicyValue) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn rank(value: &PolicyValue) -> u8 {
+        match value {
+            PolicyValue::Bool(_) => 0,
+            PolicyValue::Number(_) => 1,
+            PolicyValue::String(_) => 2,
+        }
+    }
+    rank(left)
+        .cmp(&rank(right))
+        .then_with(|| match (left, right) {
+            (PolicyValue::Bool(a), PolicyValue::Bool(b)) => a.cmp(b),
+            (PolicyValue::Number(a), PolicyValue::Number(b)) => {
+                a.partial_cmp(b).unwrap_or(Ordering::Equal)
+            }
+            (PolicyValue::String(a), PolicyValue::String(b)) => a.cmp(b),
+            _ => Ordering::Equal,
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -232,40 +576,91 @@ enum Expr {
 impl Expr {
     fn eval(&self, context: &Context<'_>) -> Result<bool, PolicyError> {
         match self {
-            Self::Or(left, right) => Ok(left.eval(context)? || right.eval(context)?),
-            Self::And(left, right) => Ok(left.eval(context)? && right.eval(context)?),
+            Self::Or(left, right) => {
+                let left = left.eval(context)?;
+                if left {
+                    return Ok(true);
+                }
+                right.eval(context)
+            }
+            Self::And(left, right) => {
+                let left = left.eval(context)?;
+                if !left {
+                    return Ok(false);
+                }
+                right.eval(context)
+            }
             Self::Not(expr) => Ok(!expr.eval(context)?),
             Self::Compare(left, op, right) => {
-                let left = left.value(context)?;
-                let right = right.value(context)?;
-                Ok(compare(&left, *op, &right))
+                let left = left.values(context)?;
+                let right = right.values(context)?;
+                if left.is_empty() || right.is_empty() {
+                    return Ok(false);
+                }
+                Ok(left
+                    .iter()
+                    .any(|l| right.iter().any(|r| compare(l, *op, r))))
             }
             Self::Literal(value) => truthy(value),
-            Self::Path(path) => context
-                .resolve(path)
-                .map(|value| truthy(&value))
-                .transpose()?
-                .ok_or_else(|| PolicyError::Expression(format!("missing path `{path}`"))),
+            Self::Path(path) => {
+                let values = context.resolve_values(path);
+                if values.is_empty() {
+                    return Ok(false);
+                }
+                let mut saw_truthy_error = None;
+                for value in &values {
+                    match truthy(value) {
+                        Ok(true) => return Ok(true),
+                        Ok(false) => {}
+                        Err(error) => saw_truthy_error = Some(error),
+                    }
+                }
+                if let Some(error) = saw_truthy_error {
+                    Err(error)
+                } else {
+                    Ok(false)
+                }
+            }
         }
     }
 
-    fn value(&self, context: &Context<'_>) -> Result<PolicyValue, PolicyError> {
+    fn values(&self, context: &Context<'_>) -> Result<Vec<PolicyValue>, PolicyError> {
         match self {
-            Self::Literal(value) => Ok(value.clone()),
-            Self::Path(path) => context
-                .resolve(path)
-                .ok_or_else(|| PolicyError::Expression(format!("missing path `{path}`"))),
+            Self::Literal(value) => Ok(vec![value.clone()]),
+            Self::Path(path) => Ok(context.resolve_values(path)),
             _ => Err(PolicyError::Expression(
                 "boolean expression cannot be used as a comparison operand".into(),
             )),
         }
+    }
+
+    fn paths(&self) -> Vec<String> {
+        let mut output = Vec::new();
+        fn collect(expr: &Expr, output: &mut Vec<String>) {
+            match expr {
+                Expr::Or(left, right) | Expr::And(left, right) | Expr::Compare(left, _, right) => {
+                    collect(left, output);
+                    collect(right, output);
+                }
+                Expr::Not(inner) => collect(inner, output),
+                Expr::Path(path) => output.push(path.clone()),
+                Expr::Literal(_) => {}
+            }
+        }
+        collect(self, &mut output);
+        output.sort();
+        output.dedup();
+        output
     }
 }
 
 fn truthy(value: &PolicyValue) -> Result<bool, PolicyError> {
     match value {
         PolicyValue::Bool(value) => Ok(*value),
-        PolicyValue::Number(value) => Ok(*value != 0.0),
+        PolicyValue::Number(value) if value.is_finite() => Ok(*value != 0.0),
+        PolicyValue::Number(_) => Err(PolicyError::Expression(
+            "non-finite number cannot be used as a boolean".into(),
+        )),
         PolicyValue::String(_) => Err(PolicyError::Expression(
             "strings require an explicit comparison".into(),
         )),
@@ -284,7 +679,22 @@ enum CompareOp {
 
 fn compare(left: &PolicyValue, op: CompareOp, right: &PolicyValue) -> bool {
     match (left, right) {
-        (PolicyValue::Number(a), PolicyValue::Number(b)) => match op {
+        (PolicyValue::Number(a), PolicyValue::Number(b)) if a.is_finite() && b.is_finite() => {
+            match op {
+                CompareOp::Ge => a >= b,
+                CompareOp::Le => a <= b,
+                CompareOp::Gt => a > b,
+                CompareOp::Lt => a < b,
+                CompareOp::Eq => a == b,
+                CompareOp::Ne => a != b,
+            }
+        }
+        (PolicyValue::Bool(a), PolicyValue::Bool(b)) => match op {
+            CompareOp::Eq => a == b,
+            CompareOp::Ne => a != b,
+            _ => false,
+        },
+        (PolicyValue::String(a), PolicyValue::String(b)) => match op {
             CompareOp::Ge => a >= b,
             CompareOp::Le => a <= b,
             CompareOp::Gt => a > b,
@@ -292,16 +702,10 @@ fn compare(left: &PolicyValue, op: CompareOp, right: &PolicyValue) -> bool {
             CompareOp::Eq => a == b,
             CompareOp::Ne => a != b,
         },
-        (PolicyValue::Bool(a), PolicyValue::Bool(b)) => match op {
-            CompareOp::Eq => a == b,
-            CompareOp::Ne => a != b,
-            _ => false,
-        },
-        (PolicyValue::String(a), PolicyValue::String(b)) => match op {
-            CompareOp::Eq => a == b,
-            CompareOp::Ne => a != b,
-            _ => false,
-        },
+        // Cross-type equality is false (and inequality true); ordering across
+        // types is always false. This keeps evaluation total and deterministic.
+        (_, _) if matches!(op, CompareOp::Eq) => false,
+        (_, _) if matches!(op, CompareOp::Ne) => true,
         _ => false,
     }
 }
@@ -352,7 +756,7 @@ fn lex(input: &str) -> Result<Vec<Token>, PolicyError> {
                 };
                 let Some((op, len)) = op else {
                     return Err(PolicyError::Expression(format!(
-                        "invalid operator at byte {i}"
+                        "invalid operator at character {i}"
                     )));
                 };
                 tokens.push(Token::Op(op));
@@ -362,31 +766,89 @@ fn lex(input: &str) -> Result<Vec<Token>, PolicyError> {
                 let quote = c;
                 i += 1;
                 let mut out = String::new();
-                while i < chars.len() && chars[i] != quote {
-                    if chars[i] == '\\' && i + 1 < chars.len() {
+                let mut closed = false;
+                while i < chars.len() {
+                    if chars[i] == quote {
+                        closed = true;
                         i += 1;
+                        break;
+                    }
+                    if chars[i] == '\\' {
+                        i += 1;
+                        if i >= chars.len() {
+                            return Err(PolicyError::Expression(
+                                "unterminated escape in string".into(),
+                            ));
+                        }
+                        let escaped = match chars[i] {
+                            'n' => '\n',
+                            'r' => '\r',
+                            't' => '\t',
+                            '\\' => '\\',
+                            '\'' => '\'',
+                            '"' => '"',
+                            other => {
+                                return Err(PolicyError::Expression(format!(
+                                    "unsupported string escape `\\{other}`"
+                                )))
+                            }
+                        };
+                        out.push(escaped);
+                        i += 1;
+                        continue;
                     }
                     out.push(chars[i]);
                     i += 1;
                 }
-                if i >= chars.len() {
+                if !closed {
                     return Err(PolicyError::Expression("unterminated string".into()));
                 }
-                i += 1;
                 tokens.push(Token::Str(out));
             }
             c if c.is_ascii_digit()
                 || (c == '-' && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit())) =>
             {
                 let start = i;
-                i += 1;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                if c == '-' {
                     i += 1;
+                }
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < chars.len() && chars[i] == '.' {
+                    i += 1;
+                    if !chars.get(i).is_some_and(|n| n.is_ascii_digit()) {
+                        return Err(PolicyError::Expression(
+                            "digits are required after a decimal point".into(),
+                        ));
+                    }
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+                if i < chars.len() && matches!(chars[i], 'e' | 'E') {
+                    let exponent_start = i;
+                    i += 1;
+                    if i < chars.len() && matches!(chars[i], '+' | '-') {
+                        i += 1;
+                    }
+                    if !chars.get(i).is_some_and(|n| n.is_ascii_digit()) {
+                        i = exponent_start;
+                    } else {
+                        while i < chars.len() && chars[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
                 }
                 let raw: String = chars[start..i].iter().collect();
                 let number = raw
                     .parse::<f64>()
                     .map_err(|_| PolicyError::Expression(format!("invalid number `{raw}`")))?;
+                if !number.is_finite() {
+                    return Err(PolicyError::Expression(format!(
+                        "number `{raw}` is not finite"
+                    )));
+                }
                 tokens.push(Token::Number(number));
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
@@ -404,7 +866,18 @@ fn lex(input: &str) -> Result<Vec<Token>, PolicyError> {
                     "not" => tokens.push(Token::Not),
                     "true" => tokens.push(Token::Bool(true)),
                     "false" => tokens.push(Token::Bool(false)),
-                    _ => tokens.push(Token::Ident(ident)),
+                    _ => {
+                        if ident.starts_with('.')
+                            || ident.ends_with('.')
+                            || ident.contains("..")
+                            || ident.split('.').any(str::is_empty)
+                        {
+                            return Err(PolicyError::Expression(format!(
+                                "invalid dotted path `{ident}`"
+                            )));
+                        }
+                        tokens.push(Token::Ident(ident));
+                    }
                 }
             }
             other => {
@@ -417,28 +890,25 @@ fn lex(input: &str) -> Result<Vec<Token>, PolicyError> {
     Ok(tokens)
 }
 
-struct Parser<'a> {
+struct Parser {
     tokens: Vec<Token>,
     pos: usize,
-    source: &'a str,
 }
 
-impl<'a> Parser<'a> {
-    fn new(source: &'a str) -> Self {
-        Self {
-            tokens: lex(source).unwrap_or_default(),
-            pos: 0,
-            source,
+impl Parser {
+    fn parse(source: &str) -> Result<Expr, PolicyError> {
+        if source.len() > MAX_EXPRESSION_BYTES {
+            return Err(PolicyError::Expression(format!(
+                "expression exceeds {MAX_EXPRESSION_BYTES} bytes"
+            )));
         }
-    }
-
-    fn parse(mut self) -> Result<Expr, PolicyError> {
-        self.tokens = lex(self.source)?;
-        if self.tokens.is_empty() {
+        let tokens = lex(source)?;
+        if tokens.is_empty() {
             return Err(PolicyError::Expression("empty expression".into()));
         }
-        let expr = self.parse_or()?;
-        if self.pos != self.tokens.len() {
+        let mut parser = Self { tokens, pos: 0 };
+        let expr = parser.parse_or()?;
+        if parser.pos != parser.tokens.len() {
             return Err(PolicyError::Expression(
                 "unexpected tokens after expression".into(),
             ));
@@ -526,13 +996,27 @@ impl<'a> Parser<'a> {
     }
 }
 
+fn policy_value_json(value: &PolicyValue) -> Value {
+    match value {
+        PolicyValue::Number(v) => serde_json::json!(v),
+        PolicyValue::Bool(v) => serde_json::json!(v),
+        PolicyValue::String(v) => serde_json::json!(v),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn parser_rejects_chained_comparison() {
-        assert!(Parser::new("1 < 2 < 3").parse().is_err());
+        assert!(Parser::parse("1 < 2 < 3").is_err());
+    }
+
+    #[test]
+    fn parser_accepts_exponents_and_escaped_strings() {
+        assert!(Parser::parse("severity.score >= 3e0").is_ok());
+        assert!(Parser::parse("asset.criticality == \"crown\\\"jewel\"").is_ok());
     }
 
     #[test]
@@ -559,5 +1043,22 @@ policies:
         assert_eq!(outcome.action, PolicyAction::Annotate);
         assert_eq!(outcome.requested_action, PolicyAction::Escalate);
         assert!(outcome.shadowed);
+    }
+
+    #[test]
+    fn config_round_trips_rule_and_inline_default() {
+        let yaml = r#"
+shadow_mode: false
+policies:
+  - name: escalate
+    when: is_malicious >= 0.7
+    action: escalate
+    sink: grok
+  - default: annotate
+"#;
+        let config: PolicyConfig = serde_yaml::from_str(yaml).unwrap();
+        let encoded = serde_yaml::to_string(&config).unwrap();
+        assert!(encoded.contains("default: annotate"));
+        assert!(PolicySet::from_config(config).is_ok());
     }
 }

@@ -145,10 +145,30 @@ impl<'de> Deserialize<'de> for Question {
     }
 }
 
+/// Compact reference recorded with decisions and cache keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackRef {
+    /// Pack id/name.
+    pub name: String,
+    /// Pack version string.
+    pub version: String,
+    /// SHA-256 hash of canonical pack contents.
+    pub hash: String,
+}
+
+impl PackRef {
+    /// Canonical `<name>/<version>` display form.
+    pub fn qualified_name(&self) -> String {
+        format!("{}/{}", self.name, self.version)
+    }
+}
+
 /// Versioned YAML question pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuestionPack {
-    /// Pack id.
+    /// Pack id. `name` is accepted as a YAML alias because many users think of
+    /// pack ids as names; the canonical Rust field remains `id` for compatibility.
+    #[serde(alias = "name")]
     pub id: String,
     /// Pack version.
     pub version: String,
@@ -248,15 +268,42 @@ impl QuestionPack {
                             question.name
                         )));
                     }
+                    let mut levels = std::collections::HashSet::new();
+                    for level in scale {
+                        if !levels.insert(level.trim().to_ascii_lowercase()) {
+                            return Err(PackError::Validation(format!(
+                                "score question {} has duplicate scale level `{}`",
+                                question.name, level
+                            )));
+                        }
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// Stable SHA-256 hash of pack contents.
+    /// Stable SHA-256 hash of canonical pack contents.
+    ///
+    /// The hash covers id, version, description, question order, prompts, and
+    /// type-specific option/scale data. YAML whitespace and key ordering do not
+    /// affect it.
     pub fn hash(&self) -> Result<String, PackError> {
         stable_hash(self).map_err(PackError::from)
+    }
+
+    /// Alias for callers that use `name` terminology for the pack id.
+    pub fn name(&self) -> &str {
+        &self.id
+    }
+
+    /// Compact `(name, version, hash)` reference to record with every decision.
+    pub fn pack_ref(&self) -> Result<PackRef, PackError> {
+        Ok(PackRef {
+            name: self.id.clone(),
+            version: self.version.clone(),
+            hash: self.hash()?,
+        })
     }
 
     /// Canonical decision request question map.
