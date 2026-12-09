@@ -2,7 +2,7 @@ use crate::util::canonical_json_value;
 use crate::{Alert, Fact, Redactor};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::cell::RefCell;
+use std::sync::Mutex;
 use thiserror::Error;
 
 const DEFAULT_MAX_BYTES: usize = 16 * 1024;
@@ -121,16 +121,37 @@ pub struct BuiltState {
 /// The builder never treats alert content as instructions. Raw alert content is
 /// recursively truncated, placed under `raw_payload_untrusted_data`, and covered
 /// by an explicit top-level untrusted-data notice.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct StateBuilder {
     budget: StateBudget,
-    redactor: Option<RefCell<Redactor>>,
+    redactor: Option<Mutex<Redactor>>,
     max_field_chars: usize,
     max_array_items: usize,
     max_object_entries: usize,
     max_depth: usize,
     include_raw_payloads: bool,
     include_metadata: bool,
+}
+
+impl Clone for StateBuilder {
+    fn clone(&self) -> Self {
+        let redactor = self.redactor.as_ref().map(|mutex| {
+            let guard = mutex
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Mutex::new(guard.clone())
+        });
+        Self {
+            budget: self.budget,
+            redactor,
+            max_field_chars: self.max_field_chars,
+            max_array_items: self.max_array_items,
+            max_object_entries: self.max_object_entries,
+            max_depth: self.max_depth,
+            include_raw_payloads: self.include_raw_payloads,
+            include_metadata: self.include_metadata,
+        }
+    }
 }
 
 impl Default for StateBuilder {
@@ -161,7 +182,7 @@ impl StateBuilder {
     /// any state fields are constructed. Its reversible mappings remain in the
     /// redactor owned by this builder.
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
-        self.redactor = Some(RefCell::new(redactor));
+        self.redactor = Some(Mutex::new(redactor));
         self
     }
 
@@ -241,7 +262,9 @@ impl StateBuilder {
         facts: &[Fact],
     ) -> Result<BuiltState, StateBuildError> {
         if let Some(redactor) = &self.redactor {
-            let mut redactor = redactor.borrow_mut();
+            let mut redactor = redactor
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             self.build_inner(alerts, facts, Some(&mut *redactor))
         } else {
             self.build_inner(alerts, facts, None)

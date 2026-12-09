@@ -364,6 +364,15 @@ impl PolicySet {
         self.shadow_mode
     }
 
+    /// Return a copy with enforcement/shadow behavior explicitly selected.
+    ///
+    /// Packaged policies ship in shadow mode; runtime configuration may promote
+    /// them only through this visible operator-controlled switch.
+    pub fn with_shadow_mode(mut self, shadow_mode: bool) -> Self {
+        self.shadow_mode = shadow_mode;
+        self
+    }
+
     /// Number of conditional rules in evaluation order.
     pub fn rule_count(&self) -> usize {
         self.rules.len()
