@@ -72,9 +72,7 @@ pub fn canonical_entity_value(entity: &Entity) -> String {
             .parse::<std::net::IpAddr>()
             .map(|ip| ip.to_string())
             .unwrap_or_else(|_| trimmed.to_string()),
-        EntityType::Domain | EntityType::Host => {
-            trimmed.trim_end_matches('.').to_ascii_lowercase()
-        }
+        EntityType::Domain | EntityType::Host => trimmed.trim_end_matches('.').to_ascii_lowercase(),
         EntityType::Cve => trimmed.to_ascii_uppercase(),
         EntityType::Hash => trimmed.to_ascii_lowercase(),
         _ => trimmed.to_string(),
@@ -181,9 +179,7 @@ where
         entity: &Entity,
         source: &str,
     ) -> CacheResult<Vec<(String, CacheEntry)>> {
-        (**self)
-            .entries_for_entity(tenant_id, entity, source)
-            .await
+        (**self).entries_for_entity(tenant_id, entity, source).await
     }
 
     async fn put(&self, key: CacheKey, entry: CacheEntry) -> CacheResult<()> {
@@ -204,7 +200,10 @@ pub struct InMemoryCache {
 impl InMemoryCache {
     /// Number of currently retained entries, including expired entries not yet pruned.
     pub fn len(&self) -> usize {
-        self.entries.read().map(|entries| entries.len()).unwrap_or(0)
+        self.entries
+            .read()
+            .map(|entries| entries.len())
+            .unwrap_or(0)
     }
 
     /// Whether the cache is empty.

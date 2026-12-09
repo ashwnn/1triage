@@ -111,7 +111,7 @@ impl BudgetDenial {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ProviderState {
     minute_index: Option<i64>,
     minute_calls: u64,
@@ -121,21 +121,6 @@ struct ProviderState {
     consecutive_failures: u32,
     circuit_open_since: Option<DateTime<Utc>>,
     half_open_probe_in_flight: bool,
-}
-
-impl Default for ProviderState {
-    fn default() -> Self {
-        Self {
-            minute_index: None,
-            minute_calls: 0,
-            day: None,
-            daily_calls: 0,
-            daily_cost_micros: 0,
-            consecutive_failures: 0,
-            circuit_open_since: None,
-            half_open_probe_in_flight: false,
-        }
-    }
 }
 
 /// Runtime budget controller for one provider.
@@ -302,10 +287,7 @@ impl ProviderController {
             .unwrap_or(0);
         if let Some(cap) = self.budget.cost_cap {
             if state.daily_cost_micros.saturating_add(cost) > cap.daily_cap_micros {
-                return Err(BudgetDenial::new(
-                    BudgetDenialReason::CostCapExceeded,
-                    None,
-                ));
+                return Err(BudgetDenial::new(BudgetDenialReason::CostCapExceeded, None));
             }
         }
 
@@ -332,15 +314,34 @@ pub struct ProviderPermit {
     _semaphore: OwnedSemaphorePermit,
 }
 
+impl std::fmt::Debug for ProviderPermit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProviderPermit")
+            .field("provider", &self.controller.name())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProviderPermit {
     /// Mark the reserved call successful and release concurrency.
     pub fn success(self) {
         self.controller.record_success();
     }
 
+    /// Mark the reserved call successful at an explicit timestamp.
+    pub fn success_at(self, now: DateTime<Utc>) {
+        self.controller.record_success_at(now);
+    }
+
     /// Mark the reserved call failed and release concurrency.
     pub fn failure(self) {
         self.controller.record_failure();
+    }
+
+    /// Mark the reserved call failed at an explicit timestamp.
+    pub fn failure_at(self, now: DateTime<Utc>) {
+        self.controller.record_failure_at(now);
     }
 }
 
@@ -372,8 +373,10 @@ mod tests {
 
     #[tokio::test]
     async fn fixed_minute_quota_is_deterministic() {
-        let mut budget = ProviderBudget::default();
-        budget.rate_limit_per_minute = Some(1);
+        let budget = ProviderBudget {
+            rate_limit_per_minute: Some(1),
+            ..ProviderBudget::default()
+        };
         let controller = ProviderController::shared("test", budget);
         let permit = controller.acquire_at(at(61)).await.unwrap();
         permit.success();
@@ -384,11 +387,13 @@ mod tests {
 
     #[tokio::test]
     async fn daily_cost_cap_counts_reserved_attempts() {
-        let mut budget = ProviderBudget::default();
-        budget.cost_cap = Some(CostCap {
-            cost_per_lookup_micros: 400,
-            daily_cap_micros: 1000,
-        });
+        let budget = ProviderBudget {
+            cost_cap: Some(CostCap {
+                cost_per_lookup_micros: 400,
+                daily_cap_micros: 1000,
+            }),
+            ..ProviderBudget::default()
+        };
         let controller = ProviderController::shared("test", budget);
         controller.acquire_at(at(0)).await.unwrap().success();
         controller.acquire_at(at(1)).await.unwrap().success();
@@ -403,7 +408,11 @@ mod tests {
         budget.circuit_breaker.failure_threshold = 1;
         budget.circuit_breaker.reset_timeout = Duration::from_secs(10);
         let controller = ProviderController::shared("test", budget);
-        controller.acquire_at(at(0)).await.unwrap().failure();
+        controller
+            .acquire_at(at(0))
+            .await
+            .unwrap()
+            .failure_at(at(0));
         assert_eq!(
             controller.acquire_at(at(1)).await.unwrap_err().reason,
             BudgetDenialReason::CircuitOpen

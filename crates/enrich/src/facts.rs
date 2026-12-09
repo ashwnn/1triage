@@ -18,11 +18,7 @@ pub const DEFAULT_FACT_CONFIDENCE: f64 = 0.5;
 /// The source/entity are preserved when present because adapters such as
 /// own-history may return more specific provenance. Empty fields are filled
 /// from the invoking adapter/entity. Large strings and collections are bounded.
-pub(crate) fn normalize_facts(
-    provider_name: &str,
-    entity: &Entity,
-    facts: Vec<Fact>,
-) -> Vec<Fact> {
+pub(crate) fn normalize_facts(provider_name: &str, entity: &Entity, facts: Vec<Fact>) -> Vec<Fact> {
     facts
         .into_iter()
         .map(|mut fact| {
@@ -86,10 +82,7 @@ pub fn truncate_chars(input: &str, max_chars: usize) -> String {
     if input.chars().count() <= max_chars {
         return input.to_string();
     }
-    let mut output: String = input
-        .chars()
-        .take(max_chars.saturating_sub(20))
-        .collect();
+    let mut output: String = input.chars().take(max_chars.saturating_sub(20)).collect();
     output.push_str("…[truncated]");
     output
 }

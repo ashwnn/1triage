@@ -163,7 +163,9 @@ fn entity_domain(entity: &Entity) -> Option<String> {
 }
 
 fn url_host(value: &str) -> Option<url::Host<String>> {
-    Url::parse(value).ok().and_then(|url| url.host().map(|h| h.to_owned()))
+    Url::parse(value)
+        .ok()
+        .and_then(|url| url.host().map(|h| h.to_owned()))
 }
 
 /// Whether an IP belongs to a private/internal/non-forwardable local scope.
