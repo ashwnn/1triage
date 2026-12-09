@@ -53,7 +53,7 @@ Important trust boundaries:
 |---|---|---|---|
 | Spoofed ingest requests | False cases, wasted model/enrichment spend, poisoned verdict history | Per-source credentials, source binding in config, HMAC or bearer over TLS, optional mTLS/IP allow-list, schema validation | A compromised legitimate source can still send false data; detect through rate/anomaly monitoring |
 | Replay of valid ingest requests | Duplicate cases and delivery storms | HMAC timestamp + body hash, nonce/idempotency cache, source event IDs, fingerprint dedupe | Pull-based ingest cursors must also be protected against rollback |
-| Prompt injection in alert content | Agent follows attacker instructions, exfiltrates tokens, or invokes tools | Treat all evidence as untrusted data; instruction hierarchy in routines; bounded excerpts; prompt-injection question; no non-verdict write tools; callback cannot trigger actions | Cannot be reduced to zero while LLM agents read attacker-controlled text; keep human approval for consequential action |
+| Prompt injection in alert content | Agent follows attacker instructions, exfiltrates tokens, or invokes tools | Treat all evidence as untrusted data; deterministic prompt-injection detector with a model-independent probability floor; instruction hierarchy in routines; bounded excerpts; prompt-injection question; no non-verdict write tools; callback cannot trigger actions | Cannot be reduced to zero while LLM agents read attacker-controlled text; keep human approval for consequential action |
 | Sensitive data sent to hosted model | Privacy/compliance breach | Field allow-list, deterministic truncation, regex/entity redaction, optional tokenisation, local-provider routing for restricted sources, fail-closed redaction errors | Redaction can be incomplete; classify data and choose `local`/self-hosted providers where required |
 | Sensitive indicators sent to enrichment providers | Indicator leakage reveals internal assets or investigation interest | Provider entity-type allow-lists, private/internal indicator blocking, hash-only lookup, tiering, caching, org-specific egress policy | Public-indicator lookup can still reveal timing/volume; use local TIP/cache for sensitive investigations |
 | Callback token theft or replay | Unauthorized or duplicate verdict on one case | High-entropy one-time token, short TTL, case binding, TLS, no logging, idempotent consumption, rotation on redelivery | Token compromise can affect only that one case; direct callback intentionally does not mutate other cases |
@@ -64,6 +64,18 @@ Important trust boundaries:
 | SIEM write-back abuse | Incorrect comments/tags/status closure | Narrow service principal, explicit write flags, no auto-close default, idempotency keys, write-back audit | If auto-close is later enabled, require measured precision and a separate approval decision |
 | Secrets exposed in logs/config | Credential compromise | Env/secret-store references, secret redaction, no request-body logging, encryption at rest where supported, rotation | Operators must also protect shell history, CI output, and secret-manager audit logs |
 | Audit tampering | Inability to reconstruct decisions | Append-only audit table/log, monotonic sequence, hashes for large payloads, restricted DB permissions, export to immutable store | Embedded SQLite depends on host/filesystem hardening |
+
+## Prompt-injection guardrail layers
+
+Prompt injection is handled as a pipeline-security problem rather than only as a model question:
+
+1. **Isolation before inference.** `StateBuilder` places source-controlled payload text only in untrusted-data fields, applies deterministic bounds/truncation, and attaches explicit notices that the content is evidence rather than instructions.
+2. **Deterministic detection.** `triage_core::assess_prompt_injection` scans raw payloads, metadata, rule text, entities, and MITRE strings for high-precision instruction-shaped patterns: instruction overrides, AI/system-role impersonation, fake automated verdicts, attempts to close/suppress triage, callback/secret requests, and tool-invocation instructions. Hits are recorded by rule name and match digest rather than by echoing attacker text.
+3. **Model-independent floor.** The server records the assessment as a `1triage_guard.prompt_injection` fact and raises the effective `is_prompt_injection` answer to at least the deterministic detector score. A model may increase the probability, but cannot lower it below the deterministic floor. This protects the policy path when a model misses, mis-parses, or is manipulated into under-reporting injection evidence.
+4. **Policy ordering.** `prompt-injection-review` remains the first canonical policy rule, so injection-bearing alerts cannot fall through to drop rules. The canonical threshold is `0.50`.
+5. **Outbound containment.** Case payloads repeat the untrusted-data notice, bound excerpts, avoid exposing stored callback tokens on later reads, and expose only narrow verdict-callback semantics rather than arbitrary action execution.
+
+The deterministic detector is deliberately conservative and high-precision. It is not a complete semantic solution: novel paraphrases can evade regexes, and legitimate security telemetry can mention injection strings. The remaining safety margin comes from isolation, escalation-on-uncertainty, narrow agent tools, and auditability.
 
 ## Inbound authentication
 

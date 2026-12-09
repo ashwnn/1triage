@@ -4,6 +4,7 @@
 //! Alert, model, and agent text is never executed or interpreted as instructions.
 
 mod decision;
+mod injection;
 mod model;
 mod pack;
 mod policy;
@@ -13,6 +14,10 @@ mod util;
 
 pub use decision::{
     Answer, AnswerValidationError, DecisionRequest, DecisionResponse, ModelInfo, PolicyValue, Usage,
+};
+pub use injection::{
+    assess_prompt_injection, injection_probability_floor, PromptInjectionAssessment,
+    PromptInjectionHit,
 };
 pub use model::{
     matching_facts, Alert, Entities, Entity, EntityType, Fact, FactValidationError, RuleRef,

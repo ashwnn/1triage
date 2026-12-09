@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use triage_core::{
-    DecisionRequest, EntityType, Fact, PolicyAction, PolicySet, QuestionPack, StateBuilder,
+    assess_prompt_injection, injection_probability_floor, Answer, DecisionRequest, EntityType,
+    Fact, PolicyAction, PolicySet, QuestionPack, StateBuilder,
 };
 use triage_enrich::{EgressClass, Enricher, EnrichmentEngine, EnrichmentOptions, EnrichmentTier};
 use triage_ingest::normalize_source;
@@ -248,8 +249,28 @@ impl StandardPipeline {
         fingerprint: &str,
         alerts: Vec<triage_core::Alert>,
     ) -> Result<(), PipelineError> {
+        let injection_assessment = assess_prompt_injection(&alerts);
         let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
         let mut facts = Vec::new();
+        let mut guard_fact = Fact::new(
+            "1triage_guard",
+            fingerprint,
+            "prompt_injection",
+            json!({
+                "detected": injection_assessment.detected,
+                "score": injection_assessment.score,
+                "hits": injection_assessment.hits,
+                "scanned_strings": injection_assessment.scanned_strings,
+                "truncated": injection_assessment.truncated,
+                "guardrail": "deterministic_floor_v1"
+            }),
+        );
+        guard_fact.confidence = Some(if injection_assessment.detected {
+            0.95
+        } else {
+            0.80
+        });
+        facts.push(guard_fact);
         for alert in &alerts {
             let report = engine
                 .enrich_alert(alert, &EnrichmentOptions::default())
@@ -263,11 +284,24 @@ impl StandardPipeline {
             state: state.clone(),
             questions: self.pack.question_map(),
         };
-        let response = self
+        let mut response = self
             .provider
             .decide(&request)
             .await
             .map_err(|e| PipelineError::Internal(e.to_string()))?;
+        let model_probability = response
+            .answers
+            .get("is_prompt_injection")
+            .and_then(Answer::probability);
+        if let Some(floored) = injection_probability_floor(model_probability, &injection_assessment)
+        {
+            if injection_assessment.score > 0.0 {
+                response.answers.insert(
+                    "is_prompt_injection".to_string(),
+                    Answer::noul_with_confidence(floored, 0.95),
+                );
+            }
+        }
         let outcome = self
             .policy
             .evaluate(&response.answers, &facts)
@@ -285,6 +319,14 @@ impl StandardPipeline {
             "answers": response.answers,
             "model": response.model,
             "usage": response.usage,
+            "prompt_injection_guard": {
+                "detected": injection_assessment.detected,
+                "score": injection_assessment.score,
+                "hit_count": injection_assessment.hits.len(),
+                "truncated": injection_assessment.truncated,
+                "model_probability": model_probability,
+                "effective_probability": response.answers.get("is_prompt_injection").and_then(Answer::probability),
+            },
         });
         let input = CaseInput {
             case_id: case_id.into(),
