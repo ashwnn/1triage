@@ -159,6 +159,8 @@ fn group_key(alert: &Alert, config: &GroupingConfig, window_start_ts: i64) -> St
     let rule = config.strategy.uses_rule().then(|| {
         json!({
             "source": alert.source.siem,
+            "instance": alert.source.instance,
+            "workspace": alert.source.workspace,
             "id": alert.rule.id,
         })
     });

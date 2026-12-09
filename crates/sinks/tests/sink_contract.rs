@@ -186,7 +186,7 @@ async fn non_2xx_is_classified_and_exposes_status_and_body_snippet() {
                 assert_eq!(actual, status.as_u16());
                 assert_eq!(class, expected_class);
                 assert_eq!(body_snippet.as_deref(), Some("upstream rejected the case"));
-                assert_eq!(SinkError::remote_is_retryable(class), retryable);
+                assert_eq!(class.is_retryable(), retryable);
                 if status == StatusCode::TOO_MANY_REQUESTS {
                     assert_eq!(retry_after, Some(Duration::from_secs(17)));
                 }
@@ -194,6 +194,31 @@ async fn non_2xx_is_classified_and_exposes_status_and_body_snippet() {
             other => panic!("expected remote status error, got {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn grok_timeout_is_machine_classified_without_retrying_inside_sink() {
+    let server = MockServer::start_slow(Duration::from_millis(250)).await;
+    let config =
+        GrokConfig::new(server.url(), "grok-secret").with_timeout(Duration::from_millis(25));
+    let sink = GrokSink::with_config(config).expect("valid grok sink");
+
+    let error = sink
+        .deliver(
+            json!({"case_id":"case-1"}),
+            context("timeout-d", "timeout-i"),
+        )
+        .await
+        .expect_err("slow endpoint exceeds the configured timeout");
+    match error {
+        SinkError::Timeout { timeout } => {
+            assert_eq!(timeout, Duration::from_millis(25));
+        }
+        other => panic!("expected timeout error, got {other:?}"),
+    }
+    assert_eq!(error.class(), ErrorClass::Timeout);
+    assert!(error.is_retryable());
+    assert_eq!(server.requests().await.len(), 1);
 }
 
 #[tokio::test]
@@ -331,7 +356,10 @@ async fn receipts_redact_echoed_bearer_hmac_secret_and_signature() {
     let sink = GenericWebhookSink::with_config(config).expect("valid generic webhook sink");
 
     let receipt = sink
-        .deliver(json!({"case_id":"case-1"}), context("d-redact", "i-redact"))
+        .deliver(
+            json!({"case_id":"case-1","callback_token":"callback-secret"}),
+            context("d-redact", "i-redact"),
+        )
         .await
         .expect("echo endpoint accepts");
     let requests = server.requests().await;
@@ -342,27 +370,39 @@ async fn receipts_redact_echoed_bearer_hmac_secret_and_signature() {
     let snippet = receipt.body_snippet.unwrap_or_default();
     assert!(!snippet.contains("bearer-secret"), "{snippet}");
     assert!(!snippet.contains("hmac-secret"), "{snippet}");
+    assert!(!snippet.contains("callback-secret"), "{snippet}");
     assert!(!snippet.contains(&echoed_signature), "{snippet}");
     assert!(!snippet.contains("sha256="), "{snippet}");
     assert!(snippet.contains("[redacted]"), "{snippet}");
 }
 
 #[test]
-fn token_bucket_reports_when_next_send_is_allowed_without_sleeping() {
-    let bucket = TokenBucket::new(2, Duration::from_secs(10));
-    let start = std::time::Instant::now();
-
-    assert!(bucket.try_acquire_at(start).is_ok());
-    assert!(bucket.try_acquire_at(start).is_ok());
+fn default_sink_bucket_is_conservative_150_per_hour_not_a_150_per_hour_burst() {
+    let bucket = TokenBucket::default();
+    assert_eq!(bucket.permits(), 150);
+    assert_eq!(bucket.period(), Duration::from_secs(3600));
+    assert!(bucket.try_acquire().is_ok());
     let limited = bucket
-        .try_acquire_at(start)
+        .try_acquire()
+        .expect_err("default sink bucket does not allow a 150-send burst");
+    assert!(limited.retry_after > Duration::ZERO);
+    assert!(limited.retry_after <= Duration::from_secs(24));
+}
+
+#[test]
+fn token_bucket_reports_when_next_send_is_allowed_without_sleeping() {
+    let bucket = TokenBucket::new(2, Duration::from_millis(20));
+
+    assert!(bucket.try_acquire().is_ok());
+    assert!(bucket.try_acquire().is_ok());
+    let limited = bucket
+        .try_acquire()
         .expect_err("third acquisition exceeds capacity");
     assert!(limited.retry_after > Duration::ZERO);
-    assert!(limited.retry_after <= Duration::from_secs(5));
+    assert!(limited.retry_after <= Duration::from_millis(10));
 
-    assert!(bucket
-        .try_acquire_at(start + limited.retry_after + Duration::from_millis(1))
-        .is_ok());
+    std::thread::sleep(limited.retry_after + Duration::from_millis(5));
+    assert!(bucket.try_acquire().is_ok());
 }
 
 #[test]
@@ -556,6 +596,38 @@ async fn generic_siem_writeback_renders_comment_template_and_encodes_target_path
     assert_eq!(body["case"], json!("case-1"));
     assert_eq!(body["all_alerts"], json!(["alert/1", "alert/2"]));
     assert_eq!(body["decision_action"], json!("escalate"));
+}
+
+#[tokio::test]
+async fn generic_siem_writeback_tag_template_preserves_typed_tag_array() {
+    let server = MockServer::start(StatusCode::OK, "{}").await;
+    let sink = GenericHttpWriteback::with_config(GenericHttpWritebackConfig::new(
+        server.base_url(),
+        WritebackTemplates::default(),
+    ))
+    .expect("valid writeback sink");
+    let input = SiemWritebackInput {
+        target_id: "a1".into(),
+        alert_ids: vec!["a1".into()],
+        case_id: Some("case-1".into()),
+        operation: WritebackOperation::Tag {
+            tags: vec!["1triage".into(), "escalated".into()],
+        },
+        decision: None,
+        verdict: None,
+    };
+
+    sink.writeback(input, context("tag-delivery", "tag-idem"))
+        .await
+        .expect("tag writeback succeeds");
+
+    let requests = server.requests().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, axum::http::Method::POST);
+    assert_eq!(requests[0].path_and_query, "/alerts/a1/tags");
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(body["tags"], json!(["1triage", "escalated"]));
+    assert_eq!(body["case_id"], json!("case-1"));
 }
 
 #[tokio::test]

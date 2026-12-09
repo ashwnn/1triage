@@ -1,7 +1,7 @@
 use crate::generic_webhook::{DELIVERY_ID_HEADER, IDEMPOTENCY_KEY_HEADER};
 use crate::http::{
-    apply_custom_headers, bearer_header, build_client, parse_custom_headers, send_json_once,
-    validate_http_url,
+    apply_custom_headers, bearer_header, build_client, delivery_header_value, parse_custom_headers,
+    send_json_once, sensitive_values_from_payload, validate_http_url, validate_secret_not_empty,
 };
 use crate::rate_limit::{rate_limit_error, TokenBucket};
 use crate::types::{
@@ -253,6 +253,7 @@ pub struct GenericHttpWriteback {
     templates: WritebackTemplates,
     bearer: Option<HeaderValue>,
     custom_headers: Vec<(HeaderName, HeaderValue)>,
+    sensitive_values: Vec<SecretString>,
     client: Client,
     timeout: Duration,
     max_payload_bytes: usize,
@@ -289,6 +290,19 @@ impl GenericHttpWriteback {
                 "sink name must not be empty".into(),
             ));
         }
+        if let Some(token) = &config.bearer_token {
+            validate_secret_not_empty(token, "writeback bearer token")?;
+        }
+        let mut sensitive_values = Vec::new();
+        if let Some(token) = &config.bearer_token {
+            sensitive_values.push(token.clone());
+        }
+        sensitive_values.extend(
+            config
+                .custom_headers
+                .values()
+                .map(|value| SecretString::new(value.clone())),
+        );
         let base_url = validate_http_url(&config.base_url)?;
         let bearer = config
             .bearer_token
@@ -306,6 +320,7 @@ impl GenericHttpWriteback {
             templates: config.templates,
             bearer,
             custom_headers,
+            sensitive_values,
             client,
             timeout: config.timeout,
             max_payload_bytes: config.max_payload_bytes,
@@ -322,6 +337,7 @@ impl GenericHttpWriteback {
         &self,
         input: SiemWritebackInput,
         context: DeliveryContext,
+        extra_sensitive_values: &[String],
     ) -> Result<Receipt, SinkError> {
         if input.target_id.trim().is_empty() {
             return Err(SinkError::InvalidConfig(
@@ -356,14 +372,30 @@ impl GenericHttpWriteback {
         if let Some(bearer) = &self.bearer {
             request = request.header(header::AUTHORIZATION, bearer.clone());
         }
+        let idempotency_value = delivery_header_value(&context.idempotency_key, "idempotency_key")?;
+        let delivery_value = delivery_header_value(&context.delivery_id, "delivery_id")?;
         let payload_bytes = body.len();
         request = request
-            .header(IDEMPOTENCY_KEY_HEADER, context.idempotency_key.clone())
-            .header(DELIVERY_ID_HEADER, context.delivery_id.clone())
+            .header(IDEMPOTENCY_KEY_HEADER, idempotency_value)
+            .header(DELIVERY_ID_HEADER, delivery_value)
             .header(header::CONTENT_TYPE, "application/json")
             .body(body);
 
-        send_json_once(request, &self.name, &context, payload_bytes, self.timeout).await
+        let mut sensitive = self
+            .sensitive_values
+            .iter()
+            .map(SecretString::expose)
+            .collect::<Vec<_>>();
+        sensitive.extend(extra_sensitive_values.iter().map(String::as_str));
+        send_json_once(
+            request,
+            &self.name,
+            &context,
+            payload_bytes,
+            self.timeout,
+            &sensitive,
+        )
+        .await
     }
 }
 
@@ -378,7 +410,7 @@ impl SiemWriteback for GenericHttpWriteback {
         input: SiemWritebackInput,
         context: DeliveryContext,
     ) -> Result<Receipt, SinkError> {
-        self.writeback_inner(input, context).await
+        self.writeback_inner(input, context, &[]).await
     }
 }
 
@@ -393,8 +425,10 @@ impl Sink for GenericHttpWriteback {
         payload: Value,
         context: DeliveryContext,
     ) -> Result<Receipt, SinkError> {
+        let payload_sensitive_values = sensitive_values_from_payload(&payload);
         let input: SiemWritebackInput = serde_json::from_value(payload)?;
-        self.writeback_inner(input, context).await
+        self.writeback_inner(input, context, &payload_sensitive_values)
+            .await
     }
 }
 

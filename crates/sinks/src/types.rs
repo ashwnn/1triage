@@ -75,8 +75,11 @@ impl Severity {
     pub fn rank(self) -> u8 {
         match self {
             Self::Informational => 0,
-            Self::Unknown => 1,
-            Self::Low => 2,
+            Self::Low => 1,
+            // Unknown severity is deliberately medium-low rather than lowest:
+            // missing source metadata should not starvation-shadow a possibly
+            // important escalation during a sink-rate-limit storm.
+            Self::Unknown => 2,
             Self::Medium => 3,
             Self::High => 4,
             Self::Critical => 5,
@@ -373,12 +376,6 @@ impl SinkError {
             Self::RemoteStatus { retry_after, .. } => *retry_after,
             _ => None,
         }
-    }
-
-    /// Helper for classifying remote status responses in callers that persist
-    /// errors without storing the whole error value.
-    pub fn remote_is_retryable(class: ErrorClass) -> bool {
-        class.is_retryable()
     }
 }
 

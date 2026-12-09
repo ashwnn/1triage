@@ -255,7 +255,7 @@ async fn post_verdict_callback(
         Ok(None) => return error_json(StatusCode::NOT_FOUND, "case not found"),
         Err(err) => return error_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     };
-    let Some(mut case) = state.store.get_case(&tenant, &case_id).ok().flatten() else {
+    let Some(case) = state.store.get_case(&tenant, &case_id).ok().flatten() else {
         return error_json(StatusCode::NOT_FOUND, "case not found");
     };
     let valid = case.callback_token_hash.as_deref() == Some(auth::hash_api_key(&token).as_str())
@@ -279,10 +279,9 @@ async fn post_verdict_callback(
     };
     match state.store.add_verdict(&verdict) {
         Ok(record) => {
-            case.callback_token_hash = None;
-            case.callback_token_expires_at = None;
-            case.updated_at = Utc::now();
-            let _ = state.store.upsert_case(&case);
+            if let Err(err) = state.store.consume_callback_token(&tenant, &case_id) {
+                return error_json(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string());
+            }
             Json(json!({"ok": true, "verdict_id": record.id})).into_response()
         }
         Err(err) => error_json(StatusCode::UNPROCESSABLE_ENTITY, &err.to_string()),
@@ -344,6 +343,15 @@ async fn post_signal(
 }
 
 pub(crate) fn case_json(case: &CaseRecord) -> Value {
+    // Defense in depth: never serialize a callback credential through case
+    // reads, including rows written by older versions. Delivery payloads in
+    // the outbox are separate and are not exposed by this API.
+    let mut payload = case.payload.clone();
+    if let Some(object) = payload.as_mut().and_then(Value::as_object_mut) {
+        if object.remove("callback_token").is_some() {
+            object.insert("callback_token_present".into(), Value::Bool(true));
+        }
+    }
     json!({
         "id": case.id,
         "tenant_id": case.tenant_id,
@@ -353,7 +361,7 @@ pub(crate) fn case_json(case: &CaseRecord) -> Value {
         "status": case.status,
         "decision": case.decision,
         "state": case.state,
-        "payload": case.payload,
+        "payload": payload,
     })
 }
 

@@ -1,6 +1,6 @@
 use crate::http::{
-    apply_custom_headers, bearer_header, build_client, parse_custom_headers, send_json_once,
-    validate_http_url,
+    apply_custom_headers, bearer_header, build_client, delivery_header_value, parse_custom_headers,
+    send_json_once, sensitive_values_from_payload, validate_http_url, validate_secret_not_empty,
 };
 use crate::rate_limit::{rate_limit_error, TokenBucket};
 use crate::types::{
@@ -149,6 +149,7 @@ pub struct GenericWebhookSink {
     bearer: Option<HeaderValue>,
     hmac_secret: SecretString,
     custom_headers: Vec<(HeaderName, HeaderValue)>,
+    sensitive_values: Vec<SecretString>,
     client: Client,
     timeout: Duration,
     max_payload_bytes: usize,
@@ -186,6 +187,20 @@ impl GenericWebhookSink {
         let hmac_secret = config.hmac_secret.ok_or_else(|| {
             SinkError::InvalidConfig("generic webhook requires an HMAC secret".into())
         })?;
+        validate_secret_not_empty(&hmac_secret, "generic webhook HMAC secret")?;
+        if let Some(token) = &config.bearer_token {
+            validate_secret_not_empty(token, "generic webhook bearer token")?;
+        }
+        let mut sensitive_values = vec![hmac_secret.clone()];
+        if let Some(token) = &config.bearer_token {
+            sensitive_values.push(token.clone());
+        }
+        sensitive_values.extend(
+            config
+                .custom_headers
+                .values()
+                .map(|value| SecretString::new(value.clone())),
+        );
         let url = validate_http_url(&config.url)?;
         let bearer = config
             .bearer_token
@@ -200,6 +215,7 @@ impl GenericWebhookSink {
             bearer,
             hmac_secret,
             custom_headers,
+            sensitive_values,
             client,
             timeout: config.timeout,
             max_payload_bytes: config.max_payload_bytes,
@@ -232,6 +248,7 @@ impl Sink for GenericWebhookSink {
         payload: Value,
         context: DeliveryContext,
     ) -> Result<Receipt, SinkError> {
+        let payload_sensitive_values = sensitive_values_from_payload(&payload);
         let body = serde_json::to_vec(&payload)?;
         if body.len() > self.max_payload_bytes {
             return Err(SinkError::PayloadTooLarge {
@@ -248,7 +265,13 @@ impl Sink for GenericWebhookSink {
         mac.update(timestamp.as_bytes());
         mac.update(b".");
         mac.update(&body);
-        let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+        let signature_hex = hex::encode(mac.finalize().into_bytes());
+        let signature = format!("sha256={signature_hex}");
+        let mut signature_value = HeaderValue::from_str(&signature)
+            .expect("hex HMAC signature is always a valid header value");
+        signature_value.set_sensitive(true);
+        let idempotency_value = delivery_header_value(&context.idempotency_key, "idempotency_key")?;
+        let delivery_value = delivery_header_value(&context.delivery_id, "delivery_id")?;
 
         let mut request = self.client.post(self.url.clone());
         request = apply_custom_headers(request, &self.custom_headers);
@@ -258,12 +281,28 @@ impl Sink for GenericWebhookSink {
         let payload_bytes = body.len();
         request = request
             .header(TIMESTAMP_HEADER, timestamp)
-            .header(SIGNATURE_HEADER, signature)
-            .header(IDEMPOTENCY_KEY_HEADER, context.idempotency_key.clone())
-            .header(DELIVERY_ID_HEADER, context.delivery_id.clone())
+            .header(SIGNATURE_HEADER, signature_value)
+            .header(IDEMPOTENCY_KEY_HEADER, idempotency_value)
+            .header(DELIVERY_ID_HEADER, delivery_value)
             .header(header::CONTENT_TYPE, "application/json")
             .body(body);
 
-        send_json_once(request, &self.name, &context, payload_bytes, self.timeout).await
+        let mut sensitive = self
+            .sensitive_values
+            .iter()
+            .map(SecretString::expose)
+            .collect::<Vec<_>>();
+        sensitive.push(signature.as_str());
+        sensitive.push(signature_hex.as_str());
+        sensitive.extend(payload_sensitive_values.iter().map(String::as_str));
+        send_json_once(
+            request,
+            &self.name,
+            &context,
+            payload_bytes,
+            self.timeout,
+            &sensitive,
+        )
+        .await
     }
 }

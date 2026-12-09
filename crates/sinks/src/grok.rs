@@ -1,4 +1,7 @@
-use crate::http::{bearer_header, build_client, send_json_once, validate_http_url};
+use crate::http::{
+    bearer_header, build_client, send_json_once, sensitive_values_from_payload, validate_http_url,
+    validate_secret_not_empty,
+};
 use crate::rate_limit::{rate_limit_error, TokenBucket};
 use crate::types::{
     DeliveryContext, Receipt, SecretString, Sink, SinkError, DEFAULT_MAX_PAYLOAD_BYTES,
@@ -93,6 +96,7 @@ impl GrokConfig {
 pub struct GrokSink {
     name: String,
     url: Url,
+    key: SecretString,
     authorization: HeaderValue,
     client: Client,
     timeout: Duration,
@@ -105,6 +109,7 @@ impl fmt::Debug for GrokSink {
         f.debug_struct("GrokSink")
             .field("name", &self.name)
             .field("url", &"<redacted>")
+            .field("key", &self.key)
             .field("authorization", &"<redacted>")
             .field("timeout", &self.timeout)
             .field("max_payload_bytes", &self.max_payload_bytes)
@@ -126,12 +131,14 @@ impl GrokSink {
                 "sink name must not be empty".into(),
             ));
         }
+        validate_secret_not_empty(&config.key, "grok webhook key")?;
         let url = validate_http_url(&config.webhook_url)?;
         let authorization = bearer_header(&config.key)?;
         let client = build_client(config.timeout)?;
         Ok(Self {
             name: config.name,
             url,
+            key: config.key,
             authorization,
             client,
             timeout: config.timeout,
@@ -157,6 +164,7 @@ impl Sink for GrokSink {
         payload: Value,
         context: DeliveryContext,
     ) -> Result<Receipt, SinkError> {
+        let payload_sensitive_values = sensitive_values_from_payload(&payload);
         let body = serde_json::to_vec(&payload)?;
         if body.len() > self.max_payload_bytes {
             return Err(SinkError::PayloadTooLarge {
@@ -167,12 +175,23 @@ impl Sink for GrokSink {
 
         self.rate_limiter.try_acquire().map_err(rate_limit_error)?;
 
+        let payload_bytes = body.len();
         let request = self
             .client
             .post(self.url.clone())
             .header(header::AUTHORIZATION, self.authorization.clone())
             .header(header::CONTENT_TYPE, "application/json")
-            .body(body.clone());
-        send_json_once(request, &self.name, &context, body.len(), self.timeout).await
+            .body(body);
+        let mut sensitive = vec![self.key.expose()];
+        sensitive.extend(payload_sensitive_values.iter().map(String::as_str));
+        send_json_once(
+            request,
+            &self.name,
+            &context,
+            payload_bytes,
+            self.timeout,
+            &sensitive,
+        )
+        .await
     }
 }

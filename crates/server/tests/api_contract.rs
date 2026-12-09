@@ -156,6 +156,21 @@ async fn verdict_callback_requires_one_time_token_and_stores_verdict() {
     let verdicts = store.verdicts_for_case("acme", "c_test").unwrap();
     assert_eq!(verdicts.len(), 1);
     assert_eq!(verdicts[0].verdict, "malicious");
+    let case = store.get_case("acme", "c_test").unwrap().unwrap();
+    assert_eq!(case.status, "responded", "verdict must not be overwritten");
+    assert!(case.callback_token_hash.is_none());
+
+    let req = Request::post("/v1/cases/c_test/verdict")
+        .header("content-type", "application/json")
+        .header("x-1triage-callback-token", token)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.oneshot(req).await.unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::UNAUTHORIZED,
+        "callback token is one-time"
+    );
 }
 
 #[tokio::test]

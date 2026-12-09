@@ -63,12 +63,21 @@ impl fmt::Debug for TokenBucket {
 
 impl Default for TokenBucket {
     fn default() -> Self {
-        Self::new(DEFAULT_RATE_LIMIT_PERMITS, DEFAULT_RATE_LIMIT_PERIOD)
+        // Grok's documented routine ceiling is 200 runs/hour. A token bucket
+        // whose burst capacity is also 150 can admit nearly 300 sends in its
+        // first hour when the bucket starts full. The sink default therefore
+        // uses a burst capacity of one while retaining the same continuous
+        // 150/hour refill rate.
+        Self::leaky(DEFAULT_RATE_LIMIT_PERMITS, DEFAULT_RATE_LIMIT_PERIOD)
     }
 }
 
 impl TokenBucket {
-    /// Construct a full token bucket.
+    /// Construct a full token bucket whose burst capacity equals `permits`.
+    ///
+    /// This is appropriate when controlled bursts are acceptable. Use
+    /// [`TokenBucket::leaky`] or [`TokenBucket::with_burst_capacity`] when the
+    /// downstream quota is enforced in strict hourly windows.
     ///
     /// # Panics
     ///
@@ -90,6 +99,28 @@ impl TokenBucket {
         }
     }
 
+    /// Construct a conservative continuously refilling bucket with a burst
+    /// capacity of one token. The first send can proceed immediately; later
+    /// sends are paced at `period / permits` intervals.
+    pub fn leaky(permits: u32, period: Duration) -> Self {
+        Self::new(permits, period).with_burst_capacity(1)
+    }
+
+    /// Override burst capacity while preserving the configured continuous
+    /// refill rate. The adjustment is intended for use immediately after
+    /// construction, before the bucket is shared with workers.
+    pub fn with_burst_capacity(mut self, burst_capacity: u32) -> Self {
+        assert!(
+            burst_capacity > 0,
+            "token bucket burst capacity must be non-zero"
+        );
+        self.capacity = f64::from(burst_capacity);
+        let mut state = self.lock_state();
+        state.tokens = state.tokens.min(self.capacity);
+        drop(state);
+        self
+    }
+
     /// Configured permit count.
     pub fn permits(&self) -> u32 {
         self.configured_permits
@@ -107,10 +138,9 @@ impl TokenBucket {
 
     /// Attempt to consume one token at a supplied instant.
     ///
-    /// The instant-based method is public so outbox tests and simulations can
-    /// exercise deterministic time behavior. `Instant` remains monotonic, so a
-    /// caller cannot meaningfully forge refill time in production.
-    pub fn try_acquire_at(&self, now: Instant) -> Result<(), RateLimit> {
+    /// This is crate-internal so tests and sink implementations cannot mint
+    /// tokens by supplying artificial future instants.
+    pub(crate) fn try_acquire_at(&self, now: Instant) -> Result<(), RateLimit> {
         let mut state = self.lock_state();
         self.refill(&mut state, now);
         if state.tokens >= 1.0 {
@@ -132,7 +162,7 @@ impl TokenBucket {
     }
 
     /// Instant-based variant of [`TokenBucket::next_allowed_in`].
-    pub fn next_allowed_in_at(&self, now: Instant) -> Option<Duration> {
+    pub(crate) fn next_allowed_in_at(&self, now: Instant) -> Option<Duration> {
         let mut state = self.lock_state();
         self.refill(&mut state, now);
         if state.tokens >= 1.0 {

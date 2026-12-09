@@ -711,6 +711,20 @@ impl Store {
         Ok(record)
     }
 
+    /// Consume a case callback token without overwriting any other case state.
+    ///
+    /// This deliberately performs a narrow SQL update: verdict creation already
+    /// changes the case status, and upserting a stale in-memory case here would
+    /// regress it back to open.
+    pub fn consume_callback_token(&self, tenant_id: &str, case_id: &str) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "UPDATE cases SET callback_token_hash = NULL, callback_token_expires_at = NULL, updated_at = ?3 WHERE tenant_id = ?1 AND id = ?2",
+            params![tenant_id, case_id, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
     /// List verdicts for a case.
     pub fn verdicts_for_case(&self, tenant_id: &str, case_id: &str) -> Result<Vec<VerdictRecord>> {
         let conn = self.lock();
