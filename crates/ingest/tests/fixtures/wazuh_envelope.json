@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.ingest/v1",
+  "siem": "wazuh",
+  "sent_at": "2026-01-15T08:23:46Z",
+  "installation_id": "customer-lab-01",
+  "plugin": {
+    "name": "1triage-wazuh",
+    "version": "0.1.0",
+    "kind": "integration-script"
+  },
+  "payload": {
+    "alert": {
+      "timestamp": "2026-01-15T08:23:45.123+0000",
+      "rule": {
+        "level": 7,
+        "description": "New host scanning - nmap.",
+        "id": "92023",
+        "firedtimes": 1,
+        "groups": ["sca", "scan"]
+      },
+      "agent": {
+        "id": "002",
+        "name": "db-internal-02",
+        "ip": "10.0.4.20"
+      },
+      "manager": {
+        "name": "wazuh-manager-01"
+      },
+      "id": "1768465426.111111",
+      "decoder": {
+        "name": "sca"
+      },
+      "data": {
+        "srcip": "10.0.4.55",
+        "dsthost": "db-internal-02"
+      },
+      "location": "wodle-scan",
+      "full_log": "Host db-internal-02 scanned by 10.0.4.55"
+    },
+    "alert_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "bytes_read": 1024,
+    "truncated": false
+  },
+  "transport": {
+    "mechanism": "wazuh-custom-integration",
+    "alert_format": "json",
+    "parse_error": null
+  }
+}

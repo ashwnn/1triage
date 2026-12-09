@@ -1,0 +1,33 @@
+{
+  "app": "search",
+  "owner": "soc-admin",
+  "search_name": "Suspicious Process Execution - Batch",
+  "sid": "scheduler__soc-admin__search__RMD9a8b7c6d5e4f321_at_1768467600",
+  "results_link": "https://splunk.example.com/en-US/app/search/@go?sid=scheduler__soc-admin__search__RMD9a8b7c6d5e4f321_at_1768467600",
+  "server_host": "splunk-sh-01",
+  "results": [
+    {
+      "_time": "1768467000",
+      "host": "WS-HR-011",
+      "user": "l.jones",
+      "src_ip": "10.0.5.11",
+      "process": "rundll32.exe",
+      "file_hash": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    {
+      "_time": "2026-01-15T08:30:00.000-07:00",
+      "host": "WS-HR-012",
+      "user": "k.wong",
+      "src_ip": "10.0.5.12",
+      "process": "regsvr32.exe",
+      "url": "https://evil-cdn.bad-example.net/payload.dll"
+    },
+    {
+      "_time": "1768467060.500",
+      "host": "WS-HR-013",
+      "user": "l.jones",
+      "dest_ip": "203.0.113.99",
+      "process": "powershell.exe"
+    }
+  ]
+}

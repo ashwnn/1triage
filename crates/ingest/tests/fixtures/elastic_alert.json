@@ -1,0 +1,57 @@
+{
+  "_id": "c4d6e1b0-9f1a-4c2b-b8d3-7e5f6a0b1c2d",
+  "_index": ".internal.alerts-security.alerts-default-000001",
+  "@timestamp": "2026-01-15T08:01:02.345Z",
+  "kibana": {
+    "alert": {
+      "uuid": "d5e6f7a8-0000-1111-2222-333344445555",
+      "severity": "high",
+      "status": "active",
+      "original_time": "2026-01-15T08:00:58.000Z",
+      "rule": {
+        "rule_id": "aws-cloudtrail-credential-exfil",
+        "id": "f1e2d3c4-b5a6-7890-abcd-ef1234567890",
+        "name": "Unusual AWS API credential exfiltration attempt",
+        "severity": "high",
+        "type": "query",
+        "uuid": "f1e2d3c4-b5a6-7890-abcd-ef1234567890"
+      },
+      "workflow_status": "open"
+    }
+  },
+  "host": {
+    "name": "ip-10-0-1-20.ec2.internal",
+    "id": "i-0abcd1234efgh5678",
+    "os": {
+      "type": "linux"
+    }
+  },
+  "user": {
+    "name": "aws-admin",
+    "email": "admin@example.com"
+  },
+  "source": {
+    "ip": "203.0.113.5"
+  },
+  "destination": {
+    "ip": "10.0.1.20"
+  },
+  "process": {
+    "name": "aws",
+    "executable": "/usr/local/bin/aws",
+    "command_line": "aws s3 sync s3://internal-backups /tmp/x"
+  },
+  "file": {
+    "hash": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "url": {
+    "full": "https://malicious.example.net/beacon"
+  },
+  "event": {
+    "kind": "signal",
+    "action": "execution",
+    "severity": 75
+  }
+}

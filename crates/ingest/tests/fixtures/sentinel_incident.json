@@ -1,0 +1,63 @@
+{
+  "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/soc-rg/providers/Microsoft.OperationalInsights/workspaces/soc-prod/providers/Microsoft.SecurityInsights/Incidents/9f2f6b64-2e21-4e2a-9e60-1c300a9f6e21",
+  "name": "9f2f6b64-2e21-4e2a-9e60-1c300a9f6e21",
+  "type": "Microsoft.SecurityInsights/Incidents",
+  "properties": {
+    "title": "Unfamiliar sign-in properties followed by inbox rule creation",
+    "description": "Sign-in from an unusual location preceded creation of a malicious inbox forwarding rule.",
+    "severity": "High",
+    "status": "New",
+    "incidentNumber": 421,
+    "createdTimeUtc": "2026-01-15T07:58:12.1234567Z",
+    "incidentUrl": "https://portal.azure.com/#asset/Microsoft_Azure_Security_Insights/Incident/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/soc-rg/providers/Microsoft.OperationalInsights/workspaces/soc-prod/providers/Microsoft.SecurityInsights/Incidents/9f2f6b64-2e21-4e2a-9e60-1c300a9f6e21",
+    "providerName": "Microsoft Sentinel",
+    "owner": {
+      "email": "soc@example.com"
+    },
+    "additionalData": {
+      "alertsCount": 2,
+      "bookmarksCount": 0,
+      "commentsCount": 0,
+      "techniques": ["T1078", "T1114"],
+      "tactics": ["InitialAccess", "Collection"]
+    },
+    "relatedEntities": [
+      {
+        "kind": "Account",
+        "properties": {
+          "accountName": "j.doe",
+          "upnSuffix": "example.com",
+          "friendlyName": "j.doe@example.com",
+          "aadUserId": "aaaa1111-bbbb-2222-cccc-333333333333"
+        }
+      },
+      {
+        "kind": "Host",
+        "properties": {
+          "hostName": "VPN-GW-01",
+          "friendlyName": "vpn-gw-01.example.com"
+        }
+      },
+      {
+        "kind": "Ip",
+        "properties": {
+          "address": "198.51.100.23",
+          "friendlyName": "198.51.100.23"
+        }
+      },
+      {
+        "kind": "Url",
+        "properties": {
+          "url": "https://login.example-phish.net/auth"
+        }
+      },
+      {
+        "kind": "FileHash",
+        "properties": {
+          "algorithm": "SHA256",
+          "value": "A591A6D40BF420404A011733CFB7B190D62C65BF0BCDA32B57B277D9AD9F146E"
+        }
+      }
+    ]
+  }
+}

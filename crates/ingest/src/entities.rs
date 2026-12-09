@@ -5,9 +5,6 @@ use regex::Regex;
 use std::collections::HashSet;
 use triage_core::{Entity, EntityType};
 
-static DOMAIN_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\.?").unwrap()
-});
 static URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(?i)https?://[^\s\"'<>)\]}]+"#).unwrap());
 static EMAIL_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b").unwrap());

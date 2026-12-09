@@ -1,0 +1,58 @@
+{
+  "detector": {
+    "id": "d3b1a2c4-e5f6-7890-abcd-ef1234567890",
+    "name": "Windows credential access detector",
+    "type": "windows",
+    "enabled": true
+  },
+  "trigger": {
+    "id": "t9w8v7u6-0000-1111-2222-333344445555",
+    "name": "high-severity credential access trigger",
+    "severity": "1"
+  },
+  "period_start": "2026-01-15T15:00:00.000Z",
+  "period_end": "2026-01-15T15:05:00.000Z",
+  "findings": [
+    {
+      "id": "f8f1e2d3-c4b5-a697-8877-665544332211",
+      "detectorId": "d3b1a2c4-e5f6-7890-abcd-ef1234567890",
+      "related_doc_ids": ["log-001"],
+      "queries": [
+        {
+          "id": "sigma-lsass-access",
+          "name": "LSASS memory read by unsigned binary",
+          "severity": "high",
+          "tags": ["attack.credential_access", "attack.t1003"]
+        }
+      ],
+      "timestamp": 1768496400000,
+      "document": {
+        "host": "WS-FIN-021",
+        "user": "SYSTEM",
+        "src_ip": "10.0.9.21",
+        "process": "procdump64.exe",
+        "file_hash": "c591a6d40bf420404a011733cfb7b190d62c65bf0bcda32b57b277d9ad9f146e"
+      }
+    },
+    {
+      "id": "f8f1e2d3-c4b5-a697-8877-665544332212",
+      "detectorId": "d3b1a2c4-e5f6-7890-abcd-ef1234567890",
+      "related_doc_ids": ["log-002"],
+      "queries": [
+        {
+          "id": "sigma-mimikatz-behavior",
+          "name": "Possible Mimikatz sekurlsa behavior",
+          "severity": "critical",
+          "tags": ["attack.credential_access", "attack.t1003.001"]
+        }
+      ],
+      "timestamp": 1768496460000,
+      "document": {
+        "host": "WS-FIN-021",
+        "user": "svc-backup",
+        "dest_ip": "203.0.113.66",
+        "process": "memread.exe"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "_id": "flat-abc-123",
+  "@timestamp": "2026-01-15T10:02:03Z",
+  "kibana.alert.rule.rule_id": "endpoint-lsass-dump",
+  "kibana.alert.rule.name": "LSASS memory access by unsigned process",
+  "kibana.alert.rule.severity": "critical",
+  "kibana.alert.severity": "critical",
+  "kibana.alert.original_time": "2026-01-15T10:02:00Z",
+  "host.name": "WS-FIN-044",
+  "user.name": "SYSTEM",
+  "process.executable": "C:\\Windows\\Temp\\psv.exe",
+  "process.name": "psv.exe",
+  "file.hash.sha256": "B591A6D40BF420404A011733CFB7B190D62C65BF0BCDA32B57B277D9AD9F146E",
+  "source.ip": "10.0.8.44",
+  "destination.ip": "10.0.8.1"
+}

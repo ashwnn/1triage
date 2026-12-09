@@ -1,7 +1,26 @@
-//! SIEM payload normalization, entity extraction, and deterministic pre-filtering.
+//! Ingest normalization and deterministic pre-filtering for 1triage.
+//!
+//! This crate converts SIEM-specific payloads — including the plugin
+//! envelopes produced by the artifacts in `plugins/` — into the canonical
+//! [`triage_core::Alert`] model, and provides the deterministic pre-filter
+//! helpers (fingerprint dedupe, time-window grouping, allow/suppress matching,
+//! hash-based sampling) that run before any model call.
+//!
+//! # Security contract
+//!
+//! Alert content is attacker-controlled data. Normalizers copy values; they
+//! never evaluate, execute, or interpret payload strings as instructions,
+//! queries, code, or path expressions. Field mappings for the generic
+//! normalizer come from operator configuration, never from the payload, and
+//! use only the safe dot-path subset documented in [`dotpath`] — deliberately
+//! not JMESPath. If richer mapping is ever required, adopt a maintained
+//! JMESPath crate rather than growing the mini-language.
 
 mod dotpath;
 mod entities;
+mod generic;
+mod prefilter;
+mod siem;
 mod timeparse;
 
 pub use dotpath::{resolve_path, DotPath, DotPathError};
@@ -9,21 +28,23 @@ pub use entities::{
     classify_value, extract_entities_from_text, normalize_entity_value, EntitySet, MAX_ENTITY_LEN,
     MAX_EXTRACTED_ENTITIES,
 };
+pub use generic::FieldMap;
+pub use prefilter::{
+    window_group_key, DedupeCache, ListAction, MatchEntry, MatchList, PreFilter, PreFilterDecision,
+    Sampler,
+};
 pub use timeparse::{parse_time_str, parse_time_value, TimeWarning};
 
 use chrono::{DateTime, Utc};
-use once_cell::sync::Lazy;
-use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use thiserror::Error;
-use triage_core::{Alert, Entity, EntityType, RuleRef, Source};
+use triage_core::{Alert, EntityType, RuleRef, Source};
 
 /// Ingest errors.
 #[derive(Debug, Error)]
 pub enum IngestError {
-    /// Payload does not look like an object/event.
+    /// Payload cannot yield alert content (wrong shape, empty plugin envelope).
     #[error("invalid payload: {0}")]
     InvalidPayload(String),
     /// Source is unsupported.
@@ -35,628 +56,334 @@ pub enum IngestError {
 pub type Result<T> = std::result::Result<T, IngestError>;
 
 /// Payload normalizer interface.
+///
+/// One implementation per SIEM source. Because some SIEM payloads carry
+/// multiple detections (Sentinel incident alert arrays, Splunk result rows,
+/// OpenSearch findings, Elastic rule-action batches), normalization returns
+/// zero or more alerts rather than exactly one.
+///
+/// The simple two-argument [`Normalizer::normalize`] uses the current receipt
+/// time as ingest time, which is the natural behavior at the HTTP edge.
+/// [`Normalizer::normalize_at`] accepts the ingest time explicitly and is the
+/// deterministic entry point used by replay, evaluation, and tests.
 pub trait Normalizer {
-    /// Source name.
+    /// Source name, for example `wazuh` or `sentinel`.
     fn source(&self) -> &'static str;
-    /// Normalize one plugin/SIEM payload into one or more alerts.
-    fn normalize(
+
+    /// Normalize one plugin/SIEM payload into zero or more alerts.
+    fn normalize(&self, tenant_id: &str, payload: Value) -> Result<Vec<Alert>> {
+        self.normalize_at(tenant_id, payload, Utc::now())
+    }
+
+    /// Normalize with an explicit ingest timestamp. The ingest timestamp is
+    /// the deterministic fallback for missing or invalid alert times.
+    fn normalize_at(
         &self,
         tenant_id: &str,
         payload: Value,
-        received_at: DateTime<Utc>,
+        ingest_time: DateTime<Utc>,
     ) -> Result<Vec<Alert>>;
 }
 
-/// Normalize a supported source with built-in heuristics.
+/// Generic dot-path normalizer.
+#[derive(Debug, Clone, Default)]
+pub struct GenericNormalizer {
+    pub(crate) map: Option<FieldMap>,
+}
+/// Wazuh normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WazuhNormalizer;
+/// Sentinel normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SentinelNormalizer;
+/// Elastic normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ElasticNormalizer;
+/// Splunk normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SplunkNormalizer;
+/// OpenSearch normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpenSearchNormalizer;
+/// Graylog normalizer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GraylogNormalizer;
+
+/// Return a built-in normalizer by SIEM source name, or `None` for unknown
+/// sources. The generic normalizer uses the documented default field map;
+/// construct [`GenericNormalizer`] with a custom [`FieldMap`] for
+/// operator-configured mappings.
+pub fn normalizer_for(source: &str) -> Option<Box<dyn Normalizer>> {
+    match source {
+        "generic" => Some(Box::new(GenericNormalizer::default())),
+        "wazuh" => Some(Box::new(WazuhNormalizer)),
+        "sentinel" => Some(Box::new(SentinelNormalizer)),
+        "elastic" => Some(Box::new(ElasticNormalizer)),
+        "splunk" => Some(Box::new(SplunkNormalizer)),
+        "opensearch" => Some(Box::new(OpenSearchNormalizer)),
+        "graylog" => Some(Box::new(GraylogNormalizer)),
+        _ => None,
+    }
+}
+
+/// Normalize a supported source with the built-in normalizers, using an
+/// explicit ingest timestamp. This is the ingest pipeline entry point.
 pub fn normalize_source(
     tenant_id: &str,
     source: &str,
     payload: Value,
     received_at: DateTime<Utc>,
 ) -> Result<Vec<Alert>> {
-    match source {
-        "generic" => GenericNormalizer.normalize(tenant_id, payload, received_at),
-        "wazuh" => WazuhNormalizer.normalize(tenant_id, payload, received_at),
-        "sentinel" => SentinelNormalizer.normalize(tenant_id, payload, received_at),
-        "elastic" => ElasticNormalizer.normalize(tenant_id, payload, received_at),
-        "splunk" => SplunkNormalizer.normalize(tenant_id, payload, received_at),
-        "opensearch" => OpenSearchNormalizer.normalize(tenant_id, payload, received_at),
-        "graylog" => GraylogNormalizer.normalize(tenant_id, payload, received_at),
-        other => Err(IngestError::UnsupportedSource(other.to_string())),
+    if is_canonical_envelope(&payload) {
+        return normalize_canonical_envelope(tenant_id, source, payload, received_at);
+    }
+    match normalizer_for(source) {
+        Some(normalizer) => normalizer.normalize_at(tenant_id, payload, received_at),
+        None => Err(IngestError::UnsupportedSource(source.to_string())),
     }
 }
 
-/// Generic dot-path normalizer.
-pub struct GenericNormalizer;
-/// Wazuh normalizer.
-pub struct WazuhNormalizer;
-/// Sentinel normalizer.
-pub struct SentinelNormalizer;
-/// Elastic normalizer.
-pub struct ElasticNormalizer;
-/// Splunk normalizer.
-pub struct SplunkNormalizer;
-/// OpenSearch normalizer.
-pub struct OpenSearchNormalizer;
-/// Graylog normalizer.
-pub struct GraylogNormalizer;
-
-impl Normalizer for GenericNormalizer {
-    fn source(&self) -> &'static str {
-        "generic"
-    }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        Ok(vec![build_alert(
-            tenant_id,
-            "generic",
-            &payload,
-            received_at,
-        )])
-    }
+fn is_canonical_envelope(payload: &Value) -> bool {
+    payload.get("schema").and_then(Value::as_str) == Some("1triage.ingest/v1")
+        && payload.get("raw").is_some()
+        && payload.get("external_id").is_some()
+        && payload.get("title").is_some()
 }
 
-impl Normalizer for WazuhNormalizer {
-    fn source(&self) -> &'static str {
-        "wazuh"
+/// Normalize the canonical top-level `1triage.ingest/v1` envelope produced by
+/// the integration artifacts. This form is deliberately distinct from the
+/// older thin-plugin wrapper (`payload.alert`): canonical fields are already
+/// SIEM-independent, so normalization preserves them directly instead of
+/// guessing at a native alert shape inside `raw`.
+fn normalize_canonical_envelope(
+    tenant_id: &str,
+    endpoint_source: &str,
+    payload: Value,
+    received_at: DateTime<Utc>,
+) -> Result<Vec<Alert>> {
+    let mut warnings = Vec::new();
+    let occurred = payload.get("occurred_at").cloned().unwrap_or(Value::Null);
+    let (time, warning) = parse_time_value(&occurred, received_at);
+    if let Some(warning) = warning {
+        warnings.push(warning.reason());
     }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        Ok(vec![build_alert(tenant_id, "wazuh", &raw, received_at)])
+    if occurred.is_null() {
+        warnings.push("time_missing".into());
     }
-}
 
-impl Normalizer for SentinelNormalizer {
-    fn source(&self) -> &'static str {
-        "sentinel"
-    }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        if let Some(alerts) = raw
-            .get("alerts")
-            .or_else(|| raw.pointer("/properties/alerts"))
-            .and_then(Value::as_array)
-        {
-            if !alerts.is_empty() {
-                return Ok(alerts
-                    .iter()
-                    .map(|item| {
-                        let mut merged = item.clone();
-                        if let Some(obj) = merged.as_object_mut() {
-                            obj.insert("incident".into(), raw.clone());
-                        }
-                        build_alert(tenant_id, "sentinel", &merged, received_at)
-                    })
-                    .collect());
+    let id = payload
+        .get("external_id")
+        .and_then(value_to_string)
+        .unwrap_or_else(|| stable_id(&payload));
+    let title = payload
+        .get("title")
+        .and_then(value_to_string)
+        .unwrap_or_else(|| "untitled alert".into());
+    let rule = payload.get("rule").cloned().unwrap_or(Value::Null);
+    let rule_id = rule
+        .get("id")
+        .and_then(value_to_string)
+        .unwrap_or_else(|| title.clone());
+    let rule_name = rule
+        .get("name")
+        .and_then(value_to_string)
+        .unwrap_or_else(|| title.clone());
+    let severity = payload
+        .get("severity")
+        .and_then(value_to_string)
+        .map(|s| s.to_lowercase());
+
+    let mut entities = EntitySet::new();
+    if let Some(map) = payload.get("entities").and_then(Value::as_object) {
+        for (key, values) in map {
+            let singular = key.strip_suffix('s').unwrap_or(key);
+            let kind = match singular {
+                "host" => Some(EntityType::Host),
+                "user" => Some(EntityType::User),
+                "ip" => Some(EntityType::Ip),
+                "domain" => Some(EntityType::Domain),
+                "url" => Some(EntityType::Url),
+                "hash" => Some(EntityType::Hash),
+                "process" => Some(EntityType::Process),
+                "file" => Some(EntityType::Other),
+                "cloud_resource" => Some(EntityType::CloudAccount),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                if let Some(items) = values.as_array() {
+                    for value in items.iter().filter_map(Value::as_str) {
+                        entities.push(kind, value);
+                    }
+                } else if let Some(value) = values.as_str() {
+                    entities.push(kind, value);
+                }
             }
         }
-        Ok(vec![build_alert(tenant_id, "sentinel", &raw, received_at)])
     }
-}
 
-impl Normalizer for ElasticNormalizer {
-    fn source(&self) -> &'static str {
-        "elastic"
+    let mut mitre = Vec::new();
+    if let Some(value) = rule.pointer("/mitre/techniques") {
+        collect_strings(value, &mut mitre);
     }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        if let Some(alerts) = raw.get("alerts").and_then(Value::as_array) {
-            if !alerts.is_empty() {
-                return Ok(alerts
-                    .iter()
-                    .cloned()
-                    .map(|item| build_alert(tenant_id, "elastic", &item, received_at))
-                    .collect());
-            }
-        }
-        Ok(vec![build_alert(tenant_id, "elastic", &raw, received_at)])
+    if let Some(value) = rule.get("tags") {
+        collect_strings(value, &mut mitre);
     }
-}
+    mitre.sort();
+    mitre.dedup();
 
-impl Normalizer for SplunkNormalizer {
-    fn source(&self) -> &'static str {
-        "splunk"
-    }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        if let Some(rows) = raw
-            .get("results")
-            .or_else(|| raw.get("rows"))
-            .and_then(Value::as_array)
-        {
-            if !rows.is_empty() {
-                return Ok(rows
-                    .iter()
-                    .map(|row| {
-                        let mut merged = row.clone();
-                        if let Some(obj) = merged.as_object_mut() {
-                            obj.insert("splunk".into(), raw.clone());
-                        }
-                        build_alert(tenant_id, "splunk", &merged, received_at)
-                    })
-                    .collect());
-            }
-        }
-        Ok(vec![build_alert(tenant_id, "splunk", &raw, received_at)])
-    }
-}
-
-impl Normalizer for OpenSearchNormalizer {
-    fn source(&self) -> &'static str {
-        "opensearch"
-    }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        Ok(vec![build_alert(
-            tenant_id,
-            "opensearch",
-            &raw,
-            received_at,
-        )])
-    }
-}
-
-impl Normalizer for GraylogNormalizer {
-    fn source(&self) -> &'static str {
-        "graylog"
-    }
-    fn normalize(
-        &self,
-        tenant_id: &str,
-        payload: Value,
-        received_at: DateTime<Utc>,
-    ) -> Result<Vec<Alert>> {
-        let raw = unwrap_plugin_payload(payload);
-        Ok(vec![build_alert(tenant_id, "graylog", &raw, received_at)])
-    }
-}
-
-fn unwrap_plugin_payload(payload: Value) -> Value {
-    payload
-        .get("alert")
-        .or_else(|| payload.get("payload"))
-        .or_else(|| payload.get("body"))
-        .cloned()
-        .unwrap_or(payload)
-}
-
-fn build_alert(tenant_id: &str, siem: &str, value: &Value, received_at: DateTime<Utc>) -> Alert {
-    let id = first_string(
-        value,
-        &[
-            "id",
-            "_id",
-            "alert_id",
-            "event.id",
-            "event.id",
-            "properties.incidentId",
-            "incident_id",
-            "sid",
-            "event_definition_id",
-        ],
-    )
-    .unwrap_or_else(|| stable_id(value));
-    let rule_id = first_string(
-        value,
-        &[
-            "rule.id",
-            "rule_id",
-            "kibana.alert.rule.rule_id",
-            "properties.additionalData.alertRuleId",
-            "detector_id",
-            "event_definition_id",
-            "savedsearch_name",
-        ],
-    )
-    .unwrap_or_else(|| "unknown".into());
-    let rule_name = first_string(
-        value,
-        &[
-            "rule.description",
-            "rule.name",
-            "kibana.alert.rule.name",
-            "title",
-            "properties.title",
-            "event_definition_title",
-            "savedsearch_name",
-            "detector.name",
-            "trigger.name",
-        ],
-    )
-    .unwrap_or_else(|| rule_id.clone());
-    let severity = first_string(
-        value,
-        &[
-            "rule.level",
-            "severity",
-            "properties.severity",
-            "kibana.alert.severity",
-            "priority",
-            "trigger.severity",
-        ],
-    );
-    let time = first_string(
-        value,
-        &[
-            "timestamp",
-            "@timestamp",
-            "time",
-            "_time",
-            "createdTimeUtc",
-            "properties.createdTimeUtc",
-            "event.timestamp",
-            "triggered_date",
-        ],
-    )
-    .and_then(|s| parse_time(&s))
-    .unwrap_or(received_at);
+    let envelope_source = payload
+        .get("source")
+        .and_then(value_to_string)
+        .unwrap_or_else(|| endpoint_source.to_string());
     let mut metadata = serde_json::Map::new();
-    metadata.insert("normalizer".into(), Value::String(siem.into()));
-    let mut alert = Alert {
+    metadata.insert(
+        "normalizer".into(),
+        Value::String("canonical-envelope".into()),
+    );
+    if envelope_source != endpoint_source {
+        metadata.insert(
+            "envelope.source_mismatch".into(),
+            Value::String(format!(
+                "endpoint={endpoint_source},envelope={envelope_source}"
+            )),
+        );
+    }
+    if let Some(meta) = payload.get("metadata").and_then(Value::as_object) {
+        for (key, value) in meta {
+            metadata.insert(format!("envelope.{key}"), value.clone());
+        }
+    }
+    if let Some(status) = payload.get("status").and_then(value_to_string) {
+        metadata.insert("envelope.status".into(), Value::String(status));
+    }
+    if !warnings.is_empty() {
+        warnings.sort();
+        warnings.dedup();
+        metadata.insert(
+            "normalization_warnings".into(),
+            Value::Array(warnings.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    Ok(vec![Alert {
         id,
-        tenant_id: tenant_id.to_string(),
+        tenant_id: tenant_id.into(),
         source: Source {
-            siem: siem.into(),
-            instance: first_string(
-                value,
-                &[
-                    "manager.name",
-                    "agent.name",
-                    "server_host",
-                    "workspace",
-                    "properties.workspaceName",
-                ],
-            ),
-            workspace: first_string(
-                value,
-                &["workspace", "properties.workspaceName", "workspaceName"],
-            ),
-            url: first_string(
-                value,
-                &[
-                    "url",
-                    "incidentUrl",
-                    "properties.incidentUrl",
-                    "results_link",
-                ],
-            ),
+            siem: envelope_source,
+            instance: payload
+                .pointer("/metadata/collector_host")
+                .and_then(value_to_string),
+            workspace: payload
+                .pointer("/metadata/workspace")
+                .and_then(value_to_string),
+            url: payload.get("url").and_then(value_to_string),
         },
         rule: RuleRef {
             id: rule_id,
             name: rule_name,
-            description: first_string(
-                value,
-                &[
-                    "rule.description",
-                    "description",
-                    "event_definition_description",
-                ],
-            ),
+            description: rule.get("description").and_then(value_to_string),
         },
         severity,
         time,
-        entities: extract_entities(value),
-        mitre: extract_strings(
-            value,
-            &[
-                "rule.mitre.id",
-                "mitre",
-                "techniques",
-                "properties.additionalData.techniques",
-            ],
-        ),
-        raw: value.clone(),
+        entities: entities.into_vec(),
+        mitre,
+        raw: payload.get("raw").cloned().unwrap_or(payload.clone()),
         metadata,
-    };
-    if alert.entities.is_empty() {
-        alert.metadata.insert(
-            "entity_extraction".into(),
-            Value::String("none_found".into()),
-        );
-    }
-    alert
+    }])
 }
 
-fn stable_id(value: &Value) -> String {
+/// Result of recognizing and unwrapping a `1triage.ingest/v1` envelope.
+#[derive(Debug, Clone)]
+pub struct EnvelopeParts {
+    /// Whether the payload carried the ingest envelope schema marker.
+    pub is_envelope: bool,
+    /// The inner SIEM payload (alert content), or the original value when
+    /// this is not an envelope.
+    pub inner: Value,
+    /// Plugin-reported installation id, when present.
+    pub installation_id: Option<String>,
+    /// Plugin metadata object (`name`/`version`/`kind`), when present.
+    pub plugin: Option<Value>,
+    /// Transport mechanism string, when present.
+    pub mechanism: Option<String>,
+    /// Plugin-side parse error, when the SIEM payload could not be parsed.
+    pub parse_error: Option<String>,
+    /// Envelope send time string, when present.
+    pub sent_at: Option<String>,
+}
+
+/// Unwrap schema-marked `1triage.ingest/v1` envelopes; all other payloads
+/// pass through unchanged. Only the exact schema marker triggers unwrapping:
+/// payloads cannot smuggle envelope semantics into unrelated shapes.
+pub fn unwrap_envelope(payload: Value) -> EnvelopeParts {
+    let is_envelope = payload.get("schema").and_then(Value::as_str) == Some("1triage.ingest/v1");
+    if !is_envelope {
+        return EnvelopeParts {
+            is_envelope: false,
+            inner: payload,
+            installation_id: None,
+            plugin: None,
+            mechanism: None,
+            parse_error: None,
+            sent_at: None,
+        };
+    }
+    let inner = payload
+        .pointer("/payload/alert")
+        .cloned()
+        .or_else(|| payload.get("payload").cloned())
+        .unwrap_or(Value::Null);
+    EnvelopeParts {
+        is_envelope,
+        inner,
+        installation_id: payload.get("installation_id").and_then(value_to_string),
+        plugin: payload.get("plugin").cloned(),
+        mechanism: payload
+            .pointer("/transport/mechanism")
+            .and_then(value_to_string),
+        parse_error: payload
+            .pointer("/transport/parse_error")
+            .or_else(|| payload.pointer("/payload/parse_error"))
+            .and_then(value_to_string),
+        sent_at: payload.get("sent_at").and_then(value_to_string),
+    }
+}
+
+/// Convert a scalar JSON value to a string. Strings pass through, numbers and
+/// booleans render in their canonical scalar form; anything else is absent.
+pub(crate) fn value_to_string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+/// Collect every string in a nested value (arrays/objects flattened), in
+/// document order. Used for MITRE tag arrays with tolerant shapes.
+pub(crate) fn collect_strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => {
+            for item in items {
+                collect_strings(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values() {
+                collect_strings(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Content-derived deterministic alert id fragment. Identical payloads yield
+/// identical ids, which is exactly what dedupe wants for source payloads that
+/// carry no id of their own.
+pub(crate) fn stable_id(value: &Value) -> String {
     let mut hasher = Sha256::new();
     hasher.update(serde_json::to_string(value).unwrap_or_default().as_bytes());
-    format!("a_{}", hex::encode(hasher.finalize())[..16].to_string())
-}
-
-fn first_string(value: &Value, paths: &[&str]) -> Option<String> {
-    paths.iter().find_map(|path| {
-        let v = dot(value, path)?;
-        match v {
-            Value::String(s) if !s.is_empty() => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
-            Value::Bool(b) => Some(b.to_string()),
-            _ => None,
-        }
-    })
-}
-
-fn dot<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    let mut current = value;
-    for part in path.split('.') {
-        if let Some(array) = current.as_array() {
-            let index = part.parse::<usize>().ok()?;
-            current = array.get(index)?;
-        } else {
-            current = current.get(part)?;
-        }
-    }
-    Some(current)
-}
-
-fn parse_time(input: &str) -> Option<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(input) {
-        return Some(dt.with_timezone(&Utc));
-    }
-    if let Ok(ts) = input.parse::<i64>() {
-        let millis = if ts.abs() > 10_000_000_000 {
-            ts
-        } else {
-            ts * 1000
-        };
-        return DateTime::from_timestamp_millis(millis);
-    }
-    chrono::NaiveDateTime::parse_from_str(input, "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .map(|dt| dt.and_utc())
-}
-
-fn extract_strings(value: &Value, paths: &[&str]) -> Vec<String> {
-    let mut out = Vec::new();
-    for path in paths {
-        if let Some(v) = dot(value, path) {
-            match v {
-                Value::String(s) => out.push(s.clone()),
-                Value::Array(items) => out.extend(
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string)),
-                ),
-                _ => {}
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-static IPV4_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").unwrap());
-static DOMAIN_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,63}\b").unwrap());
-static URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"https?://[^\s\"']+"#).unwrap());
-static EMAIL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").unwrap());
-static HASH_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b").unwrap());
-static CVE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\bCVE-\d{4}-\d{4,7}\b").unwrap());
-
-/// Extract typed entities recursively from selected strings and common fields.
-pub fn extract_entities(value: &Value) -> Vec<Entity> {
-    let mut entities = HashSet::new();
-    insert_field_entity(
-        value,
-        &[
-            "host",
-            "host.name",
-            "agent.name",
-            "computer",
-            "src_host",
-            "dest_host",
-        ],
-        EntityType::Host,
-        &mut entities,
-    );
-    insert_field_entity(
-        value,
-        &[
-            "user",
-            "user.name",
-            "dstuser",
-            "account",
-            "user_principal_name",
-            "sender",
-        ],
-        EntityType::User,
-        &mut entities,
-    );
-    insert_field_entity(
-        value,
-        &[
-            "srcip",
-            "source.ip",
-            "src_ip",
-            "destination.ip",
-            "dest_ip",
-            "ip",
-            "dst_ip",
-        ],
-        EntityType::Ip,
-        &mut entities,
-    );
-    insert_field_entity(
-        value,
-        &["process.name", "process", "Image", "process.executable"],
-        EntityType::Process,
-        &mut entities,
-    );
-    insert_field_entity(
-        value,
-        &["file.hash", "file_hash", "sha256", "hash"],
-        EntityType::Hash,
-        &mut entities,
-    );
-    let text = serde_json::to_string(value).unwrap_or_default();
-    for cap in IPV4_RE.find_iter(&text).take(10) {
-        entities.insert((EntityType::Ip, cap.as_str().to_string()));
-    }
-    for cap in URL_RE.find_iter(&text).take(10) {
-        entities.insert((
-            EntityType::Url,
-            cap.as_str()
-                .trim_end_matches([',', ')', ']', '}'])
-                .to_string(),
-        ));
-    }
-    for cap in EMAIL_RE.find_iter(&text).take(10) {
-        entities.insert((EntityType::Email, cap.as_str().to_lowercase()));
-    }
-    for cap in HASH_RE.find_iter(&text).take(10) {
-        entities.insert((EntityType::Hash, cap.as_str().to_lowercase()));
-    }
-    for cap in CVE_RE.find_iter(&text).take(10) {
-        entities.insert((EntityType::Cve, cap.as_str().to_uppercase()));
-    }
-    // Domains are noisy inside JSON keys; only scan explicit full_log/message strings plus URLs.
-    for key in ["full_log", "message", "event.original"] {
-        if let Some(text) = dot(value, key).and_then(Value::as_str) {
-            for cap in DOMAIN_RE.find_iter(text).take(10) {
-                entities.insert((EntityType::Domain, cap.as_str().to_lowercase()));
-            }
-        }
-    }
-    entities
-        .into_iter()
-        .map(|(kind, value)| Entity::new(kind, value))
-        .collect()
-}
-
-fn insert_field_entity(
-    value: &Value,
-    paths: &[&str],
-    kind: EntityType,
-    out: &mut HashSet<(EntityType, String)>,
-) {
-    for path in paths {
-        if let Some(v) = dot(value, path).and_then(Value::as_str) {
-            if !v.is_empty() {
-                let normalized = if matches!(
-                    kind,
-                    EntityType::Ip | EntityType::Domain | EntityType::Url | EntityType::Hash
-                ) {
-                    v.to_lowercase()
-                } else {
-                    v.to_string()
-                };
-                out.insert((kind, normalized));
-            }
-        }
-    }
-}
-
-/// Deterministic pre-filter helper.
-pub struct PreFilter {
-    /// Suppressed fingerprints.
-    pub suppress: HashSet<String>,
-    /// Allowed fingerprints. Empty means all allowed.
-    pub allow: HashSet<String>,
-    /// Raw log sampling numerator out of denominator.
-    pub sample_numerator: u32,
-    /// Raw log sampling denominator.
-    pub sample_denominator: u32,
-}
-
-impl PreFilter {
-    /// Whether an alert should proceed.
-    pub fn allow_alert(&self, alert: &Alert, raw_log_mode: bool) -> bool {
-        let fp = alert.fingerprint();
-        if self.suppress.contains(&fp) {
-            return false;
-        }
-        if !self.allow.is_empty() && !self.allow.contains(&fp) {
-            return false;
-        }
-        if raw_log_mode && self.sample_denominator > 0 {
-            return deterministic_sample(&fp, self.sample_numerator, self.sample_denominator);
-        }
-        true
-    }
-}
-
-/// Deterministic hash-based sampling.
-pub fn deterministic_sample(key: &str, numerator: u32, denominator: u32) -> bool {
-    if denominator == 0 || numerator == 0 {
-        return false;
-    }
-    if numerator >= denominator {
-        return true;
-    }
-    let mut hasher = Sha256::new();
-    hasher.update(key.as_bytes());
-    let digest = hasher.finalize();
-    let bucket = u64::from_be_bytes(digest[..8].try_into().expect("slice length fixed"))
-        % denominator as u64;
-    bucket < numerator as u64
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn wazuh_payload_normalizes_entities() {
-        let payload = json!({"rule":{"id":"100","description":"Suspicious login","level":10},"timestamp":"2026-01-01T00:00:00Z","agent":{"name":"web01"},"data":{"srcip":"203.0.113.7","dstuser":"alice"},"full_log":"login from evil.example for alice@example.com hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"});
-        let alerts = normalize_source("t", "wazuh", payload, Utc::now()).unwrap();
-        assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].rule.id, "100");
-        assert!(alerts[0]
-            .entities
-            .iter()
-            .any(|e| e.kind == EntityType::Ip && e.value == "203.0.113.7"));
-        assert!(alerts[0]
-            .entities
-            .iter()
-            .any(|e| e.kind == EntityType::Host && e.value == "web01"));
-    }
-
-    #[test]
-    fn splunk_results_expand() {
-        let payload = json!({"savedsearch_name":"Notable","sid":"scheduler_1","results":[{"host":"web01","src_ip":"198.51.100.2"},{"host":"db01"}]});
-        let alerts = normalize_source("t", "splunk", payload, Utc::now()).unwrap();
-        assert_eq!(alerts.len(), 2);
-    }
-
-    #[test]
-    fn deterministic_sampling_is_stable() {
-        assert_eq!(
-            deterministic_sample("same", 3, 10),
-            deterministic_sample("same", 3, 10)
-        );
-        assert!(deterministic_sample("anything", 0, 10) == false);
-        assert!(deterministic_sample("anything", 10, 10));
-    }
+    format!("a_{}", &hex::encode(hasher.finalize())[..16])
 }

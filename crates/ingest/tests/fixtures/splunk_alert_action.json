@@ -1,0 +1,24 @@
+{
+  "app": "search",
+  "owner": "soc-admin",
+  "search_name": "Excessive Failed Logins - Per Host",
+  "sid": "scheduler__soc-admin__search__RMD5f23a1b9c12d001_at_1768464000",
+  "results_link": "https://splunk.example.com/en-US/app/search/@go?sid=scheduler__soc-admin__search__RMD5f23a1b9c12d001_at_1768464000",
+  "server_host": "splunk-sh-01",
+  "server_uri": "https://splunk-sh-01:8089",
+  "session_key": "redacted-not-a-real-key",
+  "result": {
+    "_time": "2026-01-15T08:11:00.000-07:00",
+    "host": "vpn-01.example.com",
+    "user": "m.smith",
+    "src_ip": "192.0.2.88",
+    "dest_ip": "10.0.2.15",
+    "process": "sshd",
+    "file_hash": "A591A6D40BF420404A011733CFB7B190D62C65BF0BCDA32B57B277D9AD9F146E",
+    "url": "http://c2.bad-example.net/gate.php",
+    "count": "47"
+  },
+  "configuration": {
+    "note": "custom alert action configuration keys"
+  }
+}

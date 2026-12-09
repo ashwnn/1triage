@@ -1,0 +1,56 @@
+{
+  "incidentName": "7a1b2c3d-0000-4e4f-aaaa-bbbbccccdddd",
+  "incidentNumber": 422,
+  "title": "Impossible travel sign-in",
+  "description": "User signed in from two distant locations within one hour.",
+  "severity": "Medium",
+  "status": "Active",
+  "createdTimeUtc": "2026-01-15T09:12:40Z",
+  "workspaceName": "soc-prod",
+  "workspaceId": "bbbb2222-cccc-3333-dddd-444444444444",
+  "incidentUrl": "https://portal.azure.com/#asset/Microsoft_Azure_Security_Insights/Incident/x",
+  "alerts": [
+    {
+      "id": "aa11bb22-cc33-4444-5555-666666666666",
+      "productName": "Microsoft Entra ID Protection",
+      "displayName": "Impossible travel risk detection",
+      "severity": "Medium",
+      "timeGenerated": "2026-01-15T09:10:00Z",
+      "entities": [
+        {
+          "kind": "Account",
+          "properties": {
+            "friendlyName": "a.smith@example.com"
+          }
+        },
+        {
+          "kind": "Ip",
+          "properties": {
+            "address": "203.0.113.200"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bb22cc33-dd44-5555-6666-777777777777",
+      "productName": "Microsoft Entra ID Protection",
+      "displayName": "Atypical travel sign-in",
+      "severity": "Medium",
+      "timeGenerated": "2026-01-15T09:11:00Z",
+      "entities": [
+        {
+          "kind": "Account",
+          "properties": {
+            "friendlyName": "a.smith@example.com"
+          }
+        },
+        {
+          "kind": "Ip",
+          "properties": {
+            "address": "192.0.2.130"
+          }
+        }
+      ]
+    }
+  ]
+}
