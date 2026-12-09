@@ -785,6 +785,15 @@ impl Store {
             .map_err(StoreError::from)
     }
 
+    /// List tenant ids. Intended for bounded callback resolution and operations.
+    pub fn list_tenants(&self) -> Result<Vec<String>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT id FROM tenants WHERE active = 1 ORDER BY id")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
     /// Upsert an enrichment cache fact.
     pub fn cache_fact(
         &self,
