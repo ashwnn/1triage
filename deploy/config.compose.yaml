@@ -1,0 +1,67 @@
+mode: enforce
+tenancy:
+  default_tenant: "${TRIAGE_TENANT:-dev}"
+server:
+  bind: "0.0.0.0:8080"
+  public_base_url: "${TRIAGE_PUBLIC_BASE_URL:-http://127.0.0.1:8080}"
+storage:
+  sqlite:
+    path: "/var/lib/1triage/1triage.db"
+auth:
+  admin:
+    token: "${TRIAGE_ADMIN_API_KEY}"
+  ingest:
+    sources:
+      local:
+        type: bearer
+        tenant_id: "${TRIAGE_TENANT:-dev}"
+        token: "${TRIAGE_INGEST_API_KEY}"
+  mcp:
+    api_keys:
+      - name: compose-read
+        tenant_id: "${TRIAGE_TENANT:-dev}"
+        value: "${TRIAGE_ADMIN_API_KEY}"
+        scopes: [mcp, read]
+providers:
+  adapters:
+    mock-local:
+      type: local
+      enabled: true
+      endpoint: "http://mock-server:9000/decisions"
+      model: "mock-local-decision"
+      timeout: "2s"
+      calibrated: false
+  routing:
+    default: mock-local
+    fallback_chain: []
+policy:
+  default_action: annotate
+  policies:
+    - name: prompt-injection-review
+      when: "is_prompt_injection >= 0.50"
+      action: escalate
+      sink: grok-soc-bot
+    - name: uncertain
+      when: "verdict.confidence < 0.50"
+      action: escalate
+      sink: grok-soc-bot
+    - name: escalate
+      when: "is_malicious >= 0.70 or severity.score >= 3.0 or needs_human >= 0.60"
+      action: escalate
+      sink: grok-soc-bot
+sinks:
+  grok-soc-bot:
+    type: grok
+    enabled: true
+    webhook_url: "http://mock-server:9000/webhook"
+    webhook_key: "${TRIAGE_AGENT_BEARER_TOKEN:-local-development-only}"
+    timeout: "2s"
+  siem_writeback:
+    type: generic_webhook
+    enabled: true
+    url: "http://mock-server:9000/webhook"
+    hmac_secret: "${GENERIC_WEBHOOK_HMAC_SECRET:-compose-development-hmac}"
+    timeout: "2s"
+outbox:
+  worker_count: 1
+  poll_interval: "500ms"

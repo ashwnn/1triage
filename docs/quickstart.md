@@ -48,14 +48,18 @@ def send_json(handler, status, obj):
 
 
 WEBHOOK_HMAC_SECRET = os.environ.get("GENERIC_WEBHOOK_HMAC_SECRET")
-if not WEBHOOK_HMAC_SECRET:
-    raise SystemExit("set GENERIC_WEBHOOK_HMAC_SECRET before starting the mock services")
+LOCAL_DECISION_TOKEN = os.environ.get("TRIAGE_LOCAL_DECISION_TOKEN")
+if not WEBHOOK_HMAC_SECRET or not LOCAL_DECISION_TOKEN:
+    raise SystemExit("set GENERIC_WEBHOOK_HMAC_SECRET and TRIAGE_LOCAL_DECISION_TOKEN before starting the mock services")
 
 
 class DecisionHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/decide":
             send_json(self, 404, {"error": "not found"})
+            return
+        if self.headers.get("Authorization") != "Bearer " + LOCAL_DECISION_TOKEN:
+            send_json(self, 401, {"error": "bad decision bearer token"})
             return
 
         try:
@@ -186,6 +190,7 @@ finally:
 PY
 
 export GENERIC_WEBHOOK_HMAC_SECRET="dev-only-webhook-hmac"
+export TRIAGE_LOCAL_DECISION_TOKEN="dev-only-local-decision-token"
 python3 /tmp/1triage-local-mocks.py
 ```
 
@@ -201,6 +206,7 @@ In a second terminal at the repository root, set development-only environment va
 export TRIAGE_INGEST_BEARER_GENERIC="dev-only-ingest-token"
 export TRIAGE_ADMIN_TOKEN="dev-only-admin-token"
 export TRIAGE_MCP_KEY_LOCAL="dev-only-mcp-token"
+export TRIAGE_LOCAL_DECISION_TOKEN="dev-only-local-decision-token"
 export GENERIC_WEBHOOK_HMAC_SECRET="dev-only-webhook-hmac"
 export TRIAGE_PACKS_DIR="${PWD}/packs"
 ```
@@ -301,6 +307,9 @@ providers:
       enabled: true
       endpoint: "http://127.0.0.1:9910/decide"
       model: "mock-local"
+      auth:
+        type: bearer
+        token: "${TRIAGE_LOCAL_DECISION_TOKEN}"
       timeout: "2s"
       retries: 1
       concurrency: 2
@@ -340,29 +349,27 @@ enrichment:
       type: internal_history
       enabled: true
       tier: 0
-      entity_types: [host, user, ip, domain, hash, process, rule_entity]
+      entity_types: [host, user, ip, domain, url, hash, process, cve, asset, email, cloud_account, other]
       lookback: "30d"
 
 policy:
+  mode: enforce
   evaluation: first_match
   fail_open: true
+  default_action: annotate
   policies:
     - name: prompt-injection-review
-      enabled: true
       when: "is_prompt_injection >= 0.50"
       action: escalate
       sink: local-receiver
     - name: uncertain
-      enabled: true
       when: "verdict.confidence < 0.50"
       action: escalate
       sink: local-receiver
     - name: escalate
-      enabled: true
       when: "is_malicious >= 0.70 or severity.score >= 3.0 or needs_human >= 0.60"
       action: escalate
       sink: local-receiver
-    - default: annotate
 
 redaction:
   enabled: true
@@ -428,7 +435,7 @@ observability:
     level: debug
     format: text
     log_request_bodies: false
-    redact_headers: [authorization, x-api-key, x-1triage-signature]
+    redact_headers: [authorization, x-api-key, x-1triage-signature, x-1triage-callback-token]
     redact_fields: [callback_token, webhook_key, api_key, secret]
   metrics:
     enabled: true
@@ -449,6 +456,8 @@ YAML
 ```
 
 ## 3. Start 1triage
+
+This flow uses the implemented `serve --config` runtime: config-driven providers/sinks, bootstrap API keys, policy enforcement, and durable outbox workers. It was validated locally with a Wazuh/generic-style payload, signed webhook delivery, case lookup, and one-time verdict callback.
 
 From the repository root:
 
@@ -510,6 +519,7 @@ Confirm that it contains the target shape:
 - a `case_id`
 - decision answers and model identity
 - alert/entity summaries
+- `untrusted_data_notice` and bounded untrusted excerpts
 - `context_url`
 - `callback_url`
 - `callback_token`

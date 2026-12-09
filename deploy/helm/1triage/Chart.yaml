@@ -1,0 +1,12 @@
+apiVersion: v2
+name: 1triage
+description: First-pass triage of SIEM alerts with decision models
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - security
+  - siem
+  - triage
+maintainers:
+  - name: 1triage maintainers

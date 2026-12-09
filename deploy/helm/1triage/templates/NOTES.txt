@@ -1,0 +1,13 @@
+1triage has been installed.
+
+Service endpoint inside the cluster:
+  http://{{ include "1triage.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}
+
+Health checks:
+  GET /healthz
+  GET /readyz
+
+Ingress is {{ if .Values.ingress.enabled }}enabled{{ else }}disabled{{ end }}. If disabled, use a port-forward for validation:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "1triage.fullname" . }} 8080:{{ .Values.service.port }}
+
+Confirm the Secret {{ include "1triage.secretName" . }} contains TRIAGE_INGEST_API_KEY (format itg_<48 lowercase hex>). TRIAGE_ADMIN_API_KEY is optional but recommended for tenant/key administration. The init container stores only SHA-256 hashes in the SQLite database.

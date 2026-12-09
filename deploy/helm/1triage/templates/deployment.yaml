@@ -1,0 +1,163 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "1triage.fullname" . }}
+  labels:
+    {{- include "1triage.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "1triage.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/bootstrap: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "1triage.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "1triage.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        fsGroup: {{ .Values.securityContext.fsGroup }}
+        seccompProfile:
+          {{- toYaml .Values.securityContext.seccompProfile | nindent 10 }}
+      initContainers:
+        {{- if .Values.bootstrap.enabled }}
+        - name: bootstrap-api-keys
+          image: "{{ .Values.bootstrap.image.repository }}:{{ .Values.bootstrap.image.tag }}"
+          imagePullPolicy: {{ .Values.bootstrap.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              python /scripts/bootstrap_api_key.py \
+                --database {{ .Values.server.databasePath | quote }} \
+                --tenant {{ .Values.bootstrap.tenant | quote }} \
+                --tenant-name {{ .Values.bootstrap.tenantName | quote }} \
+                --key "$TRIAGE_INGEST_API_KEY" \
+                --scopes ingest \
+                --label helm-ingest
+              if [ -n "$TRIAGE_ADMIN_API_KEY" ]; then
+                python /scripts/bootstrap_api_key.py \
+                  --database {{ .Values.server.databasePath | quote }} \
+                  --tenant {{ .Values.bootstrap.tenant | quote }} \
+                  --tenant-name {{ .Values.bootstrap.tenantName | quote }} \
+                  --key "$TRIAGE_ADMIN_API_KEY" \
+                  --scopes admin \
+                  --label helm-admin
+              fi
+          env:
+            - name: TRIAGE_INGEST_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "1triage.secretName" . }}
+                  key: TRIAGE_INGEST_API_KEY
+            - name: TRIAGE_ADMIN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "1triage.secretName" . }}
+                  key: TRIAGE_ADMIN_API_KEY
+                  optional: true
+          volumeMounts:
+            - name: bootstrap-scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/1triage
+          resources:
+            {{- toYaml .Values.bootstrapResources | nindent 12 }}
+        {{- end }}
+      containers:
+        - name: 1triage
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            - --listen
+            - {{ .Values.server.listen | quote }}
+            - --database
+            - {{ .Values.server.databasePath | quote }}
+            - --public-base-url
+            - {{ .Values.server.publicBaseUrl | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: RUST_LOG
+              value: info
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/1triage
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+            capabilities:
+              {{- toYaml .Values.securityContext.capabilities | nindent 14 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+      volumes:
+        - name: bootstrap-scripts
+          configMap:
+            name: {{ include "1triage.fullname" . }}-bootstrap
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "1triage.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

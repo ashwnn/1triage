@@ -1,0 +1,98 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/example/1triage
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+server:
+  listen: "0.0.0.0:8080"
+  databasePath: "/var/lib/1triage/1triage.db"
+  publicBaseUrl: "http://1triage.default.svc.cluster.local:8080"
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  tls: []
+
+bootstrap:
+  enabled: true
+  tenant: production
+  tenantName: Production
+  image:
+    repository: python
+    tag: 3.12-alpine
+    pullPolicy: IfNotPresent
+
+secrets:
+  # Preferred production path: create the Secret externally or through an
+  # External Secrets operator and set existingSecret. Keys must be plaintext
+  # itg_<48 lowercase hex> values; only hashes are inserted into SQLite.
+  create: false
+  existingSecret: ""
+  name: ""
+  stringData:
+    TRIAGE_INGEST_API_KEY: ""
+    TRIAGE_ADMIN_API_KEY: ""
+
+persistence:
+  enabled: true
+  storageClassName: ""
+  size: 5Gi
+  accessModes:
+    - ReadWriteOnce
+
+podAnnotations: {}
+podLabels: {}
+
+securityContext:
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+bootstrapResources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+nodeSelector: {}
+tolerations: []
+affinity: {}
