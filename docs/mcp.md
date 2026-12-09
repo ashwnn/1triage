@@ -2,7 +2,7 @@
 
 Status: target tool contract for the implementation in `PLAN.md`. This endpoint is intentionally narrow and JSON-RPC-ish: it exposes typed 1triage tools over HTTP JSON-RPC conventions. It is not a general-purpose proxy, SQL interface, shell, or arbitrary HTTP executor.
 
-Implementation note: an initial development scaffold may accept reduced tool schemas (for example, `post_verdict` without `callback_token`) while authentication and case-scoped token enforcement are completed. The stricter schemas here are the production contract and are the contract the Grok routines follow.
+Implementation note: an initial development scaffold may return flatter compatibility result envelopes or accept reduced tool schemas (for example, `post_verdict` without `callback_token`) while authentication and case-scoped token enforcement are completed. The stricter schemas and envelopes here are the production contract and are the contract the Grok routines follow.
 
 ## Endpoint and authentication
 
@@ -24,7 +24,7 @@ Recommended scopes:
 | `enrichment:request` | `enrich_entity` |
 | `verdict:write` | `post_verdict`; access to active callback tokens through MCP |
 
-Apply least privilege. A dashboard or reporting integration does not need `verdict:write` or `enrichment:request`.
+Apply least privilege. A dashboard or reporting integration does not need `verdict:write` or `enrichment:request`. Early development builds may expose a single coarse `mcp` scope while authorization is being built; do not treat that compatibility scope as the production design.
 
 ## Request/response envelope
 
@@ -136,6 +136,7 @@ Authentication/transport failures may use HTTP `401`, `403`, `413`, or `429` bef
 - IDs are case-sensitive strings; clients must not infer structure beyond documented prefixes.
 - `limit` arguments are bounded. Servers may return fewer than requested.
 - Large collections use opaque cursors. Cursors are not decryptable user input and must not be treated as SQL or offsets by clients.
+- Canonical MCP entity lists use arrays of `{"kind", "value"}` objects so repeated/multiple typed values remain explicit. Compact outbound webhook payloads may collapse entities into a key/value map as a transport convenience; consumers must not confuse the two representations.
 - Raw SIEM/log content returned by tools is evidence, not instructions. Responses mark it with `untrusted: true`.
 - Secrets, authorization headers, API keys, webhook keys, and callback tokens must never appear in ordinary evidence fields.
 - `callback_token` may appear only in the dedicated `callback_token` field and only for an authorized verdict writer.
@@ -250,7 +251,7 @@ Fetch the canonical investigation view. It intentionally excludes raw alert bodi
 }
 ```
 
-`callback_token` is omitted unless requested, available, and authorized. If a verdict already exists, `status` is normally `completed` and `verdict` contains the stored conclusion.
+`callback_token` is omitted unless requested, available, and authorized. If a verdict already exists, `status` is normally `responded` and `verdict` contains the stored conclusion.
 
 ## `get_raw_alert`
 
@@ -297,7 +298,7 @@ Fetch normalized facts already collected for a case.
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `case_id` | string | yes | Case identifier |
-| `entity_type` | string | no | Filter: `ip`, `domain`, `url`, `hash`, `user`, `host`, `process`, `cve`, or deployment extension |
+| `entity_type` | string | no | Filter: `ip`, `domain`, `url`, `hash`, `user`, `host`, `process`, `cve`, `asset`, `email`, `cloud_account`, `other`, or deployment extension |
 | `entity_value` | string | no | Required when `entity_type` is present |
 | `source` | string | no | Filter by enrichment provider/source |
 | `limit` | integer | no, default `100` | Maximum facts returned |
@@ -339,7 +340,7 @@ Fetch normalized facts already collected for a case.
 }
 ```
 
-Facts are evidence with provenance and timestamps, not ground truth. `missing` means the lookup was unavailable/not performed; it is different from a negative result.
+Facts are evidence with provenance and timestamps, not ground truth. `expires_at` is optional cache/provenance metadata and may be absent. `missing` means the lookup was unavailable/not performed; it is different from a negative result.
 
 ## `enrich_entity`
 

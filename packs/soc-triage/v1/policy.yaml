@@ -2,59 +2,41 @@
 # (implements PLAN.md section 4.3).
 #
 # ---------------------------------------------------------------------------
-# Evaluation semantics (contract for crates/core):
+# Keys the policy engine reads (contract with crates/core `PolicySet`):
 #
-#   * Rules are evaluated top to bottom; the FIRST matching rule decides the
-#     action. `- default: <action>` is the fallthrough and must be last.
-#   * Expressions are pure boolean combinations (`and`, `or`, parentheses)
-#     of comparisons over the pack's typed answers:
-#       - noul questions   -> bare probability of "yes" in [0, 1]
-#                             e.g. `is_malicious >= 0.70`
-#       - choice questions -> per-option probability `<q>.<option>` and
-#                             `<q>.confidence` (probability of the chosen key)
-#                             e.g. `verdict.false_positive >= 0.95`
-#       - score questions  -> `<q>.score`: continuous probability-weighted mean
-#                             position on the 0-indexed scale
-#                             (Informational=0 .. Critical=4 for soc-triage/v1),
-#                             and `<q>.label` for the argmax level
-#   * No model output is ever trusted as an instruction; the policy engine
-#     only reads probabilities. Actions: drop | annotate | escalate.
-#       - drop:     never delivered to a sink; still recorded in the store and
-#                   written back to the SIEM as an annotation (PLAN 4.3).
-#       - annotate: recorded and written back, no agent run.
-#       - escalate: delivered to `sink` as a 1triage.case/v1 payload.
-#   * `enabled: false` rules are parsed but never evaluated, so promoting a
-#     rule is a one-line, auditable change.
+#   shadow_mode:      bool, default true. THE SAFETY SWITCH (see below).
+#   default_action:   drop | annotate | escalate — fallthrough when no rule
+#                     matches. Must stay `annotate` in this file.
+#   policies[]:       evaluated top to bottom, FIRST match wins:
+#       name          rule name, recorded with every decision
+#       when          boolean expression over typed answers and facts
+#       action        drop | annotate | escalate
+#       sink          optional sink name for escalations
 #
-# Shadow mode (INSTALL DEFAULT — do not remove casually):
+# Expression language:
+#   * noul questions   -> bare probability of "yes" in [0, 1]
+#                         e.g. `is_malicious >= 0.70`
+#   * choice questions -> `<q>.<option>` per-option probability,
+#                         `<q>.choice` winning key, `<q>.confidence`
+#                         e.g. `verdict.false_positive >= 0.95`
+#   * score questions  -> `<q>.score` continuous probability-weighted position
+#                         on the 0-indexed scale (Informational=0 ..
+#                         Critical=4 in soc-triage/v1), `<q>.label` argmax level
+#   * enrichment facts -> `<source>.<key>` (latest fact wins),
+#                         e.g. `intel.kev == true`
+#   * operators: `and`, `or`, `not`, parentheses, == != < <= > >=.
+#     No model output is ever trusted as an instruction; the engine reads
+#     only probabilities. Strings require explicit comparison.
 #
-#   * metadata.mode: shadow means every decision is computed, recorded, and
-#     written back to the SIEM as an annotation, but NOTHING is dropped and
-#     NOTHING is delivered to a sink. `drop` becomes "would-drop" and
-#     `escalate` becomes "would-escalate" in the record, so precision/recall
-#     of each rule can be measured before anything acts on it.
-#   * Promote to `mode: enforce` only after measuring per-rule precision on
-#     your own alert history (`1triage eval`, PLAN section 10).
+# Actions:
+#   drop:     never delivered to a sink; still recorded in the store and
+#             written back to the SIEM as an annotation (PLAN 4.3).
+#   annotate: recorded and written back, no agent run.
+#   escalate: delivered to `sink` as a 1triage.case/v1 payload.
 #
-# Fail-open semantics (non-configurable safety invariant):
-#
-#   * If the decision model is unavailable past its retry budget, the alert is
-#     ESCALATED UNSCORED — never dropped, never silently annotated. The
-#     outbound payload carries `"unscored": true` and policy name
-#     `fail-open`. Alert storms during a provider outage are still grouped and
-#     rate-limited per sink, but no alert is ever dropped because scoring
-#     failed. metadata.fail_open documents this; setting it to false is not
-#     supported by the engine and must be rejected at load time.
-#
-# Prompt injection invariant:
-#
-#   * The prompt-injection-review rule is FIRST, so no alert carrying
-#     attacker-controlled instructions for an AI can ever match a drop rule.
-#   * Independently of policy, the engine always sets `flags:
-#     ["prompt_injection"]` and forces `needs_human`-equivalent handling in
-#     the outbound 1triage.case/v1 payload when is_prompt_injection >= 0.50
-#     (PLAN 4.3). The threshold lives in this rule so it is visible and
-#     auditable; lowering it is safe, removing the rule is not.
+# The remaining top-level keys (id, version, pack, description, metadata) are
+# self-description for operators and auditors. They are part of this file's
+# documented contract even where a parser version ignores them.
 # ---------------------------------------------------------------------------
 
 id: soc-triage-default
@@ -62,32 +44,36 @@ version: v1
 pack: soc-triage/v1
 description: >-
   Shadow-safe default policy for soc-triage/v1. Uncertainty and prompt
-  injection always escalate; dropping high-confidence false positives is
-  disabled until measured; everything else is annotated.
+  injection always escalate; obvious false positives are only dropped after
+  measured promotion out of shadow mode; everything else is annotated.
 
-metadata:
-  # shadow = compute and record decisions, drop nothing, send nothing.
-  # enforce = actions take effect. Promote per rule, after measuring.
-  mode: shadow
-  # Documented safety invariant (see header): model failure escalates
-  # unscored, never drops. The engine must reject configs setting this false.
-  fail_open: true
-  # Reference sink used by escalate rules below; must exist in the sinks
-  # config before enforce mode is enabled.
-  escalation_sink: grok-soc-bot
-  # Why this file looks the way it does, for auditors:
-  rationale: >-
-    Defaults err towards escalation: uncertainty goes to the agent never to
-    drop (PLAN 4.3), prompt-injection content always forces human review, and
-    the only drop rule requires both a very high false-positive probability
-    and sub-Low severity. Even then it ships disabled and shadowed.
+# ==== KEYS THE ENGINE READS ================================================
+
+# SHADOW MODE — THE INSTALL DEFAULT. Do not flip casually.
+#
+# While shadow_mode is true, every decision is still computed, recorded, and
+# written back to the SIEM as an annotation, but NOTHING is dropped and
+# NOTHING is delivered to a sink: any non-annotate action is recorded as the
+# action that *would* have fired (the engine exposes it as
+# `requested_action`), so per-rule precision — including would-drop precision
+# of drop-obvious-fp — can be measured on live traffic before anything acts.
+#
+# Promote to `false` only after measuring per-rule precision on your own
+# alert history (`1triage eval`, PLAN section 10). Note that promotion also
+# activates drop-obvious-fp: if drops are not yet wanted, remove that rule
+# when flipping this switch.
+shadow_mode: true
+
+# Fallthrough for alerts no rule claims: scored, recorded, written back as an
+# annotation, no agent run spent. Must never be `drop` in a default policy.
+default_action: annotate
 
 policies:
   # 1. Prompt injection can never be dropped, however benign the alert looks.
   #    Attacker-controlled instructions aimed at the triage pipeline always
-  #    get human/agent review. This rule must stay first.
+  #    get human/agent review. This rule must stay FIRST so nothing carrying
+  #    injection content can ever reach the drop rule.
   - name: prompt-injection-review
-    enabled: true
     when: is_prompt_injection >= 0.50
     action: escalate
     sink: grok-soc-bot
@@ -97,30 +83,57 @@ policies:
   #    under this policy name — that keeps uncertainty-driven volume visible
   #    in metrics and per-rule precision measurement.
   - name: uncertain
-    enabled: true
     when: verdict.confidence < 0.50
     action: escalate
     sink: grok-soc-bot
 
   # 3. High-confidence malicious / high-severity / human-review-worthy.
-  #    Thresholds are per (model, pack) starting points from PLAN 4.3 —
+  #    Thresholds are per-(model, pack) starting points from PLAN 4.3 —
   #    re-fit them with `1triage eval` on your own labelled alerts.
   - name: escalate
-    enabled: true
     when: is_malicious >= 0.70 or severity.score >= 3.0 or needs_human >= 0.60
     action: escalate
     sink: grok-soc-bot
 
-  # 4. Drop only the most obvious false positives. BOTH safeguards ship
-  #    off: the rule is `enabled: false` AND the file runs in shadow mode.
-  #    Enable only after `1triage eval` shows drop precision >= ~0.98 on your
-  #    own history. Even when enabled it can never fire on injection content
-  #    or low-confidence verdicts, because rules 1-2 match first.
+  # 4. Drop only the most obvious false positives: very high false-positive
+  #    probability AND sub-Low severity, and — because rules 1-3 match first —
+  #    never anything uncertain, injection-bearing, or independently
+  #    escalation-worthy. In shadow mode this rule is inert by construction
+  #    while its would-drop precision is measured. If you promote out of
+  #    shadow mode before drop precision on YOUR alert history is ~0.98 or
+  #    better, delete this rule rather than learning to regret it.
   - name: drop-obvious-fp
-    enabled: false
     when: verdict.false_positive >= 0.95 and severity.score < 1.0
     action: drop
 
-  # 5. Everything else: scored, recorded, written back to the SIEM as an
-  #    annotation, no agent run spent on it.
-  - default: annotate
+# ==== SELF-DESCRIPTION (inert to the engine) ===============================
+
+metadata:
+  # Mirror of shadow_mode for operator-facing tooling, per docs/configuration.md.
+  # The two must never contradict: mode here is `shadow` exactly when
+  # shadow_mode above is true. Tooling should reject a contradictory pair.
+  mode: shadow
+  # FAIL-OPEN — documented safety invariant, enforced by the engine runtime
+  # rather than by policy rules: if the decision model is unavailable past its
+  # retry budget, the alert is ESCALATED UNSCORED — never dropped, never
+  # silently annotated. The outbound payload carries `"unscored": true` and
+  # policy name `fail-open`. Alert storms during a provider outage are still
+  # grouped and rate-limited per sink, but no alert is ever dropped because
+  # scoring failed. Setting this to false is not supported.
+  fail_open: true
+  # Reference sink used by escalate rules above; must exist in the sinks
+  # config before shadow_mode is disabled.
+  escalation_sink: grok-soc-bot
+  # Independently of policy, the engine sets `flags: ["prompt_injection"]` and
+  # forces needs_human-equivalent handling in the outbound 1triage.case/v1
+  # payload whenever is_prompt_injection >= 0.50 (PLAN 4.3). The threshold
+  # lives in the first rule above so it is visible and auditable; lowering it
+  # is safe, removing the rule is not.
+  prompt_injection_flag_threshold: 0.5
+  # Why this file looks the way it does, for auditors:
+  rationale: >-
+    Defaults err towards escalation: uncertainty goes to the agent never to
+    drop (PLAN 4.3), prompt-injection content always forces human review, and
+    the only drop rule requires both a very high false-positive probability
+    and sub-Low severity. Everything ships under shadow mode so nothing is
+    dropped or sent until precision is measured on the installer's own alerts.

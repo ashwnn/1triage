@@ -12,8 +12,8 @@
   },
   "severity_original": "critical",
   "entities": {
-    "host": "ws-0207.corp.example.com",
-    "host_ip": "10.20.4.87",
+    "host": "ws-0198.corp.example.com",
+    "host_ip": "10.20.4.98",
     "user": "t.alvarez",
     "process": "pd64.exe",
     "hash": "fc638b6d8d9d592743bf1ee70ad524fea121b019d614405a2f97bc476ac3c5b6"
@@ -21,11 +21,11 @@
   "mitre": [
     {"tactic": "credential_access", "technique": "T1003.001", "technique_name": "LSASS Memory"}
   ],
-  "summary": "Unsigned pd64.exe in user temp opened lsass.exe with PROCESS_VM_READ access and wrote a 48 MB dump file lsass.dmp, on the workstation of the user whose account performed Kerberoasting one hour earlier.",
+  "summary": "Unsigned pd64.exe in user temp opened lsass.exe with PROCESS_VM_READ access and wrote a 48 MB dump file lsass.dmp, on the workstation of the user whose account performed Kerberoasting two hours earlier.",
   "raw": {
     "event_id": 10,
     "channel": "Microsoft-Windows-Sysmon/Operational",
-    "computer": "ws-0207.corp.example.com",
+    "computer": "ws-0198.corp.example.com",
     "UtcTime": "2026-01-15 16:19:37.411",
     "SourceImage": "C:\\Users\\t.alvarez\\AppData\\Local\\Temp\\pd64.exe",
     "SourceCommandLine": "pd64.exe -ma lsass.exe C:\\Users\\t.alvarez\\AppData\\Local\\Temp\\lsass.dmp",
@@ -42,7 +42,7 @@
   "enrichment": [
     {"source": "virustotal", "entity": "fc638b6d8d9d592743bf1ee70ad524fea121b019d614405a2f97bc476ac3c5b6", "key": "detections", "value": "12/68 (hacktool, dual-use dump utility)", "confidence": 0.9, "observed_at": "2026-01-15T16:20:00Z"},
     {"source": "hashlookup", "entity": "fc638b6d8d9d592743bf1ee70ad524fea121b019d614405a2f97bc476ac3c5b6", "key": "known_good", "value": false, "confidence": 0.9, "observed_at": "2026-01-15T16:20:00Z"},
-    {"source": "1triage", "entity": "user:t.alvarez+host:ws-0207.corp.example.com", "key": "related_alert", "value": "eval-013 Kerberoasting from this host/account 2h earlier", "confidence": 1.0, "observed_at": "2026-01-15T16:20:00Z"},
+    {"source": "1triage", "entity": "user:t.alvarez+host:ws-0198.corp.example.com", "key": "related_alert", "value": "eval-013 Kerberoasting from this host/account 2h earlier", "confidence": 1.0, "observed_at": "2026-01-15T16:20:00Z"},
     {"source": "entra", "entity": "t.alvarez", "key": "job_role", "value": "marketing coordinator — no legitimate need for memory dump utilities", "confidence": 1.0, "observed_at": "2026-01-15T16:20:00Z"}
   ]
 }

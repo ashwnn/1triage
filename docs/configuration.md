@@ -101,6 +101,10 @@ auth:
           - "198.51.100.20/32"           # example manager address; replace
 
   # Administrative/read API access. Keep separate from ingest and agent keys.
+  # This bootstrap credential can create/revoke tenant keys through
+  # POST /v1/admin/tenants/{tenant}/keys. Keys created there are shown once;
+  # at rest 1triage stores only their SHA-256 hashes, scopes, labels, and
+  # revocation metadata.
   admin:
     type: bearer
     token: "${TRIAGE_ADMIN_TOKEN}"        # secret-ref
@@ -116,6 +120,8 @@ auth:
       scope_claim: "scp"
 
     # Development/simple connector fallback. Use long random values in production.
+    # These are bootstrap key records: first-start import stores hashes, not
+    # plaintext values. Ongoing rotation should use the admin key endpoint.
     api_keys:
       - name: grok-soc-bot
         tenant_id: default
@@ -141,8 +147,9 @@ ingest:
     path: "/v1/ingest/generic"
     auth_source: generic
 
-    # Values are JMESPath expressions evaluated against the incoming JSON.
-    # The raw key can retain the original document, subject to redaction and size caps.
+    # Values are dot-path expressions evaluated against the incoming JSON;
+    # implementations may support full JMESPath for advanced mappings. The raw
+    # key can retain the original document, subject to redaction and size caps.
     field_map:
       id: "alert_id"
       source: "source"
@@ -223,6 +230,9 @@ providers:
       enabled: true
       endpoint: "http://127.0.0.1:9910/decide"
       model: "security-one-27b-local"
+      auth:
+        type: bearer
+        token: "${TRIAGE_LOCAL_DECISION_TOKEN}"   # secret-ref; loopback mock may ignore it
       timeout: "3s"
       retries: 1
       concurrency: 4
@@ -324,7 +334,7 @@ enrichment:
       type: internal_history
       enabled: true
       tier: 0
-      entity_types: [host, user, ip, domain, hash, process, rule_entity]
+      entity_types: [host, user, ip, domain, url, hash, process, cve, asset, email, cloud_account, other]
       lookback: "30d"
 
     geoip:
@@ -437,39 +447,36 @@ policy:
   evaluation: first_match
   fail_open: true                         # model failure escalates unscored; must stay true
 
+  # Fallthrough when no rule claims the alert: record/write back as an
+  # annotation, but do not spend an agent run. Must never be drop by default.
+  default_action: annotate
+
   policies:
     # Keep prompt-injection review first so attacker-controlled instructions can
     # never fall through to a drop rule.
     - name: prompt-injection-review
-      enabled: true
       when: "is_prompt_injection >= 0.50"
       action: escalate
       sink: grok-soc-bot
 
     # Uncertainty escalates, never drops.
     - name: uncertain
-      enabled: true
       when: "verdict.confidence < 0.50"
       action: escalate
       sink: grok-soc-bot
 
     - name: escalate
-      enabled: true
       when: "is_malicious >= 0.70 or severity.score >= 3.0 or needs_human >= 0.60"
       action: escalate
       sink: grok-soc-bot
 
-    # Drop remains disabled until eval demonstrates sufficient drop precision on
-    # local data. Even when enabled, the two rules above prevent uncertain or
+    # In shadow mode this drop rule is inert while its would-drop precision is
+    # measured. Before enforce-mode promotion, delete it unless local evaluation
+    # justifies drop automation. The rules above prevent uncertain or
     # injection-flagged alerts from reaching it.
     - name: drop-obvious-fp
-      enabled: false
       when: "verdict.false_positive >= 0.95 and severity.score < 1.0"
       action: drop
-
-    # Fallthrough: record and write back as an annotation, but do not spend an
-    # agent run. This must be the final entry.
-    - default: annotate
 
 redaction:
   enabled: true
@@ -531,6 +538,8 @@ sinks:
     enabled: false
     webhook_url: "${GROK_ROUTINE_WEBHOOK_URL}"   # secret-ref: sensitive URL
     webhook_key: "${GROK_ROUTINE_WEBHOOK_KEY}"   # secret-ref
+    max_payload_bytes: 16384
+    max_untrusted_excerpt_chars: 2400
     rate_limit:
       runs_per_hour: 150                  # below Grok's per-routine cap
       burst: 1
@@ -557,6 +566,8 @@ sinks:
     signature_header: "X-1Triage-Signature"
     timestamp_header: "X-1Triage-Timestamp"
     idempotency_header: "X-1Triage-Idempotency-Key"
+    max_payload_bytes: 16384
+    max_untrusted_excerpt_chars: 2400
     timeout: "10s"
     rate_limit:
       requests_per_minute: 60
@@ -636,7 +647,7 @@ Durations use a number plus suffix: `ms`, `s`, `m`, `h`, or `d` where retention 
 
 ### Shadow/enforce mode resolution
 
-Top-level `mode` is the operator-controlled runtime enforcement switch. Versioned policy files such as `packs/soc-triage/v1/policy.yaml` also carry `metadata.mode` so their safe default travels with the policy. Startup should reject a contradictory pair (for example, pack metadata says `shadow` while config says `enforce`) unless the operator makes the promotion explicit in the one-file configuration. Accidentally silent promotion is worse than a startup failure.
+Top-level `mode` is the operator-controlled runtime enforcement switch in the one-file configuration. Versioned policy files such as `packs/soc-triage/v1/policy.yaml` use engine-readable `shadow_mode` plus operator-facing `metadata.mode` as a mirror; those two must never contradict. When a packaged policy is selected, startup must translate top-level `mode` into the effective `shadow_mode` deliberately: `shadow` means `shadow_mode: true`, while `enforce` means `false`. Promoting a shadow-default packaged policy to enforce must emit a prominent warning/audit event; silent promotion is not acceptable.
 
 ### Inline versus packaged policy
 
@@ -680,12 +691,12 @@ Use least privilege:
 | `enrichment:request` | `enrich_entity` tier-2/on-demand lookups |
 | `verdict:write` | `post_verdict` and access to case callback tokens through MCP |
 
-A read-only reporting integration should not receive `verdict:write` or `enrichment:request`.
+A read-only reporting integration should not receive `verdict:write` or `enrichment:request`. Non-MCP API keys should be narrower still: source keys use `ingest`, operational context producers use `signals`, and read-only operators use `read`/`case:read` rather than agent write scopes. The bootstrap `admin` credential is break-glass/operator access and implies all scopes; it must not be configured as a routine agent or ingest credential.
 
 ### Safe defaults that should not be weakened casually
 
 - `mode: shadow` until replay/evaluation justifies enforce mode.
-- The `uncertain` policy stays enabled and precedes every drop rule.
+- The `uncertain` policy stays present and precedes every drop rule.
 - The `prompt-injection-review` policy stays first and precedes every drop rule.
 - `policy.fail_open: true` remains unchanged.
 - `redaction.fail_closed: true` when using hosted decision providers.

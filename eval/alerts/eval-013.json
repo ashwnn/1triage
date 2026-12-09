@@ -36,13 +36,13 @@
       "svc_scanner"
     ],
     "requesting_account": "CORP\\t.alvarez",
-    "source_workstation": "ws-0207.corp.example.com",
+    "source_workstation": "ws-0198.corp.example.com",
     "baseline": "this account normally requests 0-2 RC4 TGS tickets per day",
     "account_context": "t.alvarez is a standard user, no administrative role; the account's password was entered correctly during a password spray two days earlier (eval-010) but MFA denied the sign-in"
   },
   "enrichment": [
     {"source": "entra", "entity": "t.alvarez", "key": "privileged", "value": false, "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"},
     {"source": "1triage", "entity": "user:t.alvarez", "key": "related_alert", "value": "eval-010 password spray correct-password hit 2026-01-13", "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"},
-    {"source": "1triage", "entity": "user:t.alvarez+host:ws-0207.corp.example.com", "key": "kerberos_baseline_deviation", "value": "31 SPNs in 4 min vs baseline <2/day", "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"}
+    {"source": "1triage", "entity": "user:t.alvarez+host:ws-0198.corp.example.com", "key": "kerberos_baseline_deviation", "value": "31 SPNs in 4 min vs baseline <2/day", "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"}
   ]
 }

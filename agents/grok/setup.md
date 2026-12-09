@@ -119,7 +119,7 @@ auth:
           - verdict:write
 ```
 
-Then attach the MCP server as a connector in the Grok routine using the public URL and the authentication mechanism supported by Grok. If Grok requires OAuth and your 1triage deployment only issues static keys, put the endpoint behind an OAuth-capable ingress or identity-aware proxy rather than weakening authentication.
+For rotation after bootstrap, prefer the admin key endpoint (`POST /v1/admin/tenants/{tenant}/keys`); it returns the plaintext key once and stores only its hash. Then attach the MCP server as a connector in the Grok routine using the public URL and the authentication mechanism supported by Grok. If Grok requires OAuth and your 1triage deployment only issues static keys, put the endpoint behind an OAuth-capable ingress or identity-aware proxy rather than weakening authentication.
 
 Verify that Grok can see these tools:
 

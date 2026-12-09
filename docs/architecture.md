@@ -78,10 +78,10 @@ Escalations use schema `1triage.case/v1` and carry:
 - `case_id`, source/SIEM metadata, and grouped alert summaries;
 - decision answers, policy name, model identity, and pack hash/version;
 - typed enrichment facts with provenance;
-- bounded untrusted excerpts, clearly labelled as data;
+- bounded untrusted excerpts, clearly labelled as data, plus an explicit `untrusted_data_notice`;
 - `context_url`, `callback_url`, and one-time `callback_token`.
 
-The payload is intentionally small. Full context is available through authenticated API/MCP access.
+The payload is intentionally small. The reference builder uses a 16 KiB serialized-payload cap and a 2400-character combined untrusted-excerpt cap; if the cap is exceeded, the excerpt is replaced by an omission marker rather than dropping alert IDs. For compactness, per-alert entities may be encoded as a map keyed by entity kind, whereas canonical API/MCP views preserve typed `{kind, value}` entries. Full context is available through authenticated API/MCP access.
 
 ## HTTP surfaces
 
@@ -90,6 +90,7 @@ The payload is intentionally small. Full context is available through authentica
 | `POST /v1/ingest/generic` | Generic JSON alert ingest with per-source field mapping |
 | `POST /v1/ingest/{source}` | Source-named ingest endpoint used by thin SIEM-side integrations |
 | `POST /v1/signals` | Operational context pushed by other systems (deployments, maintenance, pentest windows, travel) |
+| `POST /v1/admin/tenants/{tenant}/keys` | Admin-only creation of tenant-scoped API keys; plaintext key is returned once and only its hash is stored |
 | `GET /v1/cases` | Authenticated case listing for operators/read models |
 | `GET /v1/cases/{case_id}` | Case context referenced by `context_url`; authenticated |
 | `POST /v1/cases/{case_id}/verdict` | One-time structured verdict callback |
@@ -100,10 +101,14 @@ The payload is intentionally small. Full context is available through authentica
 
 SIEM-specific ingest endpoints can be added without changing the core pipeline. All rows in the store carry `tenant_id`; single-tenant deployments use a default tenant, while later multi-tenant hosting can isolate keys, packs, sinks, and cases without changing the data model.
 
+The signals API accepts compact operational facts rather than arbitrary automation commands: `entity_type`, `entity`, `key`, `value`, optional `source`, and optional validity window (`starts_at`/`ends_at`). Examples include maintenance windows, deployment events, pentest windows, travel, and crown-jewel asset context.
+
+SIEM-side integrations should use the canonical `1triage.ingest/v1` alert envelope described by `integrations/common/ingest-envelope.schema.json`: stable `external_id`, `occurred_at`, `title`, severity/rule/entity fields, and the original alert under `raw`. Older thin-plugin diagnostic wrappers that place the alert under `payload.alert` are not interchangeable with that canonical envelope and require explicit source-specific normalization. In all cases, authentication and the path (`/v1/ingest/{source}`), not unauthenticated envelope fields, determine the authoritative tenant/source identity.
+
 ## Policy and delivery semantics
 
 - **Shadow mode is the default installation posture.** Decisions and hypothetical actions are recorded, but nothing is dropped or delivered until policy is promoted.
-- **First-match policy.** Rules are evaluated in order; prompt-injection and uncertainty rules precede any drop rule. The final `default` is normally `annotate`.
+- **First-match policy.** Rules are evaluated in order; prompt-injection and uncertainty rules precede any drop rule. The fallthrough `default_action` is normally `annotate`.
 - **Fail open.** If all applicable decision providers exhaust their retry budgets, the alert is escalated unscored. Model unavailability must not silently discard or close alerts.
 - **At-least-once delivery.** The outbox persists sink attempts with backoff and dead-letter state. Receivers and verdict handling must tolerate duplicates.
 - **Delivery completion is verdict-based for agents.** For Grok, a webhook receipt means only acceptance. `1triage` re-notifies, digests, or falls back when no verdict arrives within the sink's timeout.
@@ -113,6 +118,8 @@ SIEM-specific ingest endpoints can be added without changing the core pipeline. 
 
 SQLite is the default embedded store; Postgres is the optional multi-instance store. The logical tables are:
 
+- `tenants` — tenant identity for single-tenant and hosted multi-tenant operation;
+- `api_keys` — SHA-256 hashes, scopes, labels, creation/revocation metadata for bearer keys;
 - `alerts` — normalized alert metadata and immutable source references;
 - `raw_alerts` — bounded raw payloads with retention/redaction metadata;
 - `entities` — normalized users, hosts, IPs, domains, hashes, processes, URLs;
@@ -123,6 +130,7 @@ SQLite is the default embedded store; Postgres is the optional multi-instance st
 - `deliveries` — outbox state, attempts, receipts, rate-limit events, dead letters;
 - `verdicts` — agent/analyst conclusions used as labels;
 - `signals` — externally supplied operational context;
+- `enrichment_cache` — provider-independent normalized fact cache with provenance and expiry;
 - `audit_events` — append-only security and lifecycle events.
 
 Raw payloads are retained separately from normalized metadata so retention and redaction can be stricter for high-risk content.

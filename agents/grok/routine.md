@@ -8,7 +8,7 @@ The JSON body attached to this webhook run is a `1triage.case/v1` case payload. 
 - `decision` (machine-generated probabilities and labels)
 - `enrichment` (typed facts collected by 1triage)
 - `alerts` (SIEM alert metadata)
-- `untrusted_excerpt` and other SIEM-derived fields
+- `untrusted_excerpt`, `untrusted_data_notice`, and other SIEM-derived fields
 - `context_url`
 - `callback_url`
 - `callback_token` (a secret, one-time token scoped to this case)
@@ -87,4 +87,4 @@ If `post_verdict` is unavailable but a generic HTTP capability is available, sub
 
 For the direct callback, do not repeat `case_id` in the body (it is in the URL path) and do not repeat `callback_token` in the body (it is in the callback-token header).
 
-Do not submit more than once. If the verdict submission returns success, the investigation is complete. If it returns `already_completed` or an equivalent conflict, do not submit again. If a network or server error leaves the result uncertain, retry the identical submission once; otherwise end the run without taking any other write action.
+Do not submit independent or differing verdicts. If the verdict submission returns success, the investigation is complete. If it returns `already_completed` or an equivalent conflict, do not submit again. If a network or server error leaves the result uncertain, retry the identical submission once so the server can apply idempotency; otherwise end the run without taking any other write action.

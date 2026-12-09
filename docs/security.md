@@ -152,7 +152,7 @@ On-demand `enrich_entity` is powerful because it can create external egress and 
 
 ### MCP access
 
-`/mcp` must require authentication. Prefer OAuth/OIDC with issuer, audience, expiry, and signature validation. Static API keys are acceptable for constrained environments when random, rotated, and scope-limited.
+`/mcp` must require authentication. Prefer OAuth/OIDC with issuer, audience, expiry, and signature validation. Static API keys are acceptable for constrained environments when random, rotated, and scope-limited. API keys use the visible `itg_` prefix, are shown once at creation through the admin key endpoint or bootstrap process, and only their SHA-256 hashes are stored.
 
 Recommended scopes:
 
@@ -224,7 +224,7 @@ Decision models are statistical predictors. Some providers state that their deci
 - Run with a least-privilege service account.
 - Protect SQLite/Postgres storage and backups at rest.
 - Restrict `/metrics` and health detail exposure; public health can be minimal.
-- Keep admin credentials separate from ingest/MCP credentials.
+- Keep admin credentials separate from ingest/MCP credentials and network-restrict the admin key creation/revocation endpoint.
 - Rotate webhook keys, MCP keys, provider keys, and callback token-signing material according to organizational policy.
 - Keep dependencies pinned and build reproducible release artifacts where feasible.
 - Do not enable request-body logging in production.
