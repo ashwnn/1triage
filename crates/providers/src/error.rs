@@ -6,7 +6,7 @@ use thiserror::Error;
 /// observability can react appropriately. No variant ever carries credential
 /// material: HTTP body excerpts are truncated and request headers are never
 /// included in error text.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum ProviderError {
     /// Network-level failure: DNS, TCP, TLS, connection reset, body streaming.
     #[error("transport error contacting {endpoint}: {message}")]
@@ -68,23 +68,18 @@ pub enum ProviderError {
     /// A request or response failed local validation before/after the wire.
     #[error("invalid configuration: {0}")]
     Configuration(String),
+
+    /// Every member of a fallback chain or ensemble failed.
+    ///
+    /// Distinct from any single-provider failure: the message summarizes each
+    /// member's error category so operators see the whole chain in one line.
+    /// Individual member errors are also recorded in routing metadata when a
+    /// decision does succeed through a degraded path.
+    #[error("routing exhausted: {0}")]
+    RoutingExhausted(String),
 }
 
 impl ProviderError {
-    /// Whether this failure is a candidate for fallback-chain escalation.
-    ///
-    /// Capability and configuration errors are deterministic local problems:
-    /// retrying them against the next provider in a chain rarely helps and
-    /// usually indicates a startup validation gap. Everything else
-    /// (transport, HTTP status, schema, timeout, unsupported) is treated as a
-    /// provider failure eligible for fallback.
-    pub fn is_fallback_eligible(&self) -> bool {
-        !matches!(
-            self,
-            Self::Capability(_) | Self::Configuration(_) | Self::UnconfiguredCredentials(_)
-        )
-    }
-
     /// Short stable category string for metrics and routing metadata.
     pub fn category(&self) -> &'static str {
         match self {
@@ -96,6 +91,7 @@ impl ProviderError {
             Self::UnconfiguredCredentials(_) => "unconfigured_credentials",
             Self::Unsupported(_) => "unsupported",
             Self::Configuration(_) => "configuration",
+            Self::RoutingExhausted(_) => "routing_exhausted",
         }
     }
 }
@@ -107,7 +103,7 @@ impl ProviderError {
 /// remain single-line log friendly.
 pub fn body_excerpt(body: &str, max_len: usize) -> String {
     let collapsed: String = body.chars().take(max_len).collect();
-    let collapsed = collapsed.replace('\n', " ").replace('\r', " ");
+    let collapsed = collapsed.replace(['\n', '\r'], " ");
     if body.len() > max_len {
         format!("{collapsed}…[truncated]")
     } else {

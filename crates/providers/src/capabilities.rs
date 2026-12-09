@@ -63,13 +63,21 @@ pub struct ProviderCapabilities {
 impl ProviderCapabilities {
     /// Construct capabilities for a text-only provider answering all three
     /// question types.
-    pub fn full_text(provider: impl Into<String>, model: impl Into<String>, calibrated: bool) -> Self {
+    pub fn full_text(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        calibrated: bool,
+    ) -> Self {
         Self {
             provider: provider.into(),
             model: model.into(),
-            question_types: [QuestionType::Noul, QuestionType::Choice, QuestionType::Score]
-                .into_iter()
-                .collect(),
+            question_types: [
+                QuestionType::Noul,
+                QuestionType::Choice,
+                QuestionType::Score,
+            ]
+            .into_iter()
+            .collect(),
             context_window: None,
             input_modalities: [Modality::Text].into_iter().collect(),
             calibrated,

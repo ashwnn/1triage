@@ -27,6 +27,17 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use triage_core::{Answer, DecisionRequest, QuestionKind, QuestionSpec, Usage};
 
+/// Answers plus the provider-reported model id and usage.
+pub type ParsedEnvelope = (BTreeMap<String, Answer>, Option<String>, Usage);
+
+/// Canonical envelope additionally carries a model version.
+pub type ParsedCanonicalEnvelope = (
+    BTreeMap<String, Answer>,
+    Option<String>,
+    Option<String>,
+    Usage,
+);
+
 /// Tolerance for floating-point probabilities slightly outside `[0, 1]`.
 const PROBABILITY_EPSILON: f64 = 1e-6;
 
@@ -175,7 +186,10 @@ fn schema(endpoint: &str, message: impl Into<String>) -> ProviderError {
 /// Validate and clamp a probability, tolerating tiny floating-point overrun.
 pub fn clamp_probability(value: f64, endpoint: &str, context: &str) -> Result<f64, ProviderError> {
     if !value.is_finite() {
-        return Err(schema(endpoint, format!("{context} is not a finite number")));
+        return Err(schema(
+            endpoint,
+            format!("{context} is not a finite number"),
+        ));
     }
     if value < -PROBABILITY_EPSILON || value > 1.0 + PROBABILITY_EPSILON {
         return Err(schema(
@@ -196,7 +210,10 @@ fn optional_confidence(
             .as_f64()
             .map(|value| clamp_probability(value, endpoint, context))
             .transpose(),
-        Some(_) => Err(schema(endpoint, format!("{context} confidence is not a number"))),
+        Some(_) => Err(schema(
+            endpoint,
+            format!("{context} confidence is not a number"),
+        )),
         None => Ok(None),
     }
 }
@@ -229,9 +246,9 @@ pub fn parse_probabilities(
         }
         Value::Array(entries) => {
             for entry in entries {
-                let object = entry.as_object().ok_or_else(|| {
-                    schema(endpoint, format!("{context} entry is not an object"))
-                })?;
+                let object = entry
+                    .as_object()
+                    .ok_or_else(|| schema(endpoint, format!("{context} entry is not an object")))?;
                 let key = match object.get("value") {
                     Some(Value::String(text)) => text.clone(),
                     Some(Value::Number(number)) => number.to_string(),
@@ -246,7 +263,10 @@ pub fn parse_probabilities(
                     .get("probability")
                     .and_then(Value::as_f64)
                     .ok_or_else(|| {
-                        schema(endpoint, format!("{context} entry {key} missing probability"))
+                        schema(
+                            endpoint,
+                            format!("{context} entry {key} missing probability"),
+                        )
                     })?;
                 out.insert(
                     key.clone(),
@@ -311,7 +331,10 @@ pub fn parse_answer(
                 }
             };
             let raw = raw.ok_or_else(|| {
-                schema(endpoint, format!("{context} noul value is not a finite number"))
+                schema(
+                    endpoint,
+                    format!("{context} noul value is not a finite number"),
+                )
             })?;
             let probability = clamp_probability(raw, endpoint, &context)?;
             let confidence = optional_confidence(object, endpoint, &context)?;
@@ -325,7 +348,10 @@ pub fn parse_answer(
                 .get("choice")
                 .and_then(Value::as_str)
                 .ok_or_else(|| {
-                    schema(endpoint, format!("{context} choice answer has no choice string"))
+                    schema(
+                        endpoint,
+                        format!("{context} choice answer has no choice string"),
+                    )
                 })?
                 .to_string();
             if let Some(QuestionSpec {
@@ -354,12 +380,12 @@ pub fn parse_answer(
             })
         }
         "score" => {
-            let raw_score = object
-                .get("score")
-                .and_then(Value::as_f64)
-                .ok_or_else(|| {
-                    schema(endpoint, format!("{context} score answer has no numeric score"))
-                })?;
+            let raw_score = object.get("score").and_then(Value::as_f64).ok_or_else(|| {
+                schema(
+                    endpoint,
+                    format!("{context} score answer has no numeric score"),
+                )
+            })?;
             if !raw_score.is_finite() {
                 return Err(schema(endpoint, format!("{context} score is not finite")));
             }
@@ -404,10 +430,7 @@ fn legend_label(legend: Option<&Value>, score: f64) -> Option<String> {
         return None;
     };
     match legend {
-        Value::Object(map) => map
-            .get(&key)
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        Value::Object(map) => map.get(&key).and_then(Value::as_str).map(str::to_string),
         Value::Array(entries) => entries
             .get(rounded.max(0.0) as usize)
             .and_then(Value::as_str)
@@ -451,7 +474,7 @@ pub fn parse_systemone_response(
     body: &Value,
     request: &DecisionRequest,
     endpoint: &str,
-) -> Result<(BTreeMap<String, Answer>, Option<String>, Usage), ProviderError> {
+) -> Result<ParsedEnvelope, ProviderError> {
     let answers_value = body
         .get("answers")
         .and_then(Value::as_object)
@@ -459,7 +482,10 @@ pub fn parse_systemone_response(
     let mut answers = BTreeMap::new();
     for (name, spec) in &request.questions {
         let raw = answers_value.get(name).ok_or_else(|| {
-            schema(endpoint, format!("response is missing an answer for question {name}"))
+            schema(
+                endpoint,
+                format!("response is missing an answer for question {name}"),
+            )
         })?;
         answers.insert(name.clone(), parse_answer(name, raw, Some(spec), endpoint)?);
     }
@@ -481,7 +507,7 @@ pub fn parse_azure_response(
     body: &Value,
     request: &DecisionRequest,
     endpoint: &str,
-) -> Result<(BTreeMap<String, Answer>, Option<String>, Usage), ProviderError> {
+) -> Result<ParsedEnvelope, ProviderError> {
     let answers_value = body
         .get("answers")
         .ok_or_else(|| schema(endpoint, "response has no answers field"))?;
@@ -525,12 +551,7 @@ pub fn parse_azure_response(
                 answers.insert(name.clone(), parse_answer(name, raw, Some(spec), endpoint)?);
             }
         }
-        _ => {
-            return Err(schema(
-                endpoint,
-                "answers must be an array or object",
-            ))
-        }
+        _ => return Err(schema(endpoint, "answers must be an array or object")),
     }
     let model = body
         .get("model")
@@ -547,7 +568,7 @@ pub fn parse_canonical_response(
     body: &Value,
     request: &DecisionRequest,
     endpoint: &str,
-) -> Result<(BTreeMap<String, Answer>, Option<String>, Option<String>, Usage), ProviderError> {
+) -> Result<ParsedCanonicalEnvelope, ProviderError> {
     let (answers, model, usage) = parse_systemone_response(body, request, endpoint)?;
     let version = body
         .get("model_version")

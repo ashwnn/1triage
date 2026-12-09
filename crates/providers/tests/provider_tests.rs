@@ -5,7 +5,8 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use triage_core::{DecisionRequest, Question, QuestionKind};
 use triage_providers::{
-    systemone_questions, DecisionProvider, MockProvider, OpenRouterProvider, SystemOneConfig,
+    systemone_body, DecisionProvider, MockProvider, OpenRouterConfig, OpenRouterProvider,
+    SecretString,
 };
 
 fn request() -> DecisionRequest {
@@ -37,32 +38,35 @@ fn request() -> DecisionRequest {
 
 #[tokio::test]
 async fn openrouter_wire_shape_and_response_parse() {
-    let app = Router::new().route("/api/alpha/decisions", post(|Json(body): Json<serde_json::Value>| async move {
-        assert_eq!(body["model"], "test-model");
-        assert_eq!(body["questions"]["is_malicious"]["type"], "noul");
-        assert_eq!(body["questions"]["verdict"]["criteria"]["malicious"], "malicious");
-        assert_eq!(body["questions"]["severity"]["criteria"][2], "High");
-        Json(json!({
-            "model":"typesafe/jev-test",
-            "answers": {
-                "is_malicious": {"type":"noul","noul":0.91,"confidence":0.8},
-                "verdict": {"type":"choice","choice":"malicious","probabilities":{"malicious":0.8,"cannot_tell":0.1},"confidence":0.8},
-                "severity": {"type":"score","score":3.2,"probabilities":{"3":0.7},"legend":{"3":"High"},"confidence":0.7}
-            },
-            "usage":{"input_tokens":100,"output_tokens":0,"cost":0.001}
-        }))
-    }));
+    let app = Router::new().route(
+        "/api/alpha/decisions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(body["model"], "test-model");
+            assert_eq!(body["questions"]["is_malicious"]["type"], "noul");
+            assert_eq!(
+                body["questions"]["verdict"]["criteria"]["malicious"],
+                "malicious"
+            );
+            assert_eq!(body["questions"]["severity"]["criteria"][2], "High");
+            Json(json!({
+                "model":"typesafe/jev-test",
+                "answers": {
+                    "is_malicious": {"type":"noul","noul":0.91,"confidence":0.8},
+                    "verdict": {"type":"choice","choice":"malicious","probabilities":{"malicious":0.8,"cannot_tell":0.1},"confidence":0.8},
+                    "severity": {"type":"score","score":1.2,"probabilities":{"2":0.7},"legend":{"2":"High"},"confidence":0.7}
+                },
+                "usage":{"input_tokens":100,"output_tokens":0,"cost":0.001}
+            }))
+        }),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let provider = OpenRouterProvider::new(SystemOneConfig {
-        endpoint: format!("http://{addr}"),
-        model: "test-model".into(),
-        bearer_token: Some("secret".into()),
-        api_key: None,
-        timeout: Duration::from_secs(2),
-        calibrated: true,
-    });
+    let mut config = OpenRouterConfig::new("test-model");
+    config.base_url = format!("http://{addr}");
+    config.api_key = Some(SecretString::new("secret"));
+    config.timeout = Duration::from_secs(2);
+    let provider = OpenRouterProvider::new(config).expect("configured provider");
     let response = provider.decide(&request()).await.unwrap();
     assert_eq!(
         response.answers["is_malicious"].numeric_path("is_malicious"),
@@ -82,7 +86,7 @@ async fn mock_provider_is_deterministic_and_uncalibrated() {
 
 #[test]
 fn systemone_question_conversion() {
-    let wire = systemone_questions(&request());
-    assert_eq!(wire["verdict"]["type"], "choice");
-    assert!(wire["verdict"]["criteria"]["cannot_tell"].is_string());
+    let wire = systemone_body("test-model", &request());
+    assert_eq!(wire["questions"]["verdict"]["type"], "choice");
+    assert!(wire["questions"]["verdict"]["criteria"]["cannot_tell"].is_string());
 }

@@ -5,6 +5,7 @@
 //! retries here by design: retry policy belongs to routing and outbox layers.
 
 use crate::error::{body_excerpt, ProviderError};
+use crate::secret::SecretString;
 use std::time::Duration;
 
 /// Build a client with the adapter's configured timeout.
@@ -15,12 +16,77 @@ pub fn build_client(timeout: Duration) -> Result<reqwest::Client, ProviderError>
         .map_err(|err| ProviderError::Configuration(format!("failed to build http client: {err}")))
 }
 
-/// Join a base URL and an absolute path without double slashes.
+/// Authentication applied to one outbound request.
+#[derive(Debug, Clone, Copy)]
+pub enum Auth<'a> {
+    /// No authentication.
+    None,
+    /// `Authorization: Bearer <token>`.
+    Bearer(&'a SecretString),
+    /// Single custom header, for example `api-key`.
+    Header(&'a str, &'a SecretString),
+}
+
+/// Post a JSON body with auth and return the parsed JSON response, mapping
+/// every failure mode onto the provider error taxonomy. This is the single
+/// HTTP flow all remote adapters share; per-adapter differences are confined
+/// to URL construction, auth selection, and envelope parsing.
 ///
-/// The path always replaces any path component of the base: provider config
-/// documents endpoints as resource roots, and trailing path segments in the
-/// base are almost always a configuration mistake we should not silently
-/// concatenate. A trailing slash on the base is tolerated.
+/// Emits one debug-level trace per call with sanitized endpoint, status, and
+/// latency. Request and response bodies are never logged: they can contain
+/// alert data and, in error paths, echoed credential material.
+pub async fn post_json(
+    client: &reqwest::Client,
+    url: &str,
+    auth: Auth<'_>,
+    extra_headers: &[(String, String)],
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value, ProviderError> {
+    let started = std::time::Instant::now();
+    let mut builder = client.post(url);
+    match auth {
+        Auth::None => {}
+        Auth::Bearer(token) => {
+            builder = builder.bearer_auth(token.expose());
+        }
+        Auth::Header(name, value) => {
+            builder = builder.header(name, value.expose());
+        }
+    }
+    for (name, value) in extra_headers {
+        builder = builder.header(name, value);
+    }
+
+    let response = builder
+        .json(body)
+        .send()
+        .await
+        .map_err(|err| map_reqwest_error(&err, url, timeout))?;
+
+    let status = response.status();
+    tracing::debug!(
+        endpoint = %sanitize_url(url),
+        status = status.as_u16(),
+        latency_ms = started.elapsed().as_millis() as u64,
+        "decision provider http response"
+    );
+
+    if !status.is_success() {
+        return Err(http_status_error(response, url).await);
+    }
+
+    response.json().await.map_err(|err| ProviderError::Schema {
+        endpoint: sanitize_url(url),
+        message: format!("response is not valid json: {err}"),
+    })
+}
+
+/// Join a base URL and a path without double slashes.
+///
+/// The path is concatenated onto the base so gateway deployments can use a
+/// base with a path prefix (for example `https://proxy.example/llm`). A
+/// trailing slash on the base is tolerated.
 pub fn join_url(base: &str, path: &str) -> String {
     format!("{}{}", base.trim_end_matches('/'), path)
 }
@@ -58,6 +124,38 @@ pub fn sanitize_url(url: &str) -> String {
     }
 }
 
+/// Scrub `userinfo@` credentials from every URL-like token in arbitrary text.
+///
+/// reqwest error messages embed the request URL inside a sentence, so simple
+/// URL sanitizing does not apply; this scans for `scheme://` markers and
+/// redacts any userinfo in the authority that follows.
+pub fn scrub_urls_in_text(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(scheme_pos) = rest.find("://") {
+        // Emit everything up to the end of `scheme://`.
+        let after_scheme = scheme_pos + 3;
+        output.push_str(&rest[..after_scheme]);
+        rest = &rest[after_scheme..];
+        // The authority ends at the first `/`, whitespace, or delimiter.
+        let authority_len = rest
+            .find(|c: char| {
+                c == '/' || c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'')
+            })
+            .unwrap_or(rest.len());
+        let authority = &rest[..authority_len];
+        if let Some(at) = authority.rfind('@') {
+            output.push_str("[redacted]@");
+            output.push_str(&authority[at + 1..]);
+        } else {
+            output.push_str(authority);
+        }
+        rest = &rest[authority_len..];
+    }
+    output.push_str(rest);
+    output
+}
+
 /// Map a reqwest error into a provider error, classifying timeouts.
 pub fn map_reqwest_error(err: &reqwest::Error, endpoint: &str, timeout: Duration) -> ProviderError {
     let safe_endpoint = sanitize_url(endpoint);
@@ -67,10 +165,9 @@ pub fn map_reqwest_error(err: &reqwest::Error, endpoint: &str, timeout: Duration
             timeout_ms: timeout.as_millis() as u64,
         };
     }
-    // reqwest error strings never contain request headers, but they can
-    // contain the URL. The URL is already user-supplied config; scrub any
-    // embedded userinfo defensively.
-    let message = sanitize_url(&err.to_string());
+    // reqwest error strings never contain request headers, but they embed
+    // the request URL; scrub any embedded userinfo defensively.
+    let message = scrub_urls_in_text(&err.to_string());
     ProviderError::Transport {
         endpoint: safe_endpoint,
         message,
@@ -114,5 +211,17 @@ mod tests {
             sanitize_url("https://example.com/path"),
             "https://example.com/path"
         );
+    }
+
+    #[test]
+    fn scrub_urls_in_text_redacts_inside_sentences() {
+        let text =
+            "error sending request for url (https://user:pass@example.com/x): connection refused";
+        let scrubbed = scrub_urls_in_text(text);
+        assert!(!scrubbed.contains("user:pass"), "got: {scrubbed}");
+        assert!(scrubbed.contains("example.com"), "got: {scrubbed}");
+        assert!(scrubbed.contains("connection refused"));
+        // Text without URLs passes through unchanged.
+        assert_eq!(scrub_urls_in_text("plain error"), "plain error");
     }
 }
