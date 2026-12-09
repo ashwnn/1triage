@@ -1,7 +1,43 @@
-schema: 1triage.plugin/v1
+name: 1triage-graylog
 siem: graylog
-kind: http-event-notification
 version: 0.1.0
-ingest_path: /v1/ingest/graylog
-install:
-  script: bin/setup-1triage.sh
+kind: notification-config
+install_method: manual-config
+endpoint:
+  method: POST
+  path: /v1/ingest/graylog
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 10
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: false
+  mechanisms:
+    - future decisions through a GELF/JSON input or separate writeback adapter
+  notes: Graylog notification configuration is forwarding-only in this artifact.
+artifacts:
+  - path: http-notification.example.json
+    type: example
+    required: true
+    description: Custom HTTP notification payload template using http-notification-v2 and bearer authorization headers.
+  - path: event-definition.example.json
+    type: example
+    required: true
+    description: Event definition skeleton showing notification attachment.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Configuration, payload, security, and limitation documentation.
+requirements:
+  - name: Graylog
+    version: Version supporting Custom HTTP Notification / http-notification-v2
+    description: Legacy http-notification-v1 installations require adaptation because they do not expose the same custom header/body controls.
+  - name: Credentials
+    description: Per-tenant ingestion token entered into notification headers at install time; never committed.
+  - name: Network egress
+    description: HTTPS egress from Graylog nodes executing notifications to hosted 1triage.
+docs:
+  - title: Graylog alert types and HTTP notifications
+    url: https://go2docs.graylog.org/current/interacting_with_your_log_data/alert_types.htm

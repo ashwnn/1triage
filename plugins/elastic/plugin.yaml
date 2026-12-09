@@ -1,8 +1,68 @@
-schema: 1triage.plugin/v1
+name: 1triage-elastic
 siem: elastic
-kind: kibana-webhook-connector
 version: 0.1.0
-ingest_path: /v1/ingest/elastic
-install:
-  script: bin/install-connector.py
-notes: Creates a Kibana Webhook connector through the official connector API. Add the hosted 1triage hostname to xpack.actions.allowedHosts when required.
+kind: connector-config
+install_method: kibana-api
+endpoint:
+  method: POST
+  path: /v1/ingest/elastic
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 10
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: true
+  mechanisms:
+    - Kibana Security case comments through the Cases API
+    - structured verdict documents in a 1triage-* Elasticsearch index or data stream
+    - alert tags or status changes only after version-specific validation
+  notes: writeback-example.py demonstrates case comments and index writes. The optional .cases-webhook connector requires a hosted case-management adapter outside the base ingestion contract.
+artifacts:
+  - path: install.py
+    type: installer
+    required: true
+    description: Python standard-library installer that creates or updates Kibana connectors through the Actions API.
+  - path: connector.webhook.json
+    type: template
+    required: true
+    description: Webhook connector API payload template for detection forwarding.
+  - path: connector.cases-webhook.json
+    type: template
+    required: false
+    description: Optional Webhook-Case-Management connector API payload template.
+  - path: rule-action.example.json
+    type: example
+    required: true
+    description: Detection rule action fragment with Mustache body preserving the complete Kibana action context.
+  - path: writeback-example.py
+    type: script
+    required: false
+    description: Example case comment and structured Elasticsearch index writeback client.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Installation, rule attachment, security, and writeback documentation.
+requirements:
+  - name: Kibana
+    version: 8.19-compatible connector and detection-rule APIs
+    description: Connector schemas, feature privileges, licensing, and allowed-host settings must be validated in the target space.
+  - name: Python
+    version: "3.8+"
+    description: Standard library only for installer and writeback example.
+  - name: Kibana API key
+    description: Key with connector management privileges in the target space; case writeback requires Cases privileges.
+  - name: Network egress
+    description: HTTPS egress from Kibana to hosted 1triage and from the writeback caller to Kibana/Elasticsearch.
+  - name: Hosted case adapter
+    description: Required only when the optional .cases-webhook connector is enabled; not part of the base ingest path.
+docs:
+  - title: Kibana 8.19 Webhook connector and action
+    url: https://www.elastic.co/guide/en/kibana/8.19/webhook-action-type.html
+  - title: Kibana connector APIs
+    url: https://www.elastic.co/docs/api/doc/kibana/group/endpoint-connectors
+  - title: Kibana 8.19 Webhook - Case Management connector
+    url: https://www.elastic.co/guide/en/kibana/8.19/cases-webhook-action-type.html
+  - title: Elastic Security detection rules API
+    url: https://www.elastic.co/docs/api/kibana/group/endpoint-security-detections-api

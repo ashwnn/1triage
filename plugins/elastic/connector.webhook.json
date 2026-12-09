@@ -1,0 +1,17 @@
+{
+  "name": "1triage detection forwarding",
+  "connector_type_id": ".webhook",
+  "config": {
+    "url": "__ONETRIAGE_INGEST_URL__",
+    "method": "post",
+    "headers": {
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "Authorization": "__ONETRIAGE_AUTHORIZATION_HEADER__",
+      "User-Agent": "1triage-elastic-connector/0.1.0"
+    },
+    "hasAuth": false,
+    "authType": null,
+    "verificationMode": "full"
+  }
+}

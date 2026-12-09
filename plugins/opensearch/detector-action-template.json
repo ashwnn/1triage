@@ -1,0 +1,19 @@
+{
+  "_description": "Merge this action into detector triggers after replacing __CHANNEL_ID__ and __INSTALLATION_ID__. Security Analytics detector and rule selection are environment-specific; this file is not a complete detector.",
+  "id": "1triage-forward",
+  "name": "Forward to 1triage",
+  "destination_id": "__CHANNEL_ID__",
+  "subject_template": {
+    "source": "1triage OpenSearch alert: {{ctx.trigger.name}}",
+    "lang": "mustache"
+  },
+  "message_template": {
+    "source": "{\"schema\":\"1triage.ingest/v1\",\"siem\":\"opensearch\",\"installation_id\":\"__INSTALLATION_ID__\",\"plugin\":{\"name\":\"1triage-opensearch\",\"version\":\"0.1.0\",\"kind\":\"notification-config\"},\"payload\":{\"opensearch\":{\"monitor\":\"{{ctx.monitor.name}}\",\"trigger\":\"{{ctx.trigger.name}}\",\"severity\":\"{{ctx.trigger.severity}}\",\"period_start\":\"{{ctx.periodStart}}\",\"period_end\":\"{{ctx.periodEnd}}\",\"alert\":\"{{ctx.alert}}\"}},\"transport\":{\"mechanism\":\"opensearch-security-analytics-notification\",\"template_version\":1}}",
+    "lang": "mustache"
+  },
+  "throttle_enabled": true,
+  "throttle": {
+    "value": 10,
+    "unit": "MINUTES"
+  }
+}

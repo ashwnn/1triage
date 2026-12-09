@@ -1,0 +1,15 @@
+{
+  "_description": "Example Graylog Custom HTTP notification. Replace placeholders before POSTing to /api/events/notifications. Requires a Graylog version with the custom HTTP notification type (http-notification-v2).",
+  "title": "1triage forwarding",
+  "description": "POST Graylog event notification JSON to hosted 1triage.",
+  "config": {
+    "type": "http-notification-v2",
+    "url": "https://1triage.example.com/v1/ingest/graylog",
+    "method": "POST",
+    "content_type": "JSON",
+    "time_zone": "UTC",
+    "skip_tls_verification": false,
+    "headers": "Authorization: Bearer REPLACE_WITH_TENANT_INGESTION_TOKEN; Content-Type: application/json; Accept: application/json; User-Agent: 1triage-graylog-notification/0.1.0; X-1triage-Installation-Id: REPLACE_WITH_INSTALLATION_ID",
+    "body_template": "{\n  \"schema\": \"1triage.ingest/v1\",\n  \"siem\": \"graylog\",\n  \"installation_id\": \"REPLACE_WITH_INSTALLATION_ID\",\n  \"plugin\": {\n    \"name\": \"1triage-graylog\",\n    \"version\": \"0.1.0\",\n    \"kind\": \"notification-config\"\n  },\n  \"payload\": {\n    \"graylog\": {\n      \"event_definition_id\": \"${event_definition_id}\",\n      \"event_definition_type\": \"${event_definition_type}\",\n      \"event_definition_title\": \"${event_definition_title}\",\n      \"event_definition_description\": \"${event_definition_description}\",\n      \"job_definition_id\": \"${job_definition_id}\",\n      \"job_trigger_id\": \"${job_trigger_id}\",\n      \"event\": {\n        \"id\": \"${event.id}\",\n        \"timestamp\": \"${event.timestamp}\",\n        \"timestamp_processing\": \"${event.timestamp_processing}\",\n        \"message\": \"${event.message}\",\n        \"source\": \"${event.source}\",\n        \"key\": \"${event.key}\",\n        \"priority\": \"${event.priority}\",\n        \"alert\": \"${event.alert}\",\n        \"fields\": \"${event.fields}\",\n        \"streams\": \"${event.streams}\",\n        \"source_streams\": \"${event.source_streams}\"\n      }\n    }\n  },\n  \"transport\": {\n    \"mechanism\": \"graylog-custom-http-notification\",\n    \"template_version\": 1\n  }\n}"
+  }
+}

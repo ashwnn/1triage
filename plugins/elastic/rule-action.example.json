@@ -1,0 +1,18 @@
+{
+  "_description": "Example detection-rule action fragment. Replace __CONNECTOR_ID__ and __ONETRIAGE_INSTALLATION_ID__, then merge the object in actions into a rule through the detection rules API or Terraform. The triple-brace {{{.}}} variable intentionally renders Kibana's complete action context as JSON.",
+  "actions": [
+    {
+      "group": "default",
+      "id": "__CONNECTOR_ID__",
+      "action_type_id": ".webhook",
+      "frequency": {
+        "summary": true,
+        "notifyWhen": "onActiveAlert",
+        "throttle": null
+      },
+      "params": {
+        "body": "{\n  \"schema\": \"1triage.ingest/v1\",\n  \"siem\": \"elastic\",\n  \"sent_at\": \"{{date}}\",\n  \"installation_id\": \"__ONETRIAGE_INSTALLATION_ID__\",\n  \"plugin\": {\n    \"name\": \"1triage-elastic\",\n    \"version\": \"0.1.0\",\n    \"kind\": \"connector-config\"\n  },\n  \"payload\": {\n    \"elastic_action_context\": {{{.}}}\n  },\n  \"transport\": {\n    \"mechanism\": \"elastic-security-rule-action\",\n    \"rule_id\": \"{{rule.id}}\",\n    \"rule_name\": \"{{rule.name}}\",\n    \"action_group\": \"default\",\n    \"summary\": true\n  }\n}"
+      }
+    }
+  ]
+}

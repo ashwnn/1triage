@@ -1,8 +1,70 @@
-schema: 1triage.plugin/v1
+name: 1triage-splunk
 siem: splunk
-kind: installable-app-alert-action
 version: 0.1.0
-ingest_path: /v1/ingest/splunk
-install:
-  copy_app: TA-1triage
-  restart_required: true
+kind: splunk-app
+install_method: splunk-app-package
+endpoint:
+  method: POST
+  path: /v1/ingest/splunk
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 10
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: true
+  mechanisms:
+    - notable event updates in Splunk Enterprise Security after environment-specific adapter validation
+    - structured verdict events through HEC or indexed writeback where configured
+  notes: TA-1triage is the forwarding artifact. Writeback credentials and ES notable update semantics are intentionally separate.
+artifacts:
+  - path: TA-1triage/bin/triage_alert.py
+    type: script
+    required: true
+    description: Python standard-library custom alert action implementing --execute, stdin JSON parsing, safe results-file reading, batching, and HTTPS delivery.
+  - path: TA-1triage/bin/test_triage_alert.py
+    type: test
+    required: true
+    description: Unit tests using fake stdin/payload and network functions.
+  - path: TA-1triage/default/app.conf
+    type: config
+    required: true
+    description: Splunk app metadata.
+  - path: TA-1triage/default/alert_actions.conf
+    type: config
+    required: true
+    description: Custom alert action stanza with payload_format=json and python.version=python3.
+  - path: TA-1triage/README/alert_actions.conf.spec
+    type: spec
+    required: true
+    description: Custom parameter specification.
+  - path: TA-1triage/metadata/default.meta
+    type: config
+    required: true
+    description: Global alert action export.
+  - path: package.sh
+    type: package
+    required: true
+    description: Builds a .spl tar.gz package and refuses obvious embedded secrets.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Installation, configuration, security, testing, and Splunk ES notes.
+requirements:
+  - name: Splunk Enterprise or Splunk Cloud Platform
+    description: Version supporting Python 3 custom alert actions with JSON payload format; validate exact cloud/app vetting requirements.
+  - name: Python
+    version: Splunk-provided Python 3
+    description: Standard library only; no external dependencies.
+  - name: Network egress
+    description: HTTPS egress from search heads executing alert actions to hosted 1triage.
+  - name: Credentials
+    description: Per-tenant ingestion token supplied as an alert action custom parameter or controlled environment value.
+docs:
+  - title: Configure app settings for custom alert actions
+    url: https://dev.splunk.com/enterprise/docs/devtools/customalertactions/configappcaa
+  - title: Write the script for a custom alert action
+    url: https://dev.splunk.com/enterprise/docs/devtools/customalertactions/writescriptcaa
+  - title: Splunk Enterprise Security adaptive response framework
+    url: https://dev.splunk.com/enterprise/docs/devtools/enterprisesecurity/adaptiveresponseframework

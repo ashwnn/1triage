@@ -1,0 +1,30 @@
+{
+  "name": "1triage case webhook (optional)",
+  "connector_type_id": ".cases-webhook",
+  "config": {
+    "createIncidentUrl": "__ONETRIAGE_CASES_BASE_URL__",
+    "createIncidentMethod": "post",
+    "createIncidentJson": "{\n  \"schema\": \"1triage.elastic-case/v1\",\n  \"operation\": \"create\",\n  \"plugin\": {\n    \"name\": \"1triage-elastic\",\n    \"version\": \"0.1.0\",\n    \"kind\": \"connector-config\"\n  },\n  \"payload\": {\n    \"case\": {\n      \"title\": {{{case.title}}},\n      \"description\": {{{case.description}}},\n      \"id\": {{{case.id}}},\n      \"severity\": {{{case.severity}}},\n      \"status\": {{{case.status}}},\n      \"tags\": {{{case.tags}}}\n    }\n  }\n}",
+    "createIncidentResponseKey": "case_id",
+    "getIncidentMethod": "get",
+    "getIncidentUrl": "__ONETRIAGE_CASES_BASE_URL__/{{{external.system.id}}}",
+    "getIncidentJson": null,
+    "getIncidentResponseExternalTitleKey": "title",
+    "viewIncidentUrl": "__ONETRIAGE_CASES_BASE_URL__/{{{external.system.id}}}",
+    "updateIncidentUrl": "__ONETRIAGE_CASES_BASE_URL__/{{{external.system.id}}}",
+    "updateIncidentMethod": "put",
+    "updateIncidentJson": "{\n  \"schema\": \"1triage.elastic-case/v1\",\n  \"operation\": \"update\",\n  \"plugin\": {\n    \"name\": \"1triage-elastic\",\n    \"version\": \"0.1.0\",\n    \"kind\": \"connector-config\"\n  },\n  \"payload\": {\n    \"case\": {\n      \"title\": {{{case.title}}},\n      \"description\": {{{case.description}}},\n      \"id\": {{{case.id}}},\n      \"severity\": {{{case.severity}}},\n      \"status\": {{{case.status}}},\n      \"tags\": {{{case.tags}}}\n    },\n    \"external_id\": {{{external.system.id}}}\n  }\n}",
+    "createCommentUrl": "__ONETRIAGE_CASES_BASE_URL__/{{{external.system.id}}}/comments",
+    "createCommentMethod": "post",
+    "createCommentJson": "{\n  \"schema\": \"1triage.elastic-case-comment/v1\",\n  \"operation\": \"comment\",\n  \"plugin\": {\n    \"name\": \"1triage-elastic\",\n    \"version\": \"0.1.0\",\n    \"kind\": \"connector-config\"\n  },\n  \"payload\": {\n    \"comment\": {{{case.comment}}},\n    \"external_id\": {{{external.system.id}}}\n  }\n}",
+    "headers": {
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "Authorization": "__ONETRIAGE_AUTHORIZATION_HEADER__",
+      "User-Agent": "1triage-elastic-cases-webhook/0.1.0"
+    },
+    "hasAuth": false,
+    "authType": null,
+    "verificationMode": "full"
+  }
+}

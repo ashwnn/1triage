@@ -1,0 +1,65 @@
+name: 1triage-sentinel
+siem: sentinel
+version: 0.1.0
+kind: solution-package
+install_method: arm-template
+endpoint:
+  method: POST
+  path: /v1/ingest/sentinel
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 30
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: true
+  mechanisms:
+    - Microsoft Sentinel incident comments, tags, severity, or status updates through a future writeback playbook/API path
+    - custom log table writes through Azure Logs Ingestion API where configured
+  notes: The forwarding playbook is intentionally one-way. Writeback requires separate hosted-service credentials, permissions, and customer approval.
+artifacts:
+  - path: playbooks/forward-incident/azuredeploy.json
+    type: arm-template
+    required: true
+    description: Standalone Logic Apps consumption playbook ARM template using the Microsoft Sentinel incident trigger.
+  - path: mainTemplate.json
+    type: arm-template
+    required: true
+    description: Prerelease Content Hub solution package skeleton embedding the playbook as a template spec.
+  - path: createUIDefinition.json
+    type: template
+    required: true
+    description: Content Hub install wizard definition skeleton.
+  - path: automation-rule.example.json
+    type: example
+    required: false
+    description: Example automation-rule REST payload that runs the playbook when incidents are created.
+  - path: validate.py
+    type: test
+    required: true
+    description: Structural validation script for JSON syntax, ARM shape, secure parameter handling, and package nesting.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Deployment, post-deployment, validation, security, and Partner Center documentation.
+requirements:
+  - name: Microsoft Sentinel workspace
+    description: Log Analytics workspace with Microsoft Sentinel enabled and permission to create playbook/automation content.
+  - name: Azure Logic Apps consumption
+    description: Permission to deploy Microsoft.Logic/workflows and Microsoft.Web/connections resources.
+  - name: Managed identity authorization
+    description: Post-deployment role assignment for the playbook identity and authorization of the Sentinel API connection.
+  - name: Network egress
+    description: Azure Logic Apps HTTPS egress to the hosted 1triage ingestion endpoint.
+  - name: Credentials
+    description: Per-tenant ingestion token supplied at playbook deployment time as a securestring; never committed.
+docs:
+  - title: Package a SIEM solution for Microsoft Sentinel
+    url: https://learn.microsoft.com/en-us/azure/sentinel/isv/package-siem-solutions-overview
+  - title: Create playbooks for Microsoft Sentinel solutions
+    url: https://learn.microsoft.com/en-us/azure/sentinel/isv/sentinel-playbook-creation
+  - title: Microsoft Sentinel playbook triggers and actions
+    url: https://learn.microsoft.com/en-us/azure/sentinel/automation/playbook-triggers-actions
+  - title: Microsoft Sentinel automation rules resource format
+    url: https://learn.microsoft.com/en-us/azure/templates/microsoft.securityinsights/automationrules

@@ -1,0 +1,18 @@
+{
+  "config_id": "__CHANNEL_ID__",
+  "config": {
+    "name": "1triage Security Analytics forwarding",
+    "description": "Webhook channel forwarding OpenSearch Security Analytics detector notifications to hosted 1triage.",
+    "config_type": "webhook",
+    "is_enabled": true,
+    "webhook": {
+      "url": "__ONETRIAGE_INGEST_URL__",
+      "header_params": {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": "__ONETRIAGE_AUTHORIZATION_HEADER__",
+        "User-Agent": "1triage-opensearch-channel/0.1.0"
+      }
+    }
+  }
+}

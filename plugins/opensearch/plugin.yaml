@@ -1,7 +1,54 @@
-schema: 1triage.plugin/v1
+name: 1triage-opensearch
 siem: opensearch
-kind: alerting-custom-webhook-destination
 version: 0.1.0
-ingest_path: /v1/ingest/opensearch
-install:
-  script: bin/setup-1triage.sh
+kind: notification-config
+install_method: api-example
+endpoint:
+  method: POST
+  path: /v1/ingest/opensearch
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 10
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: true
+  mechanisms:
+    - dedicated 1triage-* index writes
+    - finding/alert document updates only after version-specific adapter validation
+  notes: The notification channel is forwarding-only; writeback requires separate credentials and implementation.
+artifacts:
+  - path: install.py
+    type: installer
+    required: true
+    description: Python standard-library installer using the OpenSearch Notifications configs API.
+  - path: channel.json
+    type: template
+    required: true
+    description: Webhook notification channel template.
+  - path: detector-action-template.json
+    type: example
+    required: true
+    description: Security Analytics detector trigger action fragment with Mustache JSON message template.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Installation, detector attachment, security, and limitation documentation.
+requirements:
+  - name: OpenSearch Security Analytics and Notifications
+    description: Versions supporting webhook notification channels and detector trigger actions; validate exact schema in target version.
+  - name: Python
+    version: "3.8+"
+    description: Standard library only for installer.
+  - name: Credentials
+    description: OpenSearch authentication plus a per-tenant hosted 1triage ingestion token entered at install time.
+  - name: Network egress
+    description: HTTPS egress from OpenSearch notification execution to hosted 1triage.
+docs:
+  - title: OpenSearch Notifications API
+    url: https://docs.opensearch.org/latest/observing-your-data/notifications/api/
+  - title: Creating Security Analytics detectors
+    url: https://docs.opensearch.org/latest/security-analytics/sec-analytics-config/detectors-config/
+  - title: Security Analytics detector API
+    url: https://docs.opensearch.org/latest/security-analytics/api-tools/detector-api/

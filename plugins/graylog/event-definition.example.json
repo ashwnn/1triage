@@ -1,0 +1,41 @@
+{
+  "_description": "Minimal example event definition skeleton showing how the 1triage notification is attached. Replace stream IDs, query, notification_id, and detection logic for your environment before POSTing to /api/events/definitions.",
+  "title": "1triage example detection",
+  "description": "Example only: forwards matching events to hosted 1triage. Tune query, series, streams, grace period, and backlog locally.",
+  "priority": 2,
+  "alert": true,
+  "config": {
+    "type": "aggregation-v1",
+    "query": "severity:critical",
+    "streams": [
+      "000000000000000000000001"
+    ],
+    "group_by": [],
+    "series": [],
+    "conditions": {
+      "expression": null
+    },
+    "search_within_ms": 60000,
+    "execute_every_ms": 60000
+  },
+  "field_spec": {},
+  "key_spec": [],
+  "notification_settings": {
+    "grace_period_ms": 300000,
+    "backlog_size": 10
+  },
+  "notifications": [
+    {
+      "notification_id": "REPLACE_WITH_1TRIAGE_NOTIFICATION_ID",
+      "notification_parameters": null
+    }
+  ],
+  "storage": [
+    {
+      "type": "persist-to-streams-v1",
+      "streams": [
+        "000000000000000000000002"
+      ]
+    }
+  ]
+}
