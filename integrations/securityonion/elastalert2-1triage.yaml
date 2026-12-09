@@ -1,0 +1,50 @@
+# Custom ElastAlert 2 rule for Security Onion. Install under
+# /opt/so/rules/elastalert/rules/custom/ on the manager; do not place it in the
+# generated Detections rule directory.
+name: 1triage-forward-security-onion-alerts
+type: any
+index: so-*
+
+# Start narrow in production. This example matches documents already tagged as
+# alerts by Security Onion pipelines.
+filter:
+  - query:
+      query_string:
+        query: "tags:alert"
+
+alert: post
+# Security Onion events are ECS-shaped. The current 1triage generic normalizer
+# intentionally owns this mapping, so post to the generic endpoint rather than
+# pretending a native securityonion adapter exists.
+http_post_url: "https://1triage.example.test/v1/ingest/generic"
+http_post_headers:
+  Authorization: "Bearer REPLACE_WITH_INGEST_BEARER_TOKEN"
+  Content-Type: "application/json"
+  User-Agent: "securityonion-elastalert2-1triage/0.1.0"
+
+# ElastAlert maps output key -> input document field. These output keys match
+# 1triage's built-in generic field map. Unmatched optional fields are simply
+# absent; validate field names against one real Hunt result before rollout.
+http_post_payload:
+  alert_id: "rule.uuid"
+  rule: "rule.name"
+  severity: "event.severity_label"
+  time: "@timestamp"
+  host: "host.name"
+  user: "user.name"
+  src_ip: "source.ip"
+  domain: "dns.question.name"
+  process: "process.name"
+  hash: "file.hash.sha256"
+  mitre: "rule.tags"
+http_post_static_payload:
+  integration: "securityonion-elastalert2"
+  securityonion_rule: "1triage-forward-security-onion-alerts"
+http_post_all_values: true
+http_post_timeout: 10
+http_post_ca_certs: true
+http_post_ignore_ssl_errors: false
+
+# Avoid storms while validating; remove or tune after measuring precision.
+realert:
+  minutes: 10

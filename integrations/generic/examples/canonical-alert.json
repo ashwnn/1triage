@@ -1,0 +1,36 @@
+{
+  "schema": "1triage.ingest/v1",
+  "source": "webhook",
+  "external_id": "example-alert-001",
+  "occurred_at": "2026-01-15T10:30:45Z",
+  "title": "Example suspicious sign-in",
+  "severity": "high",
+  "status": "firing",
+  "url": "https://siem.example.test/alerts/example-alert-001",
+  "rule": {
+    "id": "EXAMPLE-001",
+    "name": "Suspicious sign-in",
+    "description": "Example rule for integration smoke tests",
+    "tags": ["identity", "example"],
+    "mitre": {
+      "tactics": ["initial_access"],
+      "techniques": ["T1078"]
+    }
+  },
+  "entities": {
+    "hosts": ["vpn-gateway-01"],
+    "users": ["j.doe@example.test"],
+    "ips": ["198.51.100.77"],
+    "domains": ["sso.example.test"]
+  },
+  "tags": ["example", "smoke-test"],
+  "raw": {
+    "vendor": "example",
+    "message": "Example untrusted alert text"
+  },
+  "metadata": {
+    "tenant_id": "example",
+    "integration": "generic-curl",
+    "integration_version": "0.1.0"
+  }
+}

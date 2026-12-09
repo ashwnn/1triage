@@ -1,0 +1,30 @@
+{
+  "schema": "1triage.writeback/v1",
+  "case_id": "c_example123",
+  "source": "splunk",
+  "external_id": "notable-example-001",
+  "occurred_at": "2026-01-15T10:30:45Z",
+  "title": "Example Splunk notable",
+  "decision": {
+    "action": "escalate",
+    "policy": "escalate",
+    "model": "example-provider/example-model@example-version",
+    "pack": "soc-triage/v1",
+    "answers": {
+      "is_malicious": 0.91,
+      "verdict": {"choice": "malicious", "confidence": 0.84},
+      "severity": {"score": 3.4, "label": "High"},
+      "needs_human": 0.31
+    }
+  },
+  "verdict": {
+    "verdict": "malicious",
+    "confidence": 0.88,
+    "summary": "Example verdict summary. Replace with a real agent verdict.",
+    "recommended_actions": ["Preserve endpoint telemetry", "Review the identity sign-in sequence"],
+    "created_at": "2026-01-15T10:35:00Z"
+  },
+  "siem": {
+    "notable_event_id": "notable-example-001"
+  }
+}

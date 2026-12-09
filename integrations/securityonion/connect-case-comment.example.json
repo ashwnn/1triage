@@ -1,0 +1,4 @@
+{
+  "caseId": "REPLACE_WITH_SECURITY_ONION_CASE_ID",
+  "description": "**1triage decision**\n\n- Case: `c_example123`\n- Action: `escalate`\n- Policy: `escalate`\n- Model verdict: `malicious` (0.84)\n\n**Agent verdict**\n\nExample verdict summary. Replace with a real agent verdict.\n\n`1triage-id:example-writeback-digest`"
+}

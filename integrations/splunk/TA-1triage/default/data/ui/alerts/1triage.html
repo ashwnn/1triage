@@ -1,0 +1,44 @@
+<form class="form-horizontal form-complex">
+  <p>Send alert results to 1triage for enrichment and first-pass triage.</p>
+
+  <div class="control-group">
+    <label class="control-label" for="triage_base_url">1triage URL</label>
+    <div class="controls">
+      <input type="text" name="action.1triage.param.triage_base_url" id="triage_base_url" placeholder="https://1triage.example.test" />
+      <span class="help-block">The base URL or full /v1/ingest/splunk endpoint.</span>
+    </div>
+  </div>
+
+  <div class="control-group">
+    <label class="control-label" for="triage_token_file">Bearer token file</label>
+    <div class="controls">
+      <input type="text" name="action.1triage.param.bearer_token_file" id="triage_token_file" placeholder="$SPLUNK_HOME/etc/apps/TA-1triage/local/1triage_token" />
+      <span class="help-block">Path readable only by the Splunk service account. Do not paste a token into the alert definition.</span>
+    </div>
+  </div>
+
+  <div class="control-group">
+    <label class="control-label" for="triage_max_events">Maximum result rows</label>
+    <div class="controls">
+      <input type="number" min="1" max="100" name="action.1triage.param.max_events" id="triage_max_events" placeholder="25" />
+      <span class="help-block">Caps rows sent per alert invocation to avoid alert storms.</span>
+    </div>
+  </div>
+
+  <div class="control-group">
+    <label class="control-label" for="triage_timeout_seconds">HTTP timeout (seconds)</label>
+    <div class="controls">
+      <input type="number" min="1" max="60" name="action.1triage.param.timeout_seconds" id="triage_timeout_seconds" placeholder="8" />
+    </div>
+  </div>
+
+  <div class="control-group">
+    <label class="control-label" for="triage_verify_tls">Verify TLS</label>
+    <div class="controls">
+      <select name="action.1triage.param.verify_tls" id="triage_verify_tls">
+        <option value="true">true</option>
+        <option value="false">false (labs only)</option>
+      </select>
+    </div>
+  </div>
+</form>

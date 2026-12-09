@@ -1,0 +1,54 @@
+# rsyslog omhttp forwarding to 1triage.
+# Install as /etc/rsyslog.d/60-1triage.conf after replacing the host and token.
+# Requires the rsyslog-omhttp package on Debian/Ubuntu or RHEL-family systems.
+# Keep this file mode 0640 or stricter because it contains a credential.
+
+module(load="omhttp")
+
+# Emit the canonical 1triage.ingest/v1 envelope. The uuid property supplies a
+# stable per-message external ID; it requires rsyslog built with --enable-uuid.
+template(name="triageSyslogJson" type="list") {
+  constant(value="{")
+  constant(value="\"schema\":\"1triage.ingest/v1\",")
+  constant(value="\"source\":\"syslog\",")
+  constant(value="\"external_id\":\"") property(name="uuid")
+  constant(value="\",\"occurred_at\":\"") property(name="timereported" dateFormat="rfc3339")
+  constant(value="\",\"title\":\"syslog message from ") property(name="app-name" format="json")
+  constant(value="\",\"entities\":{\"hosts\":[\"") property(name="hostname" format="json")
+  constant(value="\"]},")
+  constant(value="\"tags\":[\"syslog\",\"rsyslog\"],")
+  constant(value="\"raw\":{")
+  constant(value="\"format\":\"rfc5424\",")
+  constant(value="\"host\":\"") property(name="hostname" format="json")
+  constant(value="\",\"app\":\"") property(name="app-name" format="json")
+  constant(value="\",\"pid\":\"") property(name="procid" format="json")
+  constant(value="\",\"syslog_severity\":") property(name="syslogseverity")
+  constant(value=",\"syslog_facility\":") property(name="syslogfacility")
+  constant(value=",\"message\":\"") property(name="msg" format="json")
+  constant(value="\"},")
+  constant(value="\"metadata\":{\"integration\":\"rsyslog-omhttp\",\"integration_version\":\"0.1.0\",\"collector_host\":\"") property(name="hostname" format="json")
+  constant(value="\"}")
+  constant(value="}")
+}
+
+action(
+  type="omhttp"
+  server="1triage.example.test"
+  serverport="443"
+  useHttps="on"
+  restpath="v1/ingest/syslog"
+  template="triageSyslogJson"
+  httpcontenttype="application/json"
+  httpheaders=[
+    "Authorization: Bearer REPLACE_WITH_INGEST_BEARER_TOKEN",
+    "User-Agent: rsyslog-omhttp-1triage/0.1.0"
+  ]
+
+  # Disk-assisted queue and indefinite retry preserve messages across network
+  # or service outages. Tune queue size to local disk capacity.
+  queue.type="LinkedList"
+  queue.filename="triage_omhttp"
+  queue.maxdiskspace="512m"
+  queue.saveonshutdown="on"
+  action.resumeRetryCount="-1"
+)

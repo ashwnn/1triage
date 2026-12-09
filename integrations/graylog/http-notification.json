@@ -1,0 +1,14 @@
+{
+  "title": "1triage ingest",
+  "description": "Posts Graylog event notifications to 1triage for first-pass triage",
+  "config": {
+    "type": "http-notification-v1",
+    "url": "https://1triage.example.test/v1/ingest/graylog",
+    "skip_tls_verification": false,
+    "api_key": "Authorization",
+    "api_secret": {
+      "set_value": "Bearer REPLACE_WITH_INGEST_BEARER_TOKEN"
+    },
+    "api_key_as_header": true
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "@timestamp": "2026-01-15T10:35:00Z",
+  "schema": "1triage.writeback/v1",
+  "case_id": "c_example123",
+  "source": "opensearch",
+  "alert_external_id": "opensearch-alert-example-001",
+  "triage": {
+    "action": "escalate",
+    "policy": "escalate",
+    "model": "example-provider/example-model@example-version",
+    "pack": "soc-triage/v1",
+    "answers": {
+      "is_malicious": 0.91,
+      "verdict": {"choice": "malicious", "confidence": 0.84},
+      "severity": {"score": 3.4, "label": "High"}
+    },
+    "verdict": {
+      "verdict": "malicious",
+      "confidence": 0.88,
+      "summary": "Example write-back document. Replace with a real agent verdict."
+    }
+  }
+}

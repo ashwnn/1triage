@@ -1,0 +1,18 @@
+{
+  "config_id": "1triage-ingest",
+  "config": {
+    "name": "1triage ingest",
+    "description": "Posts OpenSearch Security Analytics alerts to 1triage",
+    "config_type": "webhook",
+    "is_enabled": true,
+    "webhook": {
+      "url": "https://1triage.example.test/v1/ingest/opensearch",
+      "method": "POST",
+      "header_params": {
+        "Authorization": "Bearer REPLACE_WITH_INGEST_BEARER_TOKEN",
+        "Content-Type": "application/json",
+        "User-Agent": "opensearch-security-analytics-1triage/0.1.0"
+      }
+    }
+  }
+}

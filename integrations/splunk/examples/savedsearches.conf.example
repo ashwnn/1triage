@@ -1,0 +1,19 @@
+# Example saved search wiring for the TA-1triage custom alert action.
+# Copy the relevant action.* keys onto a validated production alert. Do not put
+# the bearer token here; use the token file configured by TA-1triage.
+
+[Example - forward high fidelity notables to 1triage]
+search = index=notable severity=high OR severity=critical earliest=-5m | eval event_id=coalesce(event_id, notable_id, _cd) | table _time, event_id, rule_name, rule_id, severity, status, host, user, src, dest, description
+cron_schedule = */5 * * * *
+dispatch.earliest_time = -5m
+dispatch.latest_time = now
+enableSched = 1
+alert.track = 0
+alert.digest_mode = 0
+actions = 1triage
+action.1triage = 1
+action.1triage.param.triage_base_url = https://1triage.example.test
+action.1triage.param.max_events = 25
+action.1triage.param.timeout_seconds = 8
+action.1triage.param.retries = 2
+action.1triage.param.verify_tls = true

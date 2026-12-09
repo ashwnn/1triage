@@ -1,0 +1,36 @@
+{
+  "rule_id": "example-1triage-elastic-forwarding",
+  "name": "Example - forward high fidelity Elastic Security alerts to 1triage",
+  "description": "Example detection rule wiring only. Replace the query and index pattern with a validated detection before enabling.",
+  "type": "query",
+  "query": "user.name: *",
+  "language": "kuery",
+  "index": [
+    "logs-*"
+  ],
+  "severity": "medium",
+  "risk_score": 47,
+  "interval": "5m",
+  "from": "now-6m",
+  "enabled": false,
+  "exceptions_list": [],
+  "tags": [
+    "1triage",
+    "example"
+  ],
+  "actions": [
+    {
+      "group": "default",
+      "id": "REPLACE_WITH_CONNECTOR_ID",
+      "action_type_id": ".webhook",
+      "params": {
+        "body": "{\n  \"schema\": \"1triage.ingest/v1\",\n  \"source\": \"elastic\",\n  \"external_id\": \"{{alert.id}}\",\n  \"occurred_at\": \"{{date}}\",\n  \"title\": \"{{context.rule.name}}\",\n  \"severity\": \"{{context.rule.severity}}\",\n  \"status\": \"open\",\n  \"url\": \"{{rule.url}}\",\n  \"rule\": {\n    \"id\": \"{{context.rule.rule_id}}\",\n    \"name\": \"{{context.rule.name}}\",\n    \"description\": \"{{context.rule.description}}\",\n    \"tags\": []\n  },\n  \"entities\": {},\n  \"tags\": [\"elastic-security\", \"1triage\"],\n  \"raw\": {\n    \"context\": {{{context}}},\n    \"alert\": {{{alert}}},\n    \"rule\": {{{rule}}}\n  },\n  \"metadata\": {\n    \"integration\": \"elastic-webhook-action\",\n    \"integration_version\": \"0.1.0\",\n    \"kibana_space\": \"default\"\n  }\n}"
+      },
+      "frequency": {
+        "summary": false,
+        "notifyWhen": "onActiveAlert",
+        "throttle": null
+      }
+    }
+  ]
+}

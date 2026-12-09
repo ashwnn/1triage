@@ -4,19 +4,21 @@ This directory contains SIEM-side artifacts for sending alerts to 1triage and fo
 
 ## Core HTTP contract used by every integration
 
-All calls to 1triage use bearer authentication:
+SIEM ingestion calls to 1triage use bearer authentication:
 
 ```http
 Authorization: Bearer <1triage-token>
 Content-Type: application/json
 ```
 
+Agent verdict callbacks use the case-scoped one-time callback token delivered in the case payload (`x-1triage-callback-token` or JSON `callback_token`), not a reusable SIEM ingest credential.
+
 The artifacts intentionally reference only these core-service endpoints:
 
 | Endpoint | Use |
 | --- | --- |
 | `POST /v1/ingest/generic` | Canonical envelope or source-mapped generic JSON ingest |
-| `POST /v1/ingest/{source}` | Source-aware ingest, where `{source}` is `sentinel`, `wazuh`, `elastic`, `splunk`, `opensearch`, `graylog`, `securityonion`, `syslog`, or another configured adapter |
+| `POST /v1/ingest/{source}` | Source-aware ingest. Native adapters currently cover `sentinel`, `wazuh`, `elastic`, `splunk`, `opensearch`, and `graylog`; canonical envelopes may use labels such as `syslog` for source fidelity |
 | `GET /healthz` | Liveness probe |
 | `GET /readyz` | Readiness probe |
 | `POST /v1/cases/{id}/verdict` | Agent verdict callback |

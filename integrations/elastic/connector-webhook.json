@@ -1,0 +1,18 @@
+{
+  "connector_type_id": ".webhook",
+  "name": "1triage Elastic Security ingest",
+  "config": {
+    "method": "post",
+    "url": "https://1triage.example.test/v1/ingest/elastic",
+    "hasAuth": false,
+    "headers": {
+      "Content-Type": "application/json",
+      "User-Agent": "elastic-security-1triage/0.1.0"
+    }
+  },
+  "secrets": {
+    "secretHeaders": {
+      "Authorization": "Bearer REPLACE_WITH_INGEST_BEARER_TOKEN"
+    }
+  }
+}

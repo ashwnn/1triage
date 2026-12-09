@@ -1,0 +1,73 @@
+{
+  "type": "monitor",
+  "name": "1triage - forward Security Analytics findings",
+  "monitor_type": "query_level_monitor",
+  "enabled": false,
+  "schedule": {
+    "period": {
+      "interval": 1,
+      "unit": "MINUTES"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          ".opensearch-sap-windows-findings*"
+        ],
+        "query": {
+          "size": 1,
+          "sort": [
+            {
+              "timestamp": {
+                "order": "desc"
+              }
+            }
+          ],
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "range": {
+                    "timestamp": {
+                      "gte": "{{period_end}}||-2m",
+                      "lte": "{{period_end}}",
+                      "format": "epoch_millis"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "name": "Security Analytics finding observed",
+      "severity": "2",
+      "condition": {
+        "script": {
+          "source": "ctx.results[0].hits.total.value > 0",
+          "lang": "painless"
+        }
+      },
+      "actions": [
+        {
+          "name": "Send to 1triage",
+          "destination_id": "1triage-ingest",
+          "subject_template": {
+            "source": "OpenSearch Security Analytics alert",
+            "lang": "mustache"
+          },
+          "message_template": {
+            "source": "{\"detector\":{\"id\":\"{{ctx.monitor.id}}\",\"name\":\"{{ctx.monitor.name}}\",\"type\":\"{{ctx.monitor.type}}\"},\"trigger\":{\"id\":\"{{ctx.trigger.id}}\",\"name\":\"{{ctx.trigger.name}}\",\"severity\":\"{{ctx.trigger.severity}}\"},\"period_start\":\"{{ctx.periodStart}}\",\"period_end\":\"{{ctx.periodEnd}}\",\"findings\":[{\"id\":\"{{ctx.results.0.hits.hits.0._id}}\",\"timestamp\":\"{{ctx.results.0.hits.hits.0._source.timestamp}}\",\"queries\":[],\"document\":{},\"index\":\"{{ctx.results.0.hits.hits.0._index}}\"}],\"dashboards_url\":\"https://opensearch-dashboards.example.test/app/security-analytics\",\"note\":\"OpenSearch notification context cannot reliably serialize arbitrary nested documents as JSON across versions. Correlate the finding ID and use write-back annotations for detail.\"}",
+            "lang": "mustache"
+          },
+          "throttle_enabled": false
+        }
+      ]
+    }
+  ]
+}

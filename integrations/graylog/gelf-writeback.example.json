@@ -1,0 +1,17 @@
+{
+  "version": "1.1",
+  "host": "1triage",
+  "short_message": "1triage decision escalate for case c_example123",
+  "full_message": "1triage action=escalate policy=escalate case=c_example123; agent_verdict=malicious confidence=0.88",
+  "timestamp": 1768478100.0,
+  "level": 3,
+  "_schema": "1triage.writeback/v1",
+  "_case_id": "c_example123",
+  "_source_siem": "graylog",
+  "_alert_external_id": "graylog-event-example-001",
+  "_triage_action": "escalate",
+  "_triage_policy": "escalate",
+  "_model_verdict": "malicious",
+  "_agent_verdict": "malicious",
+  "_confidence": 0.88
+}

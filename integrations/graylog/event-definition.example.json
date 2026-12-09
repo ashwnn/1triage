@@ -1,0 +1,29 @@
+{
+  "title": "1triage example - security events with source IP",
+  "description": "Example wiring only. Replace the query and stream ID with a validated production detection before enabling.",
+  "priority": 2,
+  "alert": true,
+  "config": {
+    "type": "aggregation-v1",
+    "query": "_exists_:src_ip",
+    "query_parameters": [],
+    "streams": ["REPLACE_WITH_GRAYLOG_STREAM_ID"],
+    "group_by": [],
+    "series": [],
+    "conditions": null,
+    "search_within_ms": 300000,
+    "execute_every_ms": 60000
+  },
+  "field_spec": {},
+  "key_spec": [],
+  "notification_settings": {
+    "grace_period_ms": 300000,
+    "backlog_size": 5
+  },
+  "notifications": [
+    {
+      "notification_id": "REPLACE_WITH_NOTIFICATION_ID",
+      "notification_parameters": null
+    }
+  ]
+}
