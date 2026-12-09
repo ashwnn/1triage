@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/providers",
+    "crates/enrich",
+    "crates/ingest",
+    "crates/sinks",
+    "crates/server",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+triage-core = { path = "crates/core" }
+triage-providers = { path = "crates/providers" }
+triage-enrich = { path = "crates/enrich" }
+triage-ingest = { path = "crates/ingest" }
+triage-sinks = { path = "crates/sinks" }
+triage-server = { path = "crates/server" }
+
+anyhow = "=1.0.86"
+async-trait = "=0.1.80"
+axum = "=0.7.5"
+base64 = "=0.22.1"
+chrono = { version = "=0.4.38", features = ["serde"] }
+clap = { version = "=4.5.7", features = ["derive", "env"] }
+hex = "=0.4.3"
+hmac = "=0.12.1"
+ipnet = "=2.9.0"
+maxminddb = "=0.24.0"
+once_cell = "=1.19.0"
+rand = "=0.8.5"
+regex = "=1.10.5"
+reqwest = { version = "=0.12.5", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+rusqlite = { version = "=0.31.0", features = ["bundled"] }
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.117"
+serde_yaml = "=0.9.34"
+sha2 = "=0.10.8"
+thiserror = "=1.0.69"
+tokio = { version = "=1.38.0", features = ["macros", "rt-multi-thread", "time", "sync", "fs", "net", "process", "signal"] }
+tower = "=0.4.13"
+tower-http = { version = "=0.5.2", features = ["trace"] }
+tracing = "=0.1.40"
+tracing-subscriber = { version = "=0.3.18", features = ["env-filter", "json"] }
+url = "=2.5.2"
+uuid = { version = "=1.8.0", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1
