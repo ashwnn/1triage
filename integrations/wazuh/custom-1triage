@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Wazuh integratord script that forwards JSON alerts to 1triage.
+
+Install as /var/ossec/integrations/custom-1triage. Wazuh invokes it with:
+  argv[1] = alert JSON file, argv[2] = api_key, argv[3] = hook_url
+
+Only Python's standard library is used so the script can run in the Wazuh
+manager's embedded Python environment.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional
+from urllib import error, request
+
+INTEGRATION_VERSION = "0.1.0"
+USER_AGENT = f"1triage-wazuh-integration/{INTEGRATION_VERSION}"
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_time(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        return utc_now()
+    candidates = [value]
+    if value.endswith("Z"):
+        candidates.append(value[:-1] + "+0000")
+    for candidate in candidates:
+        for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+            try:
+                parsed = datetime.strptime(candidate, fmt)
+                return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            except ValueError:
+                pass
+        try:
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+            return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        except ValueError:
+            pass
+    return utc_now()
+
+
+def clean_token(raw: str) -> str:
+    token = (raw or "").strip()
+    for prefix in ("api_key:", "api_key=", "token:", "Bearer ", "bearer "):
+        if token.startswith(prefix):
+            token = token[len(prefix) :].strip()
+    return token
+
+
+def endpoint_from_hook(hook_url: str) -> str:
+    base = (hook_url or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("hook_url is empty; set it to the 1triage base URL or full /v1/ingest/wazuh URL")
+    if base.endswith("/v1/ingest/wazuh"):
+        return base
+    if base.endswith("/v1/ingest"):
+        return base + "/wazuh"
+    if "/v1/ingest/" in base:
+        return base
+    return base + "/v1/ingest/wazuh"
+
+
+def as_list(value: Any) -> List[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def compact_strings(values: Iterable[Any], limit: int = 64) -> List[str]:
+    seen = set()
+    output: List[str] = []
+    for value in values:
+        if value is None:
+            continue
+        text = str(value).strip()
+        if not text or len(text) > 512 or text in seen:
+            continue
+        seen.add(text)
+        output.append(text)
+        if len(output) >= limit:
+            break
+    return output
+
+
+def walk_strings(value: Any) -> Iterable[tuple[str, Any]]:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield str(key).lower(), child
+            yield from walk_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from walk_strings(child)
+
+
+def collect_entities(alert: Dict[str, Any]) -> Dict[str, List[str]]:
+    data = alert.get("data") if isinstance(alert.get("data"), dict) else {}
+    agent = alert.get("agent") if isinstance(alert.get("agent"), dict) else {}
+    entities: Dict[str, List[str]] = {
+        "hosts": [],
+        "users": [],
+        "ips": [],
+        "domains": [],
+        "urls": [],
+        "hashes": [],
+        "processes": [],
+        "files": [],
+    }
+
+    hosts = [agent.get("name"), data.get("system_name"), data.get("hostname")]
+    users = [data.get("user"), data.get("dstuser"), data.get("srcuser"), data.get("target_user_name")]
+    ips = [agent.get("ip"), data.get("srcip"), data.get("dstip")]
+    processes = [data.get("process"), data.get("process_name")]
+    files = [data.get("file"), data.get("filename")]
+    hashes: List[Any] = []
+    domains: List[Any] = []
+    urls: List[Any] = []
+
+    key_handlers = {
+        "srcip": ips,
+        "dstip": ips,
+        "sourceip": ips,
+        "destinationip": ips,
+        "srcuser": users,
+        "dstuser": users,
+        "targetuser": users,
+        "targetusername": users,
+        "username": users,
+        "computer": hosts,
+        "hostname": hosts,
+        "workstationname": hosts,
+        "image": processes,
+        "processname": processes,
+        "parentimage": processes,
+        "targetfilename": files,
+        "filename": files,
+        "filepath": files,
+        "sha256": hashes,
+        "sha1": hashes,
+        "md5": hashes,
+        "imphash": hashes,
+        "query": domains,
+        "domain": domains,
+        "url": urls,
+    }
+    for key, value in walk_strings(data):
+        target = key_handlers.get(key.replace(".", "").replace("_", "").lower())
+        if target is not None:
+            target.extend(as_list(value))
+
+    entities["hosts"] = compact_strings(hosts)
+    entities["users"] = compact_strings(users)
+    entities["ips"] = compact_strings(ips)
+    entities["domains"] = compact_strings(domains)
+    entities["urls"] = compact_strings(urls)
+    entities["hashes"] = compact_strings(hashes)
+    entities["processes"] = compact_strings(processes)
+    entities["files"] = compact_strings(files)
+    return {key: value for key, value in entities.items() if value}
+
+
+def severity_from_level(level: Any) -> str:
+    try:
+        numeric = int(level)
+    except (TypeError, ValueError):
+        return "unknown"
+    if numeric >= 13:
+        return "critical"
+    if numeric >= 10:
+        return "high"
+    if numeric >= 7:
+        return "medium"
+    if numeric >= 4:
+        return "low"
+    return "informational"
+
+
+def stable_external_id(alert: Dict[str, Any]) -> str:
+    for key in ("id", "_id", "alert_id"):
+        if alert.get(key):
+            return str(alert[key])
+    material = json.dumps(
+        {
+            "timestamp": alert.get("timestamp"),
+            "rule_id": (alert.get("rule") or {}).get("id") if isinstance(alert.get("rule"), dict) else None,
+            "agent_id": (alert.get("agent") or {}).get("id") if isinstance(alert.get("agent"), dict) else None,
+            "location": alert.get("location"),
+            "full_log": alert.get("full_log"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return "wazuh-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
+
+
+def normalize_alert(alert: Dict[str, Any]) -> Dict[str, Any]:
+    rule = alert.get("rule") if isinstance(alert.get("rule"), dict) else {}
+    agent = alert.get("agent") if isinstance(alert.get("agent"), dict) else {}
+    manager = alert.get("manager") if isinstance(alert.get("manager"), dict) else {}
+    mitre = rule.get("mitre") if isinstance(rule.get("mitre"), dict) else {}
+
+    tags = compact_strings(list(as_list(rule.get("groups"))) + list(as_list(rule.get("mitre", {}).get("tactic"))), limit=32)
+    return {
+        "schema": "1triage.ingest/v1",
+        "source": "wazuh",
+        "external_id": stable_external_id(alert),
+        "occurred_at": parse_time(alert.get("timestamp")),
+        "title": str(rule.get("description") or alert.get("location") or "Wazuh alert"),
+        "severity": severity_from_level(rule.get("level")),
+        "status": "firing",
+        "rule": {
+            "id": str(rule.get("id", "")),
+            "name": str(rule.get("description") or "Wazuh rule"),
+            "description": str(rule.get("description") or ""),
+            "tags": tags,
+            "mitre": {
+                "tactics": compact_strings(as_list(mitre.get("tactic"))),
+                "techniques": compact_strings(as_list(mitre.get("id"))) + compact_strings(as_list(mitre.get("technique"))),
+            },
+        },
+        "entities": collect_entities(alert),
+        "tags": tags,
+        "raw": alert,
+        "metadata": {
+            "integration": "wazuh-integratord",
+            "integration_version": INTEGRATION_VERSION,
+            "collector_host": str(manager.get("name") or os.uname().nodename),
+            "wazuh_rule_level": rule.get("level"),
+            "wazuh_agent_id": agent.get("id"),
+            "location": alert.get("location"),
+        },
+    }
+
+
+def post_json(url: str, token: str, payload: Dict[str, Any], timeout: float, retries: int) -> None:
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    retryable = {429, 500, 502, 503, 504}
+    last_error: Optional[BaseException] = None
+    for attempt in range(retries + 1):
+        req = request.Request(
+            url,
+            method="POST",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            with request.urlopen(req, timeout=timeout) as response:
+                if 200 <= response.status < 300:
+                    return
+                raise RuntimeError(f"1triage returned HTTP {response.status}")
+        except error.HTTPError as exc:
+            last_error = exc
+            if exc.code not in retryable or attempt >= retries:
+                detail = exc.read().decode("utf-8", "replace")[:512]
+                raise RuntimeError(f"POST {url} failed with HTTP {exc.code}: {detail}") from exc
+        except (error.URLError, TimeoutError, RuntimeError) as exc:
+            last_error = exc
+            if attempt >= retries:
+                raise RuntimeError(f"POST {url} failed: {exc}") from exc
+        time.sleep(min(2.0, 0.25 * (2**attempt)))
+    if last_error:
+        raise RuntimeError(f"POST {url} failed: {last_error}")
+
+
+def main() -> int:
+    if len(sys.argv) < 4:
+        print("custom-1triage: expected alert_file api_key hook_url arguments", file=sys.stderr)
+        return 1
+    alert_path, raw_token, hook_url = sys.argv[1], sys.argv[2], sys.argv[3]
+    token = clean_token(raw_token)
+    if not token:
+        print("custom-1triage: api_key is empty; set it to the 1triage ingest bearer token", file=sys.stderr)
+        return 1
+
+    try:
+        with open(alert_path, "r", encoding="utf-8") as handle:
+            alert = json.load(handle)
+        if not isinstance(alert, dict):
+            raise ValueError("alert JSON root is not an object")
+        payload = normalize_alert(alert)
+        timeout = float(os.environ.get("TRIAGE_TIMEOUT_SECONDS", "5"))
+        retries = int(os.environ.get("TRIAGE_RETRIES", "2"))
+        post_json(endpoint_from_hook(hook_url), token, payload, timeout=timeout, retries=retries)
+        return 0
+    except Exception as exc:  # noqa: BLE001 - integratord needs a concise stderr failure
+        print(f"custom-1triage: error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,52 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-017",
+  "time": "2026-01-14T23:55:09Z",
+  "source": {
+    "siem": "elastic",
+    "product": "zeek",
+    "rule": "Periodic beaconing to a rare domain",
+    "rule_id": "NET-C2-007",
+    "description": "Internal host makes small, fixed-size HTTPS connections to a rare external domain at regular intervals with low jitter.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-017"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0142.corp.example.com",
+    "host_ip": "10.20.4.42",
+    "domain": "cdn-sync-metrics.example.net",
+    "process": "updsvc.exe",
+    "hash": "53d96eb74a39c2a2c48d6ca2f6d36a346cb000b059916871715bba0494a16857"
+  },
+  "mitre": [
+    {"tactic": "command_and_control", "technique": "T1071.001", "technique_name": "Web Protocols"},
+    {"tactic": "command_and_control", "technique": "T1105", "technique_name": "Ingress Tool Transfer"}
+  ],
+  "summary": "ws-0142 has connected to cdn-sync-metrics.example.net every ~300s for 19 hours with consistent small payloads; the initiating process is an unsigned binary in a user AppData path.",
+  "raw": {
+    "sensor": "zeek-edge",
+    "dest_domain": "cdn-sync-metrics.example.net",
+    "dest_ip": "198.51.100.77",
+    "connection_count": 228,
+    "first_seen": "2026-01-14T04:58:00Z",
+    "interval_seconds_mean": 301,
+    "interval_seconds_stdev": 4.2,
+    "bytes_out_mean": 342,
+    "bytes_in_mean": 118,
+    "ja3_consistency": "same JA3 client fingerprint across all connections, no browser fingerprints from this host to that domain",
+    "process_correlation": {
+      "name": "updsvc.exe",
+      "path": "C:\\Users\\j.doe\\AppData\\Roaming\\updsvc\\updsvc.exe",
+      "signed": false,
+      "hash_sha256": "53d96eb74a39c2a2c48d6ca2f6d36a346cb000b059916871715bba0494a16857",
+      "persistence": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updsvc"
+    }
+  },
+  "enrichment": [
+    {"source": "rdap", "entity": "cdn-sync-metrics.example.net", "key": "domain_age_days", "value": 9, "confidence": 0.85, "observed_at": "2026-01-14T23:55:40Z"},
+    {"source": "virustotal", "entity": "cdn-sync-metrics.example.net", "key": "detections", "value": "0/90 (unrated, no traffic yet)", "confidence": 0.7, "observed_at": "2026-01-14T23:55:40Z"},
+    {"source": "1triage", "entity": "domain:cdn-sync-metrics.example.net", "key": "org_prevalence", "value": "1 host in entire org, first seen today", "confidence": 1.0, "observed_at": "2026-01-14T23:55:40Z"},
+    {"source": "maxmind", "entity": "198.51.100.77", "key": "asn_type", "value": "hosting provider with high abuse reputation", "confidence": 0.85, "observed_at": "2026-01-14T23:55:40Z"},
+    {"source": "entra", "entity": "j.doe", "key": "job_role", "value": "software developer", "confidence": 1.0, "observed_at": "2026-01-14T23:55:40Z"}
+  ]
+}

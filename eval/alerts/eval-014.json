@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-014",
+  "time": "2026-01-16T07:58:12Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "office365-audit",
+    "rule": "Suspicious inbox rule created after anomalous sign-in",
+    "rule_id": "O365-INBOX-009",
+    "description": "Inbox rule forwarding or hiding mail created shortly after a sign-in from an unfamiliar location.",
+    "url": "https://portal.azure.com/#blade/incident/eval-014"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "m.chen@example.com",
+    "ip": "192.0.2.230"
+  },
+  "mitre": [
+    {"tactic": "collection", "technique": "T1114.002", "technique_name": "Remote Email Collection"},
+    {"tactic": "defense_evasion", "technique": "T1098.002", "technique_name": "Additional Email Delegate Permissions"}
+  ],
+  "summary": "Sign-in for m.chen from an unfamiliar country (impossible travel vs office sign-in 50 minutes earlier), followed 9 minutes later by an inbox rule forwarding mail with payment keywords to an external address and marking it read.",
+  "raw": {
+    "signin": {
+      "time": "2026-01-16T07:44:03Z",
+      "user": "m.chen@example.com",
+      "ip": "192.0.2.230",
+      "geo": "unfamiliar country, first observed for this user",
+      "asn": "AS65544 example VPN service",
+      "mfa": "satisfied by token claim (session replay not ruled out)",
+      "previous_signin": "corporate office 50 minutes earlier — physically impossible travel"
+    },
+    "inbox_rule": {
+      "time": "2026-01-16T07:53:31Z",
+      "operation": "New-InboxRule",
+      "name": "archive cleanup",
+      "conditions": "subject or body contains 'invoice', 'payment', 'wire', 'remittance'",
+      "actions": "forward to invoices.sync@example.net, mark as read, stop processing rules",
+      "client": "Exchange Web Services"
+    },
+    "user_context": "m.chen is IT staff; mailbox receives vendor invoices for the infra team"
+  },
+  "enrichment": [
+    {"source": "maxmind", "entity": "192.0.2.230", "key": "asn_type", "value": "commercial VPN exit node", "confidence": 0.9, "observed_at": "2026-01-16T07:58:40Z"},
+    {"source": "1triage", "entity": "domain:example.net", "key": "org_mail_flow_90d", "value": "no prior mail sent to or received from this forwarding domain in 90 days", "confidence": 1.0, "observed_at": "2026-01-16T07:58:40Z"},
+    {"source": "entra", "entity": "m.chen@example.com", "key": "signin_from_ip_previously", "value": false, "confidence": 0.95, "observed_at": "2026-01-16T07:58:40Z"},
+    {"source": "signals", "entity": "m.chen@example.com", "key": "travel_notice", "value": "none on file", "confidence": 1.0, "observed_at": "2026-01-16T07:58:40Z"}
+  ]
+}

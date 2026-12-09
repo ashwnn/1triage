@@ -1,0 +1,8 @@
+schema: 1triage.plugin/v1
+siem: elastic
+kind: kibana-webhook-connector
+version: 0.1.0
+ingest_path: /v1/ingest/elastic
+install:
+  script: bin/install-connector.py
+notes: Creates a Kibana Webhook connector through the official connector API. Add the hosted 1triage hostname to xpack.actions.allowedHosts when required.

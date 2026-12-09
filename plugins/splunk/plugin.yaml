@@ -1,0 +1,8 @@
+schema: 1triage.plugin/v1
+siem: splunk
+kind: installable-app-alert-action
+version: 0.1.0
+ingest_path: /v1/ingest/splunk
+install:
+  copy_app: TA-1triage
+  restart_required: true

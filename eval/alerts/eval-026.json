@@ -1,0 +1,40 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-026",
+  "time": "2026-01-15T17:44:52Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "network-dlp",
+    "rule": "Large upload to unsanctioned cloud storage",
+    "rule_id": "DLP-UP-006",
+    "description": "Endpoint uploaded an unusual volume of data to a cloud storage service not on the sanctioned list; content not inspectable due to TLS.",
+    "url": "https://portal.azure.com/#blade/incident/eval-026"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "r.patel@example.com",
+    "host": "ws-0311.corp.example.com",
+    "host_ip": "10.20.4.123",
+    "domain": "drive-sync.example.org"
+  },
+  "mitre": [
+    {"tactic": "exfiltration", "technique": "T1567.002", "technique_name": "Exfiltration to Cloud Storage"}
+  ],
+  "summary": "r.patel uploaded 3.2 GB in 44 files to personal-account cloud storage over two hours. Filenames suggest large media assets, which is plausibly marketing work — but the service is unsanctioned and content cannot be inspected.",
+  "raw": {
+    "dest": "drive-sync.example.org (unsanctioned cloud storage, personal-account login page observed in telemetry)",
+    "bytes_uploaded": 3435973836,
+    "file_count": 44,
+    "window": "2026-01-15T15:39:00Z/2026-01-15T17:44:52Z",
+    "sample_filenames": ["spring_campaign_final_v4.mov", "product_shoot_raw_0112.zip", "brand_assets_archive.zip", "q1_board_deck_draft.pptx"],
+    "tls": "content not inspectable; filenames from endpoint telemetry, not network",
+    "user_context": "r.patel is a marketing coordinator whose work routinely involves large video/photo assets; started 2026-01-05 (week 2)",
+    "sanctioned_alternative": "the org provides a sanctioned asset-sharing platform; use of it by this user in past week: none"
+  },
+  "enrichment": [
+    {"source": "entra", "entity": "r.patel@example.com", "key": "leaver_status", "value": false, "confidence": 1.0, "observed_at": "2026-01-15T17:45:20Z"},
+    {"source": "entra", "entity": "r.patel@example.com", "key": "department", "value": "marketing", "confidence": 1.0, "observed_at": "2026-01-15T17:45:20Z"},
+    {"source": "1triage", "entity": "domain:drive-sync.example.org", "key": "org_prevalence", "value": "seen from 6 hosts in 90 days (unsanctioned but not rare)", "confidence": 1.0, "observed_at": "2026-01-15T17:45:20Z"},
+    {"source": "virustotal", "entity": "drive-sync.example.org", "key": "detections", "value": "0/90, legitimate storage provider category", "confidence": 0.8, "observed_at": "2026-01-15T17:45:20Z"}
+  ]
+}

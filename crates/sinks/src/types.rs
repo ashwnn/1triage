@@ -269,6 +269,8 @@ pub enum ErrorClass {
     Serialization,
     /// Static sink configuration is invalid.
     InvalidConfig,
+    /// Caller-supplied delivery metadata cannot be represented safely on the wire.
+    InvalidDelivery,
     /// A writeback template references unavailable data or is malformed.
     Template,
 }
@@ -332,6 +334,9 @@ pub enum SinkError {
     /// Static sink configuration is invalid.
     #[error("invalid sink configuration: {0}")]
     InvalidConfig(String),
+    /// Caller-supplied delivery metadata cannot safely be represented in transport headers.
+    #[error("invalid delivery metadata: {0}")]
+    InvalidDelivery(String),
     /// JSON serialization or deserialization failed.
     #[error("payload serialization failed: {0}")]
     Serialization(String),
@@ -350,6 +355,7 @@ impl SinkError {
             Self::Timeout { .. } => ErrorClass::Timeout,
             Self::Transport => ErrorClass::Transport,
             Self::InvalidConfig(_) => ErrorClass::InvalidConfig,
+            Self::InvalidDelivery(_) => ErrorClass::InvalidDelivery,
             Self::Serialization(_) => ErrorClass::Serialization,
             Self::Template(_) => ErrorClass::Template,
         }
@@ -400,9 +406,6 @@ pub trait Sink: Send + Sync {
     /// A `Receipt` is returned only when the sink can report acceptance. Remote
     /// non-2xx responses, timeouts, transport failures, local rate limits, and
     /// validation failures are returned as machine-classified `SinkError`s.
-    async fn deliver(
-        &self,
-        payload: Value,
-        context: DeliveryContext,
-    ) -> Result<Receipt, SinkError>;
+    async fn deliver(&self, payload: Value, context: DeliveryContext)
+        -> Result<Receipt, SinkError>;
 }

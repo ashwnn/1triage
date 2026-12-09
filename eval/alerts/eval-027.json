@@ -1,0 +1,41 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-027",
+  "time": "2026-01-16T09:31:08Z",
+  "source": {
+    "siem": "elastic",
+    "product": "edr",
+    "rule": "Encoded command execution on server",
+    "rule_id": "EDR-BH-0420",
+    "description": "Behavioural detection for execution of an encoded/obfuscated command line on a server workload.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-027"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "srv-app01.corp.example.com",
+    "host_ip": "10.20.1.44"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1027", "technique_name": "Obfuscated Files or Information"}
+  ],
+  "summary": "EDR reports an encoded command executed on srv-app01, but telemetry is incomplete: the command line is truncated, the process hash and parent process are missing, and the host has been offline since 09:40 so live response collection is unavailable.",
+  "raw": {
+    "detection": "encoded/obfuscated command execution",
+    "command_line_fragment": "powershell -enc aQBlAHgA…[truncated by sensor at 64 chars]",
+    "process_hash": null,
+    "parent_process": null,
+    "user": "unknown — telemetry gap",
+    "sensor_status": "host offline since 2026-01-16T09:40:11Z; last heartbeat normal; no network isolation performed",
+    "telemetry_gaps": [
+      "sensor buffer loss during a host restart exactly covering the execution window",
+      "no Sysmon coverage on this host for the relevant window",
+      "network telemetry for the host shows no sessions in the hour before shutdown"
+    ],
+    "host_context": "srv-app01 is the application server where svc_deploy ran an unexpected download cradle the previous day (eval-024)"
+  },
+  "enrichment": [
+    {"source": "1triage", "entity": "host:srv-app01.corp.example.com", "key": "related_alert", "value": "eval-024 uncertain download cradle 2026-01-15T11:07", "confidence": 1.0, "observed_at": "2026-01-16T09:31:40Z"},
+    {"source": "cmdb", "entity": "srv-app01.corp.example.com", "key": "criticality", "value": "medium — internal application server", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"},
+    {"source": "edr", "entity": "srv-app01.corp.example.com", "key": "isolation_state", "value": "not isolated; offline reason unknown (power, maintenance, or tampering)", "confidence": 1.0, "observed_at": "2026-01-16T09:31:40Z"}
+  ]
+}

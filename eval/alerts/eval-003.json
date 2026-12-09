@@ -1,0 +1,48 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-003",
+  "time": "2026-01-14T03:12:55Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "PowerShell execution policy bypass",
+    "rule_id": "100311",
+    "description": "Detects powershell launched with -ExecutionPolicy Bypass, frequently used to evade script controls.",
+    "url": "https://wazuh.example.com/app/alerts/eval-003"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app01.corp.example.com",
+    "host_ip": "10.20.1.44",
+    "user": "svc_sccm",
+    "process": "powershell.exe",
+    "parent_process": "CcmExec.exe",
+    "hash": "3841ed2235586426ab381cc4670c37fde896639fcb36c321249dba7133b86f70"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1059.001", "technique_name": "PowerShell"}
+  ],
+  "summary": "powershell.exe -ExecutionPolicy Bypass ran on srv-app01 as service account svc_sccm, parented by the ConfigMgr client, during the monthly patch window.",
+  "raw": {
+    "event_id": 1,
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "computer": "srv-app01.corp.example.com",
+    "UtcTime": "2026-01-14 03:12:55.118",
+    "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "CommandLine": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Windows\\CCM\\ScriptStore\\Patch-SqlServer.ps1",
+    "ParentImage": "C:\\Windows\\CCM\\CcmExec.exe",
+    "User": "CORP\\svc_sccm",
+    "IntegrityLevel": "System",
+    "Signed": true,
+    "Signature": "Microsoft Windows",
+    "ScriptSigned": true,
+    "ScriptSignatureIssuer": "CN=Example Corp IT Code Signing",
+    "Hashes": "SHA256=3841ed2235586426ab381cc4670c37fde896639fcb36c321249dba7133b86f70"
+  },
+  "enrichment": [
+    {"source": "signals", "entity": "corp.example.com", "key": "change_window", "value": "CHG0004812 Patch Tuesday server patching 2026-01-14 02:00-05:00 UTC", "confidence": 1.0, "observed_at": "2026-01-13T18:00:00Z"},
+    {"source": "cmdb", "entity": "srv-app01.corp.example.com", "key": "patching_tool", "value": "microsoft_configuration_manager", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"},
+    {"source": "entra", "entity": "svc_sccm", "key": "account_type", "value": "service", "confidence": 1.0, "observed_at": "2026-01-14T03:13:10Z"},
+    {"source": "1triage", "entity": "rule:100311+user:svc_sccm", "key": "prior_benign_90d", "value": 9, "confidence": 1.0, "observed_at": "2026-01-14T03:13:10Z"}
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-002",
+  "time": "2026-01-13T15:41:02Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "office365-audit",
+    "rule": "Mass file download from SharePoint or OneDrive",
+    "rule_id": "O365-DL-004",
+    "description": "Detects an unusually large number of file downloads by a single user in a short window, possible data theft.",
+    "url": "https://portal.azure.com/#blade/incident/eval-002"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "r.patel@example.com",
+    "ip": "10.20.4.123",
+    "host": "ws-0311.corp.example.com",
+    "process": "OneDrive.exe"
+  },
+  "mitre": [
+    {"tactic": "exfiltration", "technique": "T1567", "technique_name": "Exfiltration Over Web Service"}
+  ],
+  "summary": "User r.patel downloaded 412 files (1.9 GB) from the Marketing SharePoint library within 25 minutes.",
+  "raw": {
+    "Operation": "FileDownloaded",
+    "Workload": "OneDrive",
+    "UserId": "r.patel@example.com",
+    "ClientIP": "10.20.4.123",
+    "UserAgent": "Microsoft OneDrive/24.011.0116.0003 (Windows NT 10.0; Win64; x64)",
+    "event_count_in_window": 412,
+    "total_bytes": 2040109465,
+    "site_collection": "https://example.sharepoint.com/sites/marketing",
+    "distinct_libraries": 1,
+    "first_event": "2026-01-13T15:16:44Z",
+    "last_event": "2026-01-13T15:41:02Z",
+    "device": "ws-0311.corp.example.com",
+    "device_compliant": true
+  },
+  "enrichment": [
+    {"source": "entra", "entity": "r.patel@example.com", "key": "department", "value": "marketing", "confidence": 1.0, "observed_at": "2026-01-13T15:42:00Z"},
+    {"source": "entra", "entity": "r.patel@example.com", "key": "leaver_status", "value": false, "confidence": 1.0, "observed_at": "2026-01-13T15:42:00Z"},
+    {"source": "entra", "entity": "r.patel@example.com", "key": "user_risk", "value": "none", "confidence": 0.9, "observed_at": "2026-01-13T15:42:00Z"},
+    {"source": "signals", "entity": "r.patel@example.com", "key": "hr_note", "value": "new hire, started 2026-01-05, onboarding week 2", "confidence": 1.0, "observed_at": "2026-01-12T09:00:00Z"}
+  ]
+}

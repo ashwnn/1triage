@@ -7,6 +7,10 @@ rust-version.workspace = true
 
 [dependencies]
 triage-core.workspace = true
+triage-enrich.workspace = true
+triage-ingest.workspace = true
+triage-providers.workspace = true
+triage-sinks.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true

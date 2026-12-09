@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://1triage.example.test/schemas/writeback-envelope.schema.json",
+  "title": "1triage write-back envelope",
+  "description": "Portable input shape consumed by the SIEM write-back helper scripts in this repository. It is normally produced by 1triage after a policy decision and again after an agent verdict.",
+  "type": "object",
+  "required": ["schema", "case_id", "source", "external_id", "decision"],
+  "properties": {
+    "schema": {"const": "1triage.writeback/v1"},
+    "case_id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
+    "external_id": {"type": "string", "minLength": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "title": {"type": "string"},
+    "url": {"type": "string", "format": "uri"},
+    "decision": {
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": true,
+      "properties": {
+        "action": {"type": "string", "enum": ["drop", "annotate", "escalate", "unscored"]},
+        "policy": {"type": "string"},
+        "model": {"type": "string"},
+        "pack": {"type": "string"},
+        "answers": {"type": "object", "additionalProperties": true}
+      }
+    },
+    "verdict": {
+      "type": ["object", "null"],
+      "required": ["verdict"],
+      "additionalProperties": true,
+      "properties": {
+        "verdict": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "summary": {"type": "string"},
+        "recommended_actions": {"type": "array", "items": {"type": "string"}},
+        "created_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "siem": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Source-native correlation IDs, for example Sentinel incident resource IDs, Elastic case IDs, Splunk notable event IDs, or Security Onion case IDs.",
+      "properties": {
+        "workspace": {"type": "string"},
+        "incident_id": {"type": "string"},
+        "incident_resource_id": {"type": "string"},
+        "case_id": {"type": "string"},
+        "alert_id": {"type": "string"},
+        "alert_index": {"type": "string"},
+        "notable_event_id": {"type": "string"},
+        "subscription_id": {"type": "string"},
+        "resource_group": {"type": "string"},
+        "workspace_name": {"type": "string"}
+      }
+    },
+    "metadata": {"type": "object", "additionalProperties": true}
+  },
+  "additionalProperties": true
+}

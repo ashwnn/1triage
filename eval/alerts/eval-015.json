@@ -1,0 +1,59 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-015",
+  "time": "2026-01-16T13:28:44Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "Mass file rename with ransomware-style extension",
+    "rule_id": "100501",
+    "description": "High rate of file rename events to a uniform unknown extension on a file server, consistent with ransomware encryption.",
+    "url": "https://wazuh.example.com/app/alerts/eval-015"
+  },
+  "severity_original": "critical",
+  "entities": {
+    "host": "srv-files01.corp.example.com",
+    "host_ip": "10.20.1.32",
+    "user": "backup",
+    "process": "syncservice.exe",
+    "hash": "66dfc90fed3378b5075b838457a128b20eb121e6996ac4ea7ac284a545239270"
+  },
+  "mitre": [
+    {"tactic": "impact", "technique": "T1486", "technique_name": "Data Encrypted for Impact"},
+    {"tactic": "impact", "technique": "T1490", "technique_name": "Inhibit System Recovery"}
+  ],
+  "summary": "Over 4,100 files on srv-files01 renamed to the '.x1crypt' extension in 11 minutes by syncservice.exe running as user 'backup', minutes after vssadmin deleted all shadow copies; a ransom note is being written to every directory.",
+  "raw": {
+    "rename_events": {
+      "count": 4123,
+      "window_seconds": 660,
+      "extension": ".x1crypt",
+      "rate_increasing": true
+    },
+    "process": {
+      "name": "syncservice.exe",
+      "path": "C:\\ProgramData\\syncsvc\\syncservice.exe",
+      "command_line": "syncservice.exe --scan-shares --fast",
+      "user": "backup",
+      "signed": false,
+      "hash_sha256": "66dfc90fed3378b5075b838457a128b20eb121e6996ac4ea7ac284a545239270",
+      "first_seen_on_host": "2026-01-16T13:05:12Z"
+    },
+    "precursor_events": [
+      {"time": "2026-01-16T13:14:57Z", "event": "vssadmin.exe delete shadows /all /quiet", "user": "backup"},
+      {"time": "2026-01-16T13:17:02Z", "event": "net stop \"Veeam Backup Service\" /y", "user": "backup"}
+    ],
+    "ransom_note": {
+      "filename": "RECOVER-FILES.txt",
+      "note_text_start": "YOUR FILES ARE ENCRYPTED. To recover them contact recovery-desk@example.org with your organisation ID EX-4421.",
+      "directories_with_note": 118
+    },
+    "context": "the interactive 'backup' account session on this host was the successful SSH brute force login in eval-011"
+  },
+  "enrichment": [
+    {"source": "virustotal", "entity": "66dfc90fed3378b5075b838457a128b20eb121e6996ac4ea7ac284a545239270", "key": "detections", "value": "38/71 (ransomware family 'X1Locker')", "confidence": 0.95, "observed_at": "2026-01-16T13:29:10Z"},
+    {"source": "hashlookup", "entity": "66dfc90fed3378b5075b838457a128b20eb121e6996ac4ea7ac284a545239270", "key": "known_good", "value": false, "confidence": 0.95, "observed_at": "2026-01-16T13:29:10Z"},
+    {"source": "1triage", "entity": "host:srv-files01.corp.example.com", "key": "related_alert", "value": "eval-011 SSH brute force success on srv-legacy01 for the same account 'backup' two days prior; lateral movement to this host observed 2026-01-16T13:05", "confidence": 1.0, "observed_at": "2026-01-16T13:29:10Z"},
+    {"source": "cmdb", "entity": "srv-files01.corp.example.com", "key": "criticality", "value": "high — primary department file shares", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"}
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-001",
+  "time": "2026-01-13T02:04:11Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "Shadow copies deleted using vssadmin",
+    "rule_id": "100234",
+    "description": "Detects deletion of volume shadow copies, a common ransomware anti-recovery step.",
+    "url": "https://wazuh.example.com/app/alerts/eval-001"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "srv-files01.corp.example.com",
+    "host_ip": "10.20.1.32",
+    "user": "svc_backup",
+    "process": "vssadmin.exe",
+    "parent_process": "Veeam.Backup.Service.exe",
+    "hash": "fd318e04bcc2d66988b583425c401140370e48c0ec5d8c96f4d8d870aba3202a"
+  },
+  "mitre": [
+    {"tactic": "impact", "technique": "T1490", "technique_name": "Inhibit System Recovery"}
+  ],
+  "summary": "vssadmin.exe deleted shadow copies for volume D: on file server srv-files01, executed as svc_backup.",
+  "raw": {
+    "event_id": 1,
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "computer": "srv-files01.corp.example.com",
+    "UtcTime": "2026-01-13 02:04:11.204",
+    "Image": "C:\\Windows\\System32\\vssadmin.exe",
+    "CommandLine": "vssadmin.exe delete shadows /for=D: /all /quiet",
+    "ParentImage": "C:\\Program Files\\Veeam\\Backup and Replication\\Veeam.Backup.Service.exe",
+    "ParentCommandLine": "C:\\Program Files\\Veeam\\Backup and Replication\\Veeam.Backup.Service.exe -backupjob \"Files-Daily-0200\"",
+    "User": "CORP\\svc_backup",
+    "IntegrityLevel": "High",
+    "Signed": true,
+    "Signature": "Microsoft Windows Publisher",
+    "Hashes": "SHA256=fd318e04bcc2d66988b583425c401140370e48c0ec5d8c96f4d8d870aba3202a"
+  },
+  "enrichment": [
+    {"source": "cmdb", "entity": "srv-files01.corp.example.com", "key": "backup_agent", "value": "veeam", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"},
+    {"source": "cmdb", "entity": "srv-files01.corp.example.com", "key": "backup_window", "value": "02:00-04:00 UTC daily", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"},
+    {"source": "1triage", "entity": "rule:100234+host:srv-files01.corp.example.com", "key": "prior_benign_90d", "value": 12, "confidence": 1.0, "observed_at": "2026-01-13T02:04:30Z"},
+    {"source": "entra", "entity": "svc_backup", "key": "account_type", "value": "service", "confidence": 1.0, "observed_at": "2026-01-13T02:04:30Z"}
+  ]
+}

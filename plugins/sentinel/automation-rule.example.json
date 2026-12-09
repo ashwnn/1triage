@@ -1,0 +1,24 @@
+{
+  "_description": "Example Microsoft Sentinel automation-rule REST payload that runs the 1triage forward-incident playbook whenever an incident is created. Replace placeholders before use.",
+  "_method": "PUT",
+  "_uri": "https://management.azure.com/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.OperationalInsights/workspaces/{workspaceName}/providers/Microsoft.SecurityInsights/automationRules/{automationRuleId}?api-version=2025-09-01",
+  "properties": {
+    "displayName": "1triage - forward new incidents",
+    "order": 100,
+    "triggeringLogic": {
+      "isEnabled": true,
+      "triggersOn": "Incidents",
+      "triggersWhen": "Created"
+    },
+    "actions": [
+      {
+        "order": 1,
+        "actionType": "RunPlaybook",
+        "actionConfiguration": {
+          "logicAppResourceId": "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Logic/workflows/1triage-forward-incident",
+          "tenantId": "{azureTenantId}"
+        }
+      }
+    ]
+  }
+}

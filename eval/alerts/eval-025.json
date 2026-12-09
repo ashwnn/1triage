@@ -1,0 +1,46 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-025",
+  "time": "2026-01-14T19:20:11Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-id-protection",
+    "rule": "Sign-in from unfamiliar country",
+    "rule_id": "AAD-GEO-02",
+    "description": "Successful sign-in from a country the user has not authenticated from in the past 90 days.",
+    "url": "https://portal.azure.com/#blade/incident/eval-025"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "m.chen@example.com",
+    "ip": "192.0.2.118",
+    "host": "ws-0142.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "m.chen signed in from a country he has not used in 90 days, 11 hours after his last office sign-in — a gap compatible with a long-haul flight. Device is compliant and registered; MFA satisfied; nothing anomalous followed.",
+  "raw": {
+    "signin": {
+      "time": "2026-01-14T19:20:11Z",
+      "user": "m.chen@example.com",
+      "ip": "192.0.2.118",
+      "geo": "BR",
+      "asn": "AS65551 large consumer ISP in BR",
+      "device": "ws-0142.corp.example.com (registered, compliant, same device as office sign-in)",
+      "mfa": "satisfied with push approved by user",
+      "app": "Microsoft Teams",
+      "result": "success"
+    },
+    "timeline": {
+      "previous_signin": "2026-01-14T08:11:00Z from corp office — 11h09m before this one",
+      "subsequent_activity": "normal Teams and email usage, no mass download, no inbox rules, no forwarding changes"
+    },
+    "user_context": "m.chen is IT staff who travels internationally 3-4 times a year, but no travel notice is on file for this week; he last travelled 5 months ago to a different region"
+  },
+  "enrichment": [
+    {"source": "signals", "entity": "m.chen@example.com", "key": "travel_notice", "value": "none on file for this week", "confidence": 1.0, "observed_at": "2026-01-14T19:20:40Z"},
+    {"source": "entra", "entity": "m.chen@example.com", "key": "user_risk", "value": "low", "confidence": 0.85, "observed_at": "2026-01-14T19:20:40Z"},
+    {"source": "maxmind", "entity": "192.0.2.118", "key": "asn_type", "value": "consumer ISP (not hosting, not VPN)", "confidence": 0.85, "observed_at": "2026-01-14T19:20:40Z"}
+  ]
+}

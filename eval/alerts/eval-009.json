@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-009",
+  "time": "2026-01-13T19:44:21Z",
+  "source": {
+    "siem": "elastic",
+    "product": "zeek",
+    "rule": "Web exploit scanning against public web server",
+    "rule_id": "NET-WEB-031",
+    "description": "External source requested exploit- and secret-bearing paths (cms logins, env files, git metadata) on a public web property.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-009"
+  },
+  "severity_original": "low",
+  "entities": {
+    "src_ip": "192.0.2.155",
+    "dst_ip": "203.0.113.11",
+    "host": "webdmz01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "reconnaissance", "technique": "T1595.002", "technique_name": "Vulnerability Scanning"}
+  ],
+  "summary": "192.0.2.155 requested 62 exploit-probe paths (wp-login, .env, .git/config, phpmyadmin) on www.example.com in one pass; all returned 404 and the server runs none of the probed software.",
+  "raw": {
+    "sensor": "zeek-edge",
+    "host_header": "www.example.com",
+    "src_ip": "192.0.2.155",
+    "request_count": 62,
+    "window_seconds": 48,
+    "sample_paths": [
+      "/wp-login.php",
+      "/wp-admin/install.php",
+      "/.env",
+      "/.git/config",
+      "/phpmyadmin/index.php",
+      "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php"
+    ],
+    "responses": "100% 404",
+    "server_stack": "static site on nginx, no PHP, no CMS, no such paths ever existed",
+    "user_agent": "Mozilla/5.0 (compatible; exp-scan/3.0)",
+    "followup": "no repeat requests, no other hosts touched"
+  },
+  "enrichment": [
+    {"source": "greynoise", "entity": "192.0.2.155", "key": "classification", "value": "malicious", "confidence": 0.9, "observed_at": "2026-01-13T19:44:50Z"},
+    {"source": "greynoise", "entity": "192.0.2.155", "key": "mass_scanner", "value": true, "confidence": 0.95, "observed_at": "2026-01-13T19:44:50Z"},
+    {"source": "otx", "entity": "192.0.2.155", "key": "pulse_count", "value": 41, "confidence": 0.9, "observed_at": "2026-01-13T19:44:50Z"}
+  ]
+}

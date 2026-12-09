@@ -1,0 +1,108 @@
+# EXAMPLE — opt-in raw-log scoring profile with sampling and pre-filters.
+#
+# This is NOT a question pack. It is an example pre-filter/sampling profile
+# for the opt-in raw-log mode (PLAN.md assumption A2 and section 4.1), shown
+# here because raw-log scoring reuses a question pack after filtering. Copy it
+# into your own config and adapt; nothing in 1triage scores raw logs unless a
+# profile like this is explicitly attached to a source.
+#
+# Why this exists: raw log volume dwarfs alert volume. Scoring every event
+# with a decision model is unaffordable and mostly worthless — the bulk of
+# any log stream is routine. The design rule (PLAN 4.1) is: nothing reaches
+# the model if a rule can decide it. So raw events pass through deterministic
+# pre-filters first, surviving events are deduplicated by fingerprint, and
+# only then a bounded SAMPLE is scored.
+#
+# Semantics, in pipeline order:
+#   1. prefilter.exclude: deterministic drop. Matching events are never
+#      scored. They are still counted in metrics.
+#   2. prefilter.include: if present, ONLY matching events continue. Use it
+#      to restrict raw scoring to interesting streams (here: authentication
+#      and process-audit logs).
+#   3. dedupe: identical events within `window` collapse to one scored
+#      decision plus a count, keyed by a fingerprint over `key_fields`.
+#   4. sampling: what fraction of surviving distinct fingerprints gets
+#      scored. `always` rules override sampling for events that must never
+#      be missed.
+#   5. budgets: hard caps. When a cap is hit, scoring pauses and events flow
+#      through unscored (marked `sampled_out`/`budget_exhausted`) — never
+#      silently dropped, they remain in the log store as usual.
+#
+# Fields referenced below are post-normalisation entity/attribute names of
+# the internal event model, not vendor-specific raw field names.
+
+id: raw-log-sample
+version: v1
+description: >-
+  Example opt-in profile for scoring sampled raw authentication and
+  process-audit logs with the soc-triage/v1 pack. Demonstrates deterministic
+  pre-filters, fingerprint dedupe, consistent hash sampling, and hard cost
+  budgets. Ships as documentation — raw-log mode is off unless an operator
+  attaches a profile like this to a source.
+
+applies_to:
+  # Which ingest sources this profile governs. Raw-log scoring is per source,
+  # never global.
+  sources: [syslog, generic]
+  # Further restrict to normalised event classes; keep the surface small.
+  event_classes: [authentication, process_audit]
+
+prefilter:
+  # Deterministic exclusions: routine, high-volume, low-value events.
+  # Nothing matching ever reaches the model.
+  exclude:
+    - name: healthchecks-and-monitoring
+      when: 'process.name in ["nagios-plugins", "check_mk", "zabbix-agent"]'
+    - name: machine-account-logons
+      when: 'user endswith "$" and auth.result == "success"'
+    - name: known-backup-network-shares
+      when: 'src_ip in ["10.20.1.50", "10.20.1.51"] and auth.service == "smb"'
+    - name: localhost-only
+      when: 'src_ip in ["127.0.0.1", "::1"]'
+  # Positive gate: only events that are already suspicious-adjacent continue.
+  # This is what keeps volume model-worthy.
+  include:
+    - name: failures-and-anomalies
+      when: 'auth.result == "failure" or event.risk_original in ["medium", "high", "critical"]'
+    - name: rare-binaries
+      when: 'process.name in ["powershell.exe", "pwsh", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "certutil.exe", "bitsadmin.exe"]'
+
+dedupe:
+  # One decision per fingerprint per window; repeats only increment a count
+  # that is attached to the scored state.
+  key_fields: [host, user, process.name, src_ip, event.rule]
+  window: 300s
+  # After this many identical events in one window, keep counting but do not
+  # re-score even when the window rolls over — storms share one decision.
+  max_scores_per_fingerprint_per_day: 24
+
+sampling:
+  # Consistent hash sampling: the fingerprint decides, so the SAME kind of
+  # event is either always in or always out of the sample — results stay
+  # statistically interpretable and comparable across days.
+  strategy: consistent_hash
+  rate: 0.05 # 5% of surviving distinct fingerprints
+  # Exceptions that bypass sampling entirely (still subject to budgets):
+  always:
+    - name: privilege-events
+      when: 'user in ["root", "Administrator", "SYSTEM"] or auth.privilege_escalation == true'
+    - name: new-fingerprint
+      # First occurrence of any fingerprint is always scored once; sampling
+      # only applies to repeats. This keeps rare events visible at low rates.
+      when: 'fingerprint.prevalence == "first_seen"'
+
+budgets:
+  max_events_scored_per_hour: 500
+  max_cost_per_day_usd: 5.00
+  on_budget_exhausted: pass_unscored # events keep flowing, marked, never dropped
+
+decision:
+  pack: soc-triage/v1
+  # Raw events are cheaper-context than enriched alerts; route to the cheap
+  # model and let policy escalate into the enrichment+alert path on hits.
+  route: cheap
+  # Raw-log mode decisions are observational: there is no detection rule
+  # behind a raw event, so even strong hits should become an annotated,
+  # grouped case rather than page anyone directly. Policy still applies —
+  # in shadow mode nothing is dropped or sent regardless.
+  policy: soc-triage-default

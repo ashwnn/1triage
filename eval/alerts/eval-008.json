@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-008",
+  "time": "2026-01-15T04:52:36Z",
+  "source": {
+    "siem": "elastic",
+    "product": "zeek",
+    "rule": "Repeated targeted probing of VPN gateway paths",
+    "rule_id": "NET-VPN-014",
+    "description": "External sources repeatedly request version- and vulnerability-specific paths on the remote access gateway over multiple days.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-008"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "src_ip": "198.51.100.140",
+    "dst_ip": "203.0.113.12",
+    "host": "vpn-gw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "reconnaissance", "technique": "T1595.002", "technique_name": "Vulnerability Scanning"}
+  ],
+  "summary": "Three external IPs have probed vulnerability-specific paths on vpn-gw01 over three consecutive days, all returning 404 or blocked; requests target only this organisation's gateway.",
+  "raw": {
+    "sensor": "zeek-edge",
+    "dst": "vpn-gw01.corp.example.com (203.0.113.12)",
+    "sources": ["198.51.100.140", "198.51.100.141", "192.0.2.210"],
+    "first_seen": "2026-01-13T02:11:09Z",
+    "last_seen": "2026-01-15T04:52:36Z",
+    "request_count": 148,
+    "sample_paths": [
+      "/remote/login?lang=en",
+      "/sslvpn/webservice.cgi?op=validate",
+      "/+CSCOE+/logon.html",
+      "/global-protect/login.esp"
+    ],
+    "responses": "all 404 or TCP reset, no authenticated session",
+    "request_notes": "paths probe several specific SSL-VPN firmware versions; pacing is slow (2-5 requests/hour), only hosts in the 203.0.113.0/29 org range are touched"
+  },
+  "enrichment": [
+    {"source": "greynoise", "entity": "198.51.100.140", "key": "mass_scanner", "value": false, "confidence": 0.85, "observed_at": "2026-01-15T04:53:00Z"},
+    {"source": "abuseipdb", "entity": "198.51.100.140", "key": "reports_30d", "value": 3, "confidence": 1.0, "observed_at": "2026-01-15T04:53:00Z"},
+    {"source": "maxmind", "entity": "198.51.100.140", "key": "asn_type", "value": "hosting provider", "confidence": 0.9, "observed_at": "2026-01-15T04:53:00Z"},
+    {"source": "1triage", "entity": "dst:vpn-gw01.corp.example.com", "key": "prior_alerts_same_rule_30d", "value": 1, "confidence": 1.0, "observed_at": "2026-01-15T04:53:00Z"}
+  ]
+}

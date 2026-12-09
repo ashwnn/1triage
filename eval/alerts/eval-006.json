@@ -1,0 +1,42 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-006",
+  "time": "2026-01-12T06:31:19Z",
+  "source": {
+    "siem": "generic",
+    "product": "perimeter-firewall",
+    "rule": "Port scan detected against public edge",
+    "rule_id": "FW-SCAN-002",
+    "description": "A single external source probed many destination ports on the public edge within a short window.",
+    "url": "https://siem.example.com/alerts/eval-006"
+  },
+  "severity_original": "low",
+  "entities": {
+    "src_ip": "192.0.2.44",
+    "dst_ip": "203.0.113.10",
+    "host": "edge-fw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "reconnaissance", "technique": "T1046", "technique_name": "Network Service Discovery"}
+  ],
+  "summary": "192.0.2.44 probed 214 TCP ports on edge address 203.0.113.10 in 90 seconds; every connection was dropped by the default deny rule.",
+  "raw": {
+    "vendor": "example-fw",
+    "action": "drop",
+    "src_ip": "192.0.2.44",
+    "dst_ip": "203.0.113.10",
+    "distinct_dst_ports": 214,
+    "window_seconds": 90,
+    "sample_ports": [23, 80, 443, 2222, 3306, 3389, 8080, 8443],
+    "established_sessions": 0,
+    "bytes_in": 12840,
+    "bytes_out": 0,
+    "tcp_flags": "SYN only, no handshake completed"
+  },
+  "enrichment": [
+    {"source": "greynoise", "entity": "192.0.2.44", "key": "classification", "value": "malicious", "confidence": 0.9, "observed_at": "2026-01-12T06:31:40Z"},
+    {"source": "greynoise", "entity": "192.0.2.44", "key": "mass_scanner", "value": true, "confidence": 0.95, "observed_at": "2026-01-12T06:31:40Z"},
+    {"source": "greynoise", "entity": "192.0.2.44", "key": "targeting", "value": "internet-wide, not org-specific", "confidence": 0.9, "observed_at": "2026-01-12T06:31:40Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.44", "key": "reports_30d", "value": 612, "confidence": 1.0, "observed_at": "2026-01-12T06:31:40Z"}
+  ]
+}

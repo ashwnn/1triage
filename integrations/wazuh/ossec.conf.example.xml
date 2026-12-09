@@ -1,0 +1,16 @@
+<!-- Merge this block into the existing <ossec_config> in /var/ossec/etc/ossec.conf.
+     Replace the placeholder URL and token. Keep ossec.conf readable only by root/wazuh. -->
+<integration>
+  <name>custom-1triage</name>
+  <!-- Either the 1triage base URL or the full endpoint may be used. -->
+  <hook_url>https://1triage.example.test/v1/ingest/wazuh</hook_url>
+  <!-- This value is sent as Authorization: Bearer <token> by the custom-1triage script. -->
+  <api_key>REPLACE_WITH_INGEST_BEARER_TOKEN</api_key>
+  <!-- Start with a level filter; broaden only after shadow-mode validation. -->
+  <level>7</level>
+  <!-- Optional additional filters; uncomment and adapt as needed. -->
+  <!-- <rule_id>5710,5712</rule_id> -->
+  <!-- <group>authentication_failed,syslog</group> -->
+  <!-- <event_location>server*</event_location> -->
+  <alert_format>json</alert_format>
+</integration>

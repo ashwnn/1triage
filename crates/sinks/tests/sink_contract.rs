@@ -276,6 +276,77 @@ async fn generic_webhook_sends_exact_hmac_timestamp_idempotency_bearer_and_custo
     assert!(!debug.contains(&expected));
 }
 
+#[tokio::test]
+async fn sink_rate_limit_reports_retry_time_and_does_not_transmit() {
+    let server = MockServer::start(StatusCode::OK, "{}").await;
+    let config = GrokConfig::new(server.url(), "grok-secret")
+        .with_rate_limiter(TokenBucket::new(1, Duration::from_secs(3600)));
+    let sink = GrokSink::with_config(config).expect("valid grok sink");
+
+    sink.deliver(json!({"first":true}), context("d1", "i1"))
+        .await
+        .expect("first delivery consumes the single token");
+    let error = sink
+        .deliver(json!({"second":true}), context("d2", "i2"))
+        .await
+        .expect_err("second delivery is locally rate limited");
+    match error {
+        SinkError::RateLimited {
+            retry_after,
+            next_allowed_at,
+        } => {
+            assert!(retry_after > Duration::ZERO);
+            assert!(next_allowed_at > Utc::now());
+        }
+        other => panic!("expected local rate-limit error, got {other:?}"),
+    }
+    assert_eq!(server.requests().await.len(), 1);
+}
+
+#[test]
+fn custom_headers_cannot_override_security_headers() {
+    for reserved in [
+        "authorization",
+        SIGNATURE_HEADER,
+        TIMESTAMP_HEADER,
+        IDEMPOTENCY_KEY_HEADER,
+        "content-type",
+    ] {
+        let config = GenericWebhookConfig::new("http://127.0.0.1/webhook")
+            .with_hmac_secret("hmac-secret")
+            .with_custom_header(reserved, "attacker-controlled");
+        assert!(
+            GenericWebhookSink::with_config(config).is_err(),
+            "reserved header {reserved} must be rejected"
+        );
+    }
+}
+
+#[tokio::test]
+async fn receipts_redact_echoed_bearer_hmac_secret_and_signature() {
+    let server = MockServer::start_sensitive_echo().await;
+    let config = GenericWebhookConfig::new(server.url())
+        .with_bearer_token("bearer-secret")
+        .with_hmac_secret("hmac-secret");
+    let sink = GenericWebhookSink::with_config(config).expect("valid generic webhook sink");
+
+    let receipt = sink
+        .deliver(json!({"case_id":"case-1"}), context("d-redact", "i-redact"))
+        .await
+        .expect("echo endpoint accepts");
+    let requests = server.requests().await;
+    let echoed_signature = requests[0].headers[SIGNATURE_HEADER]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let snippet = receipt.body_snippet.unwrap_or_default();
+    assert!(!snippet.contains("bearer-secret"), "{snippet}");
+    assert!(!snippet.contains("hmac-secret"), "{snippet}");
+    assert!(!snippet.contains(&echoed_signature), "{snippet}");
+    assert!(!snippet.contains("sha256="), "{snippet}");
+    assert!(snippet.contains("[redacted]"), "{snippet}");
+}
+
 #[test]
 fn token_bucket_reports_when_next_send_is_allowed_without_sleeping() {
     let bucket = TokenBucket::new(2, Duration::from_secs(10));

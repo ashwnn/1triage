@@ -1,0 +1,86 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/0.1.2-preview/CreateUIDefinition.MultiVm.json#",
+  "handler": "Microsoft.Azure.CreateUIDef",
+  "version": "0.1.2-preview",
+  "parameters": {
+    "config": {
+      "isWizard": false,
+      "basics": {
+        "description": "**1triage for Microsoft Sentinel (prerelease package skeleton)**\n\nThis solution installs a Microsoft Sentinel playbook template that forwards incident JSON to a hosted 1triage ingestion endpoint. 1triage then enriches and triages the incident and can notify signed webhook consumers or Grok Bots.\n\n**Playbooks:** 1\n\nInstalling the solution template does not collect or store a tenant ingestion token. When you deploy the playbook template, you provide the hosted 1triage base URL and per-tenant ingestion token as deployment parameters.\n\n[Learn more about Microsoft Sentinel solutions](https://aka.ms/azuresentinelsolutionsdoc)",
+        "subscription": {
+          "resourceProviders": [
+            "Microsoft.OperationalInsights/workspaces/providers/metadata",
+            "Microsoft.Logic/workflows",
+            "Microsoft.Web/connections",
+            "Microsoft.Resources/templateSpecs"
+          ]
+        },
+        "location": {
+          "metadata": {
+            "hidden": "Location is derived from the selected Log Analytics workspace."
+          },
+          "visible": false
+        },
+        "resourceGroup": {
+          "allowExisting": true
+        }
+      }
+    },
+    "basics": [
+      {
+        "name": "getLAWorkspace",
+        "type": "Microsoft.Solutions.ArmApiControl",
+        "toolTip": "Lists Log Analytics workspaces in the selected subscription and resource group.",
+        "condition": "[greater(length(resourceGroup().name),0)]",
+        "request": {
+          "method": "GET",
+          "path": "[concat(subscription().id,'/providers/Microsoft.OperationalInsights/workspaces?api-version=2020-08-01')]"
+        }
+      },
+      {
+        "name": "workspace",
+        "type": "Microsoft.Common.DropDown",
+        "label": "Microsoft Sentinel workspace",
+        "placeholder": "Select a workspace",
+        "toolTip": "The playbook template metadata is installed into this Microsoft Sentinel workspace.",
+        "constraints": {
+          "allowedValues": "[map(filter(basics('getLAWorkspace').value, (filter) => contains(toLower(filter.id), toLower(resourceGroup().name))), (item) => parse(concat('{\"label\":\"', item.name, '\",\"value\":\"', item.name, '\"}')))]",
+          "required": true
+        },
+        "visible": true
+      }
+    ],
+    "steps": [
+      {
+        "name": "playbook",
+        "label": "Playbook",
+        "subLabel": {
+          "preValidation": "Review the playbook installation steps",
+          "postValidation": "Done"
+        },
+        "bladeTitle": "1triage playbook",
+        "elements": [
+          {
+            "name": "playbook-summary",
+            "type": "Microsoft.Common.TextBlock",
+            "options": {
+              "text": "The solution installs one playbook template named **1triage - Forward incident**. After installation, deploy the template from Microsoft Sentinel playbook templates. During that deployment you will enter the hosted 1triage base URL and tenant ingestion token. Those secrets are intentionally not requested here."
+            }
+          },
+          {
+            "name": "playbook-postdeployment",
+            "type": "Microsoft.Common.TextBlock",
+            "options": {
+              "text": "Post-deployment steps: authorize the Microsoft Sentinel connection, grant the playbook managed identity the required workspace role, attach the playbook to an automation rule, and send a test incident. Alert content is forwarded as data and is not executed by the playbook."
+            }
+          }
+        ]
+      }
+    ],
+    "outputs": {
+      "workspace-location": "[first(map(filter(basics('getLAWorkspace').value, (filter) => and(contains(toLower(filter.id), toLower(resourceGroup().name)),equals(filter.name,basics('workspace')))), (item) => item.location))]",
+      "location": "[location()]",
+      "workspace": "[basics('workspace')]"
+    }
+  }
+}

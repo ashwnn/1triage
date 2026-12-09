@@ -8,6 +8,7 @@ use axum::{
 };
 use std::sync::Arc;
 use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
+use triage_sinks::SIGNATURE_HEADER;
 
 #[derive(Debug, Clone)]
 pub struct CapturedRequest {
@@ -52,6 +53,39 @@ async fn capture(
     response
 }
 
+async fn echo_sensitive_response(
+    State(state): State<MockState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let authorization = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let signature = headers
+        .get(SIGNATURE_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    state.requests.lock().await.push(CapturedRequest {
+        method,
+        path_and_query: uri
+            .path_and_query()
+            .map(|value| value.as_str().to_string())
+            .unwrap_or_else(|| uri.path().to_string()),
+        headers,
+        body,
+    });
+    (
+        StatusCode::OK,
+        format!("authorization={authorization}; signature={signature}; hmac-secret"),
+    )
+        .into_response()
+}
+
 pub struct MockServer {
     url: String,
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
@@ -78,6 +112,34 @@ impl MockServer {
         let app = Router::new()
             .route("/*path", any(capture))
             .route("/", any(capture))
+            .with_state(state);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local test listener");
+        let address = listener.local_addr().expect("local listener address");
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("test axum server failed");
+        });
+        Self {
+            url: format!("http://{address}"),
+            requests,
+            task,
+        }
+    }
+
+    pub async fn start_sensitive_echo() -> Self {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let state = MockState {
+            status: StatusCode::OK,
+            response_body: String::new(),
+            response_headers: Vec::new(),
+            requests: Arc::clone(&requests),
+        };
+        let app = Router::new()
+            .route("/*path", any(echo_sensitive_response))
+            .route("/", any(echo_sensitive_response))
             .with_state(state);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await

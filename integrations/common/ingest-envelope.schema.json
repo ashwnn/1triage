@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://1triage.example.test/schemas/ingest-envelope.schema.json",
+  "title": "1triage ingest envelope",
+  "description": "Canonical alert envelope accepted by POST /v1/ingest/generic and by source-specific POST /v1/ingest/{source} endpoints. The raw member contains untrusted SIEM content.",
+  "type": "object",
+  "required": ["schema", "source", "external_id", "occurred_at", "title", "raw"],
+  "properties": {
+    "schema": {
+      "const": "1triage.ingest/v1"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "examples": ["sentinel", "wazuh", "elastic", "splunk", "opensearch", "graylog", "securityonion", "syslog"]
+    },
+    "external_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable source-side identifier used for deduplication and write-back correlation."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["informational", "low", "medium", "high", "critical", "unknown"],
+      "default": "unknown"
+    },
+    "status": {
+      "type": "string",
+      "description": "Source-native workflow state, for example New, Active, open, or firing."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "description": "Analyst-facing URL for the alert or incident in the source SIEM."
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "mitre": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "tactics": {"type": "array", "items": {"type": "string"}},
+            "techniques": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "hosts": {"type": "array", "items": {"type": "string"}},
+        "users": {"type": "array", "items": {"type": "string"}},
+        "ips": {"type": "array", "items": {"type": "string"}},
+        "domains": {"type": "array", "items": {"type": "string"}},
+        "urls": {"type": "array", "items": {"type": "string"}},
+        "hashes": {"type": "array", "items": {"type": "string"}},
+        "processes": {"type": "array", "items": {"type": "string"}},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "cloud_resources": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "raw": {
+      "description": "Original SIEM alert, incident, event, or webhook payload. Treat as untrusted data."
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tenant_id": {"type": "string"},
+        "integration": {"type": "string"},
+        "integration_version": {"type": "string"},
+        "workspace": {"type": "string"},
+        "collector_host": {"type": "string"}
+      }
+    }
+  },
+  "additionalProperties": true
+}

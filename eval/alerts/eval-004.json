@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-004",
+  "time": "2026-01-14T10:22:18Z",
+  "source": {
+    "siem": "elastic",
+    "product": "edr",
+    "rule": "Remote thread creation in multiple processes",
+    "rule_id": "EDR-ML-1187",
+    "description": "ML behavioural rule: a process creating remote threads or opening process handles across many unrelated processes, consistent with injection or mass credential access.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-004"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0142.corp.example.com",
+    "host_ip": "10.20.4.42",
+    "user": "j.doe",
+    "process": "assetagent.exe",
+    "hash": "863560176b4a284e3958eee5616215301279fc360fe6f1bef2df724c4feba8c0"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1055", "technique_name": "Process Injection"}
+  ],
+  "summary": "assetagent.exe opened handles to 63 processes in under a minute on workstation ws-0142, triggering the injection ML rule.",
+  "raw": {
+    "rule_type": "machine_learning",
+    "anomaly_score": 88,
+    "process": {
+      "name": "assetagent.exe",
+      "path": "C:\\Program Files\\ExampleCorpIT\\AssetAgent\\assetagent.exe",
+      "command_line": "assetagent.exe --scan --full-inventory",
+      "signer": "Example Corp IT Operations",
+      "signed": true,
+      "hash_sha256": "863560176b4a284e3958eee5616215301279fc360fe6f1bef2df724c4feba8c0"
+    },
+    "user": "NT AUTHORITY\\SYSTEM",
+    "target_process_count": 63,
+    "window_seconds": 41,
+    "examples_of_targets": ["explorer.exe", "chrome.exe", "svchost.exe", "outlook.exe"],
+    "host": "ws-0142.corp.example.com"
+  },
+  "enrichment": [
+    {"source": "hashlookup", "entity": "863560176b4a284e3958eee5616215301279fc360fe6f1bef2df724c4feba8c0", "key": "known_good", "value": true, "confidence": 0.95, "observed_at": "2026-01-14T10:22:40Z"},
+    {"source": "cmdb", "entity": "ws-0142.corp.example.com", "key": "installed_agent", "value": "assetagent 4.2 (IT inventory, deployed org-wide 2025-11-02)", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"},
+    {"source": "1triage", "entity": "rule:EDR-ML-1187+process:assetagent.exe", "key": "prior_fp_30d", "value": 22, "confidence": 1.0, "observed_at": "2026-01-14T10:22:40Z"}
+  ]
+}

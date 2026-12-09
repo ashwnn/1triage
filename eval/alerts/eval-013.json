@@ -1,0 +1,48 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-013",
+  "time": "2026-01-15T14:02:39Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "windows-security",
+    "rule": "Possible Kerberoasting: mass RC4 service ticket requests",
+    "rule_id": "100410",
+    "description": "Single account requested an abnormal number of RC4-encrypted service tickets for many distinct service principal names in a short window.",
+    "url": "https://wazuh.example.com/app/alerts/eval-013"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "srv-dc01.corp.example.com",
+    "host_ip": "10.20.1.10",
+    "user": "t.alvarez"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1558.003", "technique_name": "Kerberoasting"}
+  ],
+  "summary": "User t.alvarez requested RC4-encrypted TGS tickets for 31 distinct service accounts within 4 minutes, including backup, database, and service accounts with privileged roles.",
+  "raw": {
+    "event_id": 4769,
+    "channel": "Security",
+    "computer": "srv-dc01.corp.example.com",
+    "ticket_encryption_type": "0x17 (RC4-HMAC)",
+    "failure_code": "0x0",
+    "distinct_spns": 31,
+    "window_seconds": 241,
+    "sample_spns": [
+      "MSSQLSvc/srv-db02.corp.example.com:1433",
+      "HTTP/srv-web01.corp.example.com",
+      "svc_backup",
+      "svc_sccm",
+      "svc_scanner"
+    ],
+    "requesting_account": "CORP\\t.alvarez",
+    "source_workstation": "ws-0207.corp.example.com",
+    "baseline": "this account normally requests 0-2 RC4 TGS tickets per day",
+    "account_context": "t.alvarez is a standard user, no administrative role; the account's password was entered correctly during a password spray two days earlier (eval-010) but MFA denied the sign-in"
+  },
+  "enrichment": [
+    {"source": "entra", "entity": "t.alvarez", "key": "privileged", "value": false, "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"},
+    {"source": "1triage", "entity": "user:t.alvarez", "key": "related_alert", "value": "eval-010 password spray correct-password hit 2026-01-13", "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"},
+    {"source": "1triage", "entity": "user:t.alvarez+host:ws-0207.corp.example.com", "key": "kerberos_baseline_deviation", "value": "31 SPNs in 4 min vs baseline <2/day", "confidence": 1.0, "observed_at": "2026-01-15T14:03:00Z"}
+  ]
+}

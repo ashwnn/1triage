@@ -1,0 +1,7 @@
+schema: 1triage.plugin/v1
+siem: graylog
+kind: http-event-notification
+version: 0.1.0
+ingest_path: /v1/ingest/graylog
+install:
+  script: bin/setup-1triage.sh

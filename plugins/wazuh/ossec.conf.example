@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Example Wazuh manager configuration for the 1triage custom integration.
+
+  Copy only the <integration> block into the active manager ossec.conf. Replace
+  REPLACE_WITH_HOSTED_1TRIA_BASE_URL and REPLACE_WITH_TENANT_INGESTION_TOKEN at
+  install time. Do not commit the rendered file.
+-->
+<ossec_config>
+  <integration>
+    <name>custom-1triage</name>
+    <!-- Either the hosted base URL or the full endpoint may be used. The script
+         normalises the base URL to /v1/ingest/wazuh. -->
+    <hook_url>https://REPLACE_WITH_HOSTED_1TRIA_BASE_URL/v1/ingest/wazuh</hook_url>
+    <api_key>REPLACE_WITH_TENANT_INGESTION_TOKEN</api_key>
+    <alert_format>json</alert_format>
+
+    <!-- Optional Wazuh integration filters. Keep or remove these according to
+         local alert volume and rollout plans. They are commented out so the
+         example forwards every alert emitted in JSON format. -->
+    <!-- <level>7</level> -->
+    <!-- <rule_id>5710,5712</rule_id> -->
+    <!-- <group>authentication_failed</group> -->
+  </integration>
+</ossec_config>

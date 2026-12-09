@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://1triage.example/schemas/plugin.schema.json",
+  "title": "1triage SIEM plugin metadata",
+  "description": "Metadata for a SIEM-native 1triage integration artifact. This schema describes plugin.yaml files after they are represented as JSON-compatible data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "siem",
+    "version",
+    "kind",
+    "install_method",
+    "endpoint",
+    "writeback",
+    "artifacts",
+    "requirements",
+    "docs"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Lowercase kebab-case plugin artifact name."
+    },
+    "siem": {
+      "type": "string",
+      "enum": ["wazuh", "sentinel", "elastic", "splunk", "opensearch", "graylog", "generic"],
+      "description": "SIEM product family. This value is also the final path component of the hosted ingestion endpoint."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]*)\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+      "description": "Semantic version of the plugin artifact."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["integration-script", "solution-package", "connector-config", "splunk-app", "notification-config", "config-template"],
+      "description": "Native SIEM extension mechanism used by this artifact."
+    },
+    "install_method": {
+      "type": "string",
+      "enum": ["script", "manual-config", "arm-template", "kibana-api", "splunk-app-package", "api-example"],
+      "description": "Primary installation mechanism."
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path", "auth"],
+      "properties": {
+        "method": {"type": "string", "enum": ["POST"]},
+        "path": {
+          "type": "string",
+          "pattern": "^/v1/ingest/(wazuh|sentinel|elastic|splunk|opensearch|graylog|generic)$",
+          "description": "Ingestion path appended to the hosted 1triage base URL."
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "header", "token_env"],
+          "properties": {
+            "type": {"type": "string", "enum": ["bearer"]},
+            "header": {"type": "string", "const": "Authorization"},
+            "token_env": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "description": "Recommended environment variable or installer variable containing the tenant ingestion token. The token value itself must never be committed."
+            }
+          }
+        },
+        "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "default": 10},
+        "payload_schema": {"type": "string", "const": "1triage.ingest/v1"}
+      }
+    },
+    "writeback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supported", "mechanisms", "notes"],
+      "properties": {
+        "supported": {"type": "boolean"},
+        "mechanisms": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Native writeback surfaces, for example incident comments, alert tags, index updates, notable updates, or case comments."
+        },
+        "notes": {"type": "string"}
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "type", "required", "description"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "type": {
+            "type": "string",
+            "enum": ["script", "test", "installer", "config", "example", "template", "arm-template", "schema", "documentation", "package", "spec"]
+          },
+          "required": {"type": "boolean"},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description"],
+        "properties": {
+          "name": {"type": "string"},
+          "version": {"type": "string"},
+          "description": {"type": "string"}
+        }
+      },
+      "description": "Product versions, permissions, network access, and other prerequisites."
+    },
+    "docs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "url"],
+        "properties": {
+          "title": {"type": "string"},
+          "url": {"type": "string", "format": "uri"}
+        }
+      },
+      "description": "Vendor documentation references used to implement the artifact."
+    }
+  }
+}

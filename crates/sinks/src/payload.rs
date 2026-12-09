@@ -1,8 +1,8 @@
 use crate::types::{SecretString, SinkError, DEFAULT_MAX_PAYLOAD_BYTES};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use thiserror::Error;
 use triage_core::{Alert, Answer, Fact, ModelInfo, PolicyAction, Source};
-use std::collections::BTreeMap;
 
 /// Errors produced while rendering an outbound case payload.
 #[derive(Debug, Error)]
@@ -227,10 +227,7 @@ impl CasePayloadBuilder {
         if let Some(confidence) = fact.confidence {
             object.insert("confidence".into(), json!(confidence));
         }
-        object.insert(
-            "observed_at".into(),
-            json!(fact.observed_at.to_rfc3339()),
-        );
+        object.insert("observed_at".into(), json!(fact.observed_at.to_rfc3339()));
         Value::Object(object)
     }
 
@@ -257,7 +254,11 @@ impl CasePayloadBuilder {
 
 fn model_label(model: &ModelInfo) -> String {
     let base = format!("{}/{}", model.provider, model.model);
-    match model.version.as_deref().filter(|version| !version.is_empty()) {
+    match model
+        .version
+        .as_deref()
+        .filter(|version| !version.is_empty())
+    {
         Some(version) => format!("{base}@{version}"),
         None => base,
     }

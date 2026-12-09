@@ -1,0 +1,46 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-028",
+  "time": "2026-01-15T20:12:47Z",
+  "source": {
+    "siem": "elastic",
+    "product": "zeek",
+    "rule": "High-entropy DNS query pattern",
+    "rule_id": "NET-DNS-019",
+    "description": "Volume of long, high-entropy DNS subdomains consistent with DNS tunneling or sophisticated CDN/DoH usage.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-028"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app01.corp.example.com",
+    "host_ip": "10.20.1.44",
+    "domain": "edge-cache-client.example.org"
+  },
+  "mitre": [
+    {"tactic": "command_and_control", "technique": "T1071.004", "technique_name": "DNS"},
+    {"tactic": "exfiltration", "technique": "T1048", "technique_name": "Exfiltration Over Alternative Protocol"}
+  ],
+  "summary": "srv-app01 issued 1,850 TXT and A queries in six hours for long high-entropy subdomains of edge-cache-client.example.org — a domain that resolves to a large legitimate content-delivery network and is used by several software products, but never previously at this volume or with TXT records from this host.",
+  "raw": {
+    "sensor": "zeek-dns",
+    "queried_zone": "edge-cache-client.example.org",
+    "query_count": 1850,
+    "window_hours": 6,
+    "txt_share": 0.63,
+    "label_length_mean": 52,
+    "label_entropy_bits_per_char": 4.1,
+    "sample_queries": [
+      "a2f9d1c4b8e7f6a5d3c2b1a0f9e8d7c6b5a4d3c2b1a0f9e8d7.edge-cache-client.example.org TXT",
+      "x7h2k9m4p1q8w3e6r5t7y2u4i1o9p0a8s6d4f2g1h3j5k7l9z.edge-cache-client.example.org TXT"
+    ],
+    "resolution": "queries answered normally with real CDN edge addresses and TXT records",
+    "domain_context": "edge-cache-client.example.org is operated by a large legitimate CDN; several enterprise software products use exactly this pattern for telemetry and license checks",
+    "host_context": "no user logons; server workload. Product inventory does not confirm any of those software products on this host, but inventory data is 6 weeks old"
+  },
+  "enrichment": [
+    {"source": "virustotal", "entity": "edge-cache-client.example.org", "key": "detections", "value": "0/90 — popular CDN infrastructure", "confidence": 0.85, "observed_at": "2026-01-15T20:13:20Z"},
+    {"source": "rdap", "entity": "edge-cache-client.example.org", "key": "domain_age_days", "value": 2900, "confidence": 0.85, "observed_at": "2026-01-15T20:13:20Z"},
+    {"source": "1triage", "entity": "domain:edge-cache-client.example.org", "key": "org_prevalence", "value": "queried by 31 hosts, but TXT-heavy pattern unique to srv-app01", "confidence": 1.0, "observed_at": "2026-01-15T20:13:20Z"},
+    {"source": "cmdb", "entity": "srv-app01.corp.example.com", "key": "software_inventory_age_days", "value": 42, "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"}
+  ]
+}

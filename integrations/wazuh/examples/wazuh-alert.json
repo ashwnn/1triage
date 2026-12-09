@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-01-15T10:30:45.123+0000",
+  "rule": {
+    "level": 10,
+    "description": "sshd: authentication failure",
+    "id": "5710",
+    "groups": ["syslog", "sshd", "authentication_failed"],
+    "mitre": {
+      "id": ["T1110"],
+      "tactic": ["Credential Access"],
+      "technique": ["Brute Force"]
+    }
+  },
+  "agent": {
+    "id": "001",
+    "name": "web-server-01",
+    "ip": "192.0.2.10"
+  },
+  "manager": {
+    "name": "wazuh-manager"
+  },
+  "data": {
+    "srcip": "198.51.100.77",
+    "srcport": "54321",
+    "dstuser": "root"
+  },
+  "full_log": "Jan 15 10:30:45 web-server-01 sshd[12345]: Failed password for root from 198.51.100.77 port 54321 ssh2",
+  "decoder": {
+    "name": "sshd"
+  },
+  "location": "/var/log/auth.log"
+}

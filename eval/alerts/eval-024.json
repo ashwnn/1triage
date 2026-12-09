@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-024",
+  "time": "2026-01-15T11:07:22Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "Service account ran PowerShell download cradle for first time",
+    "rule_id": "100610",
+    "description": "A service account with no PowerShell history executed Invoke-WebRequest to download a remote archive.",
+    "url": "https://wazuh.example.com/app/alerts/eval-024"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app01.corp.example.com",
+    "host_ip": "10.20.1.44",
+    "user": "svc_deploy",
+    "process": "powershell.exe",
+    "hash": "3841ed2235586426ab381cc4670c37fde896639fcb36c321249dba7133b86f70"
+  },
+  "mitre": [
+    {"tactic": "execution", "technique": "T1059.001", "technique_name": "PowerShell"},
+    {"tactic": "command_and_control", "technique": "T1105", "technique_name": "Ingress Tool Transfer"}
+  ],
+  "summary": "Service account svc_deploy — no PowerShell use in the preceding 90 days — downloaded a zip from a code-hosting release URL onto srv-app01 during business hours, then extracted it.",
+  "raw": {
+    "event_id": 1,
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "computer": "srv-app01.corp.example.com",
+    "UtcTime": "2026-01-15 11:07:22.519",
+    "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "CommandLine": "powershell.exe -Command \"Invoke-WebRequest -Uri 'https://codehost.example.org/releases/dl/agent-tools-v3.zip' -OutFile C:\\Windows\\Temp\\agent-tools-v3.zip; Expand-Archive C:\\Windows\\Temp\\agent-tools-v3.zip C:\\opt\\agent-tools\"",
+    "User": "CORP\\svc_deploy",
+    "ParentImage": "C:\\Windows\\System32\\svchost.exe",
+    "network": "HTTPS 443 to codehost.example.org, 12.4 MB downloaded, TLS valid",
+    "account_history": "svc_deploy is the deployment automation account; in 90 days it has only ever run the deployment agent binary, never interactive PowerShell",
+    "change_context": "no deployment job was scheduled for this time window, but an unscheduled hotfix was discussed in chat the same morning (unverified)"
+  },
+  "enrichment": [
+    {"source": "virustotal", "entity": "codehost.example.org", "key": "detections", "value": "0/88 (no verdict)", "confidence": 0.6, "observed_at": "2026-01-15T11:07:50Z"},
+    {"source": "rdap", "entity": "codehost.example.org", "key": "domain_age_days", "value": 412, "confidence": 0.8, "observed_at": "2026-01-15T11:07:50Z"},
+    {"source": "1triage", "entity": "user:svc_deploy", "key": "powershell_prevalence_90d", "value": 0, "confidence": 1.0, "observed_at": "2026-01-15T11:07:50Z"},
+    {"source": "signals", "entity": "corp.example.com", "key": "change_window", "value": "no change record covers this host at this time", "confidence": 1.0, "observed_at": "2026-01-15T11:07:50Z"}
+  ]
+}

@@ -8,15 +8,15 @@ rust-version.workspace = true
 [dependencies]
 triage-core.workspace = true
 async-trait.workspace = true
-chrono.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 tracing.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-tokio.workspace = true
 serde_json.workspace = true
+triage-core.workspace = true
+tokio.workspace = true

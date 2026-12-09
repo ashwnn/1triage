@@ -1,0 +1,46 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-011",
+  "time": "2026-01-14T05:47:52Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "linux-auth",
+    "rule": "SSH brute force followed by successful login",
+    "rule_id": "5710-BF-07",
+    "description": "High rate of SSH authentication failures from one source followed by a successful login for the same account.",
+    "url": "https://wazuh.example.com/app/alerts/eval-011"
+  },
+  "severity_original": "critical",
+  "entities": {
+    "host": "srv-legacy01.corp.example.com",
+    "host_ip": "10.20.1.60",
+    "src_ip": "192.0.2.77",
+    "user": "backup"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1110.001", "technique_name": "Password Guessing"}
+  ],
+  "summary": "2,340 SSH password failures for account 'backup' on Internet-exposed legacy server srv-legacy01 over six hours, then a successful login from the same source at 05:47.",
+  "raw": {
+    "log_file": "/var/log/auth.log",
+    "lines": [
+      "Jan 14 00:12:41 srv-legacy01 sshd[1831]: Failed password for backup from 192.0.2.77 port 51422 ssh2",
+      "Jan 14 00:12:44 srv-legacy01 sshd[1831]: Failed password for backup from 192.0.2.77 port 51423 ssh2",
+      "Jan 14 03:58:02 srv-legacy01 sshd[1902]: Failed password for backup from 192.0.2.77 port 52381 ssh2",
+      "Jan 14 05:47:52 srv-legacy01 sshd[2044]: Accepted password for backup from 192.0.2.77 port 52914 ssh2",
+      "Jan 14 05:48:03 srv-legacy01 sshd[2044]: pam_unix(sshd:session): session opened for user backup"
+    ],
+    "failure_count": 2340,
+    "window_hours": 5.6,
+    "distinct_accounts_attempted": 1,
+    "post_login": "interactive session opened; no further telemetry yet at alert time",
+    "host_notes": "srv-legacy01: production batch-processing server, SSH exposed to the internet via legacy NAT rule, no EDR agent installed"
+  },
+  "enrichment": [
+    {"source": "abuseipdb", "entity": "192.0.2.77", "key": "abuse_confidence", "value": 100, "confidence": 1.0, "observed_at": "2026-01-14T05:48:20Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.77", "key": "reports_30d", "value": 1481, "confidence": 1.0, "observed_at": "2026-01-14T05:48:20Z"},
+    {"source": "maxmind", "entity": "192.0.2.77", "key": "asn_type", "value": "hosting provider", "confidence": 0.9, "observed_at": "2026-01-14T05:48:20Z"},
+    {"source": "shodan", "entity": "srv-legacy01.corp.example.com", "key": "internet_exposed", "value": true, "confidence": 0.95, "observed_at": "2026-01-13T00:00:00Z"},
+    {"source": "cmdb", "entity": "srv-legacy01.corp.example.com", "key": "criticality", "value": "medium (production batch processing, no customer data)", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"}
+  ]
+}

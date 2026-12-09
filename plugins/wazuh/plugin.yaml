@@ -1,0 +1,57 @@
+name: 1triage-wazuh
+siem: wazuh
+version: 0.1.0
+kind: integration-script
+install_method: script
+endpoint:
+  method: POST
+  path: /v1/ingest/wazuh
+  auth:
+    type: bearer
+    header: Authorization
+    token_env: ONETRIAGE_TENANT_TOKEN
+  timeout_seconds: 8
+  payload_schema: 1triage.ingest/v1
+writeback:
+  supported: true
+  mechanisms:
+    - Wazuh indexer document update or dedicated 1triage index
+    - alert annotations rendered by downstream writeback automation
+  notes: Writeback is implemented by the hosted service or a separate privileged integration; this forwarding script is intentionally read-only on the manager.
+artifacts:
+  - path: bin/custom-1triage
+    type: script
+    required: true
+    description: Python standard-library custom integration script installed under the Wazuh integrations directory.
+  - path: install.sh
+    type: installer
+    required: true
+    description: Root installer that copies the script, applies ownership and permissions, and writes local configuration artifacts.
+  - path: ossec.conf.example
+    type: example
+    required: true
+    description: Annotated Wazuh integration stanza with placeholder endpoint and token.
+  - path: test_custom_1triage.py
+    type: test
+    required: false
+    description: Unit tests using stubbed network functions.
+  - path: README.md
+    type: documentation
+    required: true
+    description: Installation, configuration, security, and troubleshooting documentation.
+requirements:
+  - name: Wazuh manager
+    version: Versions supporting documented custom-* integrations and JSON alert_format
+    description: The script is copied to the manager integrations directory and enabled in ossec.conf.
+  - name: Python
+    version: "3.8+"
+    description: Standard library only; no virtualenv or external packages required.
+  - name: Network egress
+    description: HTTPS egress from the manager to the hosted 1triage ingestion endpoint.
+  - name: Credentials
+    description: Per-tenant ingestion token supplied as the Wazuh integration api_key at install time.
+docs:
+  - title: Wazuh integration with external APIs
+    url: https://documentation.wazuh.com/current/user-manual/manager/integration-with-external-apis.html
+  - title: Wazuh ossec.conf integration reference
+    url: https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/integration.html

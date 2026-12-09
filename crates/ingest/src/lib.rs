@@ -1,5 +1,16 @@
 //! SIEM payload normalization, entity extraction, and deterministic pre-filtering.
 
+mod dotpath;
+mod entities;
+mod timeparse;
+
+pub use dotpath::{resolve_path, DotPath, DotPathError};
+pub use entities::{
+    classify_value, extract_entities_from_text, normalize_entity_value, EntitySet, MAX_ENTITY_LEN,
+    MAX_EXTRACTED_ENTITIES,
+};
+pub use timeparse::{parse_time_str, parse_time_value, TimeWarning};
+
 use chrono::{DateTime, Utc};
 use once_cell::sync::Lazy;
 use regex::Regex;

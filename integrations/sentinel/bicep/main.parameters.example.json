@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspaceName": {
+      "value": "example-sentinel-workspace"
+    },
+    "logicAppName": {
+      "value": "la-1triage-sentinel"
+    },
+    "triageBaseUrl": {
+      "value": "https://1triage.example.test"
+    },
+    "triageBearerToken": {
+      "reference": {
+        "keyVault": {
+          "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/providers/Microsoft.KeyVault/vaults/example-kv"
+        },
+        "secretName": "triage-sentinel-ingest-token"
+      }
+    },
+    "tags": {
+      "value": {
+        "solution": "1triage",
+        "component": "sentinel-integration",
+        "environment": "example"
+      }
+    }
+  }
+}

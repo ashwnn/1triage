@@ -1,0 +1,83 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "type": "object",
+      "defaultValue": {}
+    },
+    "triageBearerToken": {
+      "type": "securestring",
+      "defaultValue": ""
+    },
+    "triageIngestUrl": {
+      "type": "string",
+      "defaultValue": "https://1triage.example.test/v1/ingest/sentinel"
+    },
+    "sentinelWorkspace": {
+      "type": "string",
+      "defaultValue": ""
+    }
+  },
+  "triggers": {
+    "When_Azure_Sentinel_incident_creation_rule_was_triggered": {
+      "type": "ApiConnectionWebhook",
+      "inputs": {
+        "host": {
+          "connection": {
+            "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+          }
+        },
+        "body": {
+          "callback_url": "@{listCallbackUrl()}"
+        },
+        "path": "/incident-creation"
+      }
+    }
+  },
+  "actions": {
+    "Post_incident_to_1triage": {
+      "type": "Http",
+      "runAfter": {},
+      "inputs": {
+        "method": "POST",
+        "uri": "@parameters('triageIngestUrl')",
+        "headers": {
+          "Authorization": "Bearer @{parameters('triageBearerToken')}",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "schema": "1triage.ingest/v1",
+          "source": "sentinel",
+          "external_id": "@{coalesce(triggerBody()?['object']?['name'], triggerBody()?['name'], triggerBody()?['object']?['id'], utcNow())}",
+          "occurred_at": "@{coalesce(triggerBody()?['object']?['properties']?['createdTimeUtc'], triggerBody()?['object']?['properties']?['firstActivityTimeUtc'], utcNow())}",
+          "title": "@{coalesce(triggerBody()?['object']?['properties']?['title'], 'Microsoft Sentinel incident')}",
+          "severity": "@{toLower(string(coalesce(triggerBody()?['object']?['properties']?['severity'], 'unknown')))}",
+          "status": "@{string(triggerBody()?['object']?['properties']?['status'])}",
+          "url": "@{concat('https://portal.azure.com/#resource', triggerBody()?['object']?['id'])}",
+          "rule": {
+            "id": "@{string(triggerBody()?['object']?['properties']?['incidentNumber'])}",
+            "name": "@{coalesce(triggerBody()?['object']?['properties']?['title'], 'Microsoft Sentinel incident')}",
+            "description": "@{triggerBody()?['object']?['properties']?['description']}"
+          },
+          "entities": {},
+          "tags": ["sentinel", "1triage"],
+          "raw": "@{triggerBody()?['object']}",
+          "metadata": {
+            "integration": "sentinel-logic-app",
+            "integration_version": "0.1.0",
+            "workspace": "@parameters('sentinelWorkspace')"
+          }
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT10S",
+          "minimumInterval": "PT5S",
+          "maximumInterval": "PT2M"
+        }
+      }
+    }
+  },
+  "outputs": {}
+}

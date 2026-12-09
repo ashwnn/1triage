@@ -1,0 +1,39 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-007",
+  "time": "2026-01-12T11:18:03Z",
+  "source": {
+    "siem": "generic",
+    "product": "perimeter-firewall",
+    "rule": "Port scan detected against public edge",
+    "rule_id": "FW-SCAN-002",
+    "description": "A single external source probed many destination ports on the public edge within a short window.",
+    "url": "https://siem.example.com/alerts/eval-007"
+  },
+  "severity_original": "low",
+  "entities": {
+    "src_ip": "192.0.2.9",
+    "dst_ip": "203.0.113.10",
+    "host": "edge-fw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "reconnaissance", "technique": "T1595", "technique_name": "Active Scanning"}
+  ],
+  "summary": "192.0.2.9 probed the public edge on standard web ports; reverse DNS and self-identification indicate a known internet census scanner.",
+  "raw": {
+    "vendor": "example-fw",
+    "action": "drop",
+    "src_ip": "192.0.2.9",
+    "src_reverse_dns": "scan-09.census-probe.example.org",
+    "dst_ip": "203.0.113.10",
+    "distinct_dst_ports": 12,
+    "window_seconds": 240,
+    "sample_ports": [80, 443, 8080, 8443],
+    "established_sessions": 0,
+    "user_agent_on_80": "census-scanner/2.1; +https://census-probe.example.org/about"
+  },
+  "enrichment": [
+    {"source": "greynoise", "entity": "192.0.2.9", "key": "classification", "value": "benign", "confidence": 0.95, "observed_at": "2026-01-12T11:18:30Z"},
+    {"source": "greynoise", "entity": "192.0.2.9", "key": "actor", "value": "internet census service, self-identified, opt-out honoured", "confidence": 0.95, "observed_at": "2026-01-12T11:18:30Z"}
+  ]
+}

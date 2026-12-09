@@ -1,0 +1,7 @@
+schema: 1triage.plugin/v1
+siem: opensearch
+kind: alerting-custom-webhook-destination
+version: 0.1.0
+ingest_path: /v1/ingest/opensearch
+install:
+  script: bin/setup-1triage.sh

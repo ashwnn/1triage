@@ -1,0 +1,53 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-012",
+  "time": "2026-01-15T03:41:17Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-signin-logs",
+    "rule": "MFA push fatigue followed by new device registration",
+    "rule_id": "AAD-MFAF-02",
+    "description": "Burst of MFA push requests outside business hours, one approval, then registration of a new authentication method from unfamiliar infrastructure.",
+    "url": "https://portal.azure.com/#blade/incident/eval-012"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "a.smith@example.com",
+    "ip": "198.51.100.99"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1621", "technique_name": "MFA Request Generation"},
+    {"tactic": "persistence", "technique": "T1098.005", "technique_name": "Device Registration"}
+  ],
+  "summary": "43 MFA pushes to finance user a.smith between 02:07 and 03:36, one approved at 03:37, then a new phone authentication method registered from a hosting-provider IP.",
+  "raw": {
+    "push_events": {
+      "user": "a.smith@example.com",
+      "count": 43,
+      "first": "2026-01-15T02:07:11Z",
+      "last": "2026-01-15T03:36:58Z",
+      "denied": 42,
+      "approved": 1,
+      "approved_at": "2026-01-15T03:37:02Z",
+      "user_local_time": "02:07-03:37 (user timezone)"
+    },
+    "session": {
+      "ip": "198.51.100.99",
+      "geo": "unfamiliar country for this user",
+      "asn": "AS65541 example hosting",
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131",
+      "signin_result": "success after MFA approval"
+    },
+    "post_auth_events": [
+      {"time": "2026-01-15T03:39:44Z", "operation": "registered new phone authentication method", "detail": "phone number in unfamiliar country code"},
+      {"time": "2026-01-15T03:41:17Z", "operation": "accessed Exchange Online mailbox"}
+    ],
+    "user_context": "a.smith is a senior finance analyst with payment approval rights"
+  },
+  "enrichment": [
+    {"source": "maxmind", "entity": "198.51.100.99", "key": "asn_type", "value": "hosting provider", "confidence": 0.9, "observed_at": "2026-01-15T03:41:40Z"},
+    {"source": "entra", "entity": "a.smith@example.com", "key": "privileged", "value": "payment approval rights, no admin roles", "confidence": 1.0, "observed_at": "2026-01-15T03:41:40Z"},
+    {"source": "entra", "entity": "a.smith@example.com", "key": "signin_from_ip_previously", "value": false, "confidence": 0.95, "observed_at": "2026-01-15T03:41:40Z"},
+    {"source": "signals", "entity": "a.smith@example.com", "key": "travel_notice", "value": "none on file", "confidence": 1.0, "observed_at": "2026-01-15T03:41:40Z"}
+  ]
+}

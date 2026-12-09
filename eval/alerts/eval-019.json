@@ -1,0 +1,52 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-019",
+  "time": "2026-01-15T21:14:48Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "IIS worker process spawned command shell",
+    "rule_id": "100601",
+    "description": "w3wp.exe spawning cmd.exe or powershell.exe is consistent with webshell execution on the web server.",
+    "url": "https://wazuh.example.com/app/alerts/eval-019"
+  },
+  "severity_original": "critical",
+  "entities": {
+    "host": "webdmz01.corp.example.com",
+    "host_ip": "10.20.8.15",
+    "process": "cmd.exe",
+    "parent_process": "w3wp.exe",
+    "src_ip": "192.0.2.66"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1505.003", "technique_name": "Web Shell"},
+    {"tactic": "discovery", "technique": "T1033", "technique_name": "System Owner/User Discovery"}
+  ],
+  "summary": "Minutes after a new file 'healthcheck.aspx' appeared in the webroot and was requested externally, w3wp.exe spawned cmd.exe running whoami, net user, and ipconfig on the internet-facing DMZ web server.",
+  "raw": {
+    "host": "webdmz01.corp.example.com (DMZ, public 203.0.113.11)",
+    "timeline": [
+      {"time": "2026-01-15T21:09:55Z", "event": "FileCreated C:\\inetpub\\wwwroot\\healthcheck.aspx (7.2 KB), writer: w3wp.exe"},
+      {"time": "2026-01-15T21:11:02Z", "event": "GET /healthcheck.aspx from 192.0.2.66 — 200, first-ever request for this path"},
+      {"time": "2026-01-15T21:13:40Z", "event": "GET /healthcheck.aspx?c=whoami from 192.0.2.66 — 200"},
+      {"time": "2026-01-15T21:14:48Z", "event": "w3wp.exe -> cmd.exe /c \"whoami & net user & ipconfig /all\" (Sysmon 1)"}
+    ],
+    "process": {
+      "Image": "C:\\Windows\\System32\\cmd.exe",
+      "CommandLine": "cmd.exe /c whoami & net user & ipconfig /all",
+      "ParentImage": "C:\\Windows\\System32\\inetsrv\\w3wp.exe",
+      "User": "IIS APPPOOL\\DefaultAppPool"
+    },
+    "webshell_file": {
+      "path": "C:\\inetpub\\wwwroot\\healthcheck.aspx",
+      "hash_sha256": "43675855e5e7e61b93e823c18138c19fdc6fd28ea0142ef083fb63095ae554db",
+      "notes": "file did not exist in any deployment manifest; content obfuscated"
+    },
+    "context": "internet-facing production web server in DMZ segment with reachability to internal app tier"
+  },
+  "enrichment": [
+    {"source": "virustotal", "entity": "43675855e5e7e61b93e823c18138c19fdc6fd28ea0142ef083fb63095ae554db", "key": "detections", "value": "17/65 (webshell family, aspx)", "confidence": 0.9, "observed_at": "2026-01-15T21:15:20Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.66", "key": "abuse_confidence", "value": 76, "confidence": 1.0, "observed_at": "2026-01-15T21:15:20Z"},
+    {"source": "cmdb", "entity": "webdmz01.corp.example.com", "key": "criticality", "value": "high — customer-facing site, internet exposed, path to internal app tier", "confidence": 1.0, "observed_at": "2026-01-12T00:00:00Z"}
+  ]
+}

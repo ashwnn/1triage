@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-010",
+  "time": "2026-01-13T09:12:04Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-signin-logs",
+    "rule": "Password spray against multiple accounts",
+    "rule_id": "AAD-SPRAY-003",
+    "description": "Many distinct accounts targeted with few password attempts each from rotating infrastructure in a short window.",
+    "url": "https://portal.azure.com/#blade/incident/eval-010"
+  },
+  "severity_original": "high",
+  "entities": {
+    "ip": "198.51.100.55",
+    "user": "multiple (120 accounts)"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1110.003", "technique_name": "Password Spraying"}
+  ],
+  "summary": "318 failed sign-ins across 120 accounts in 55 minutes, one or two attempts per account, rotating across 14 hosting-provider IPs. One account authenticated with a correct password but was stopped by MFA.",
+  "raw": {
+    "window": "2026-01-13T08:17:00Z/2026-01-13T09:12:04Z",
+    "distinct_accounts_targeted": 120,
+    "failed_attempts": 318,
+    "distinct_source_ips": 14,
+    "source_ip_sample": ["198.51.100.55", "198.51.100.56", "192.0.2.188"],
+    "attempt_pattern": "1-2 passwords per account, ordered alphabetically through the directory",
+    "password_pattern": "seasonal/company-name variants, e.g. 'Winter2025!', 'Example2026!'",
+    "client_apps": ["legacy IMAP", "SMTP AUTH", "Office365 basic auth endpoints"],
+    "notable_success": {
+      "user": "t.alvarez@example.com",
+      "time": "2026-01-13T08:58:31Z",
+      "result": "correct password, MFA push denied by user, access blocked",
+      "user_reported": "t.alvarez reported 3 unexpected MFA prompts to the service desk"
+    },
+    "conditional_access": "legacy authentication blocked for most accounts, which limited impact"
+  },
+  "enrichment": [
+    {"source": "maxmind", "entity": "198.51.100.55", "key": "asn_type", "value": "hosting provider, high-abuse VPS range", "confidence": 0.9, "observed_at": "2026-01-13T09:12:40Z"},
+    {"source": "abuseipdb", "entity": "198.51.100.55", "key": "abuse_confidence", "value": 100, "confidence": 1.0, "observed_at": "2026-01-13T09:12:40Z"},
+    {"source": "otx", "entity": "198.51.100.55", "key": "pulse_tags", "value": "password spray, office365", "confidence": 0.85, "observed_at": "2026-01-13T09:12:40Z"},
+    {"source": "entra", "entity": "t.alvarez@example.com", "key": "in_finance_or_privileged", "value": false, "confidence": 1.0, "observed_at": "2026-01-13T09:12:40Z"}
+  ]
+}

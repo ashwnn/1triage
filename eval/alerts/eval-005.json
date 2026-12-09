@@ -1,0 +1,54 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-005",
+  "time": "2026-01-14T21:05:47Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-id-protection",
+    "rule": "Unfamiliar sign-in properties",
+    "rule_id": "AAD-UNFAM-01",
+    "description": "Sign-in with properties not previously seen for this user (location, ASN, device).",
+    "url": "https://portal.azure.com/#blade/incident/eval-005"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "a.smith@example.com",
+    "ip": "198.51.100.200",
+    "host": "ws-0207.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "Sign-in for a.smith from 198.51.100.200 (geo: NL) 25 minutes after a normal sign-in from the corporate office network.",
+  "raw": {
+    "signin_logs": [
+      {
+        "time": "2026-01-14T20:40:12Z",
+        "user": "a.smith@example.com",
+        "ip": "10.20.2.11",
+        "location": "corp office egress",
+        "app": "Office 365 SharePoint Online",
+        "status": "success",
+        "mfa": "satisfied"
+      },
+      {
+        "time": "2026-01-14T21:05:47Z",
+        "user": "a.smith@example.com",
+        "ip": "198.51.100.200",
+        "geo": "NL",
+        "asn": "AS65530 ExampleZTN Networks",
+        "app": "Office 365 SharePoint Online",
+        "status": "success",
+        "mfa": "satisfied",
+        "device": "ws-0207.corp.example.com",
+        "device_compliant": true,
+        "device_registered": true
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "custom_csv", "entity": "198.51.100.200", "key": "corporate_egress", "value": true, "confidence": 1.0, "observed_at": "2026-01-14T21:06:10Z"},
+    {"source": "custom_csv", "entity": "198.51.100.200", "key": "egress_owner", "value": "ExampleZTN zero-trust network access provider, corporate contract", "confidence": 1.0, "observed_at": "2026-01-14T21:06:10Z"},
+    {"source": "entra", "entity": "a.smith@example.com", "key": "user_risk", "value": "none", "confidence": 0.9, "observed_at": "2026-01-14T21:06:10Z"}
+  ]
+}
