@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use triage_providers::MockProvider;
 use triage_server::api::{app, AppState, SecurityConfig};
@@ -242,13 +242,10 @@ fn case_decisions(pipeline: &StandardPipeline, tenant: &str, case_ids: &[String]
         .collect()
 }
 
-fn load_labels(directory: &PathBuf) -> std::collections::BTreeMap<String, Value> {
+fn load_labels(directory: &Path) -> std::collections::BTreeMap<String, Value> {
     let candidates = [
         directory.join("labels.jsonl"),
-        directory
-            .parent()
-            .unwrap_or(directory.as_path())
-            .join("labels.jsonl"),
+        directory.parent().unwrap_or(directory).join("labels.jsonl"),
     ];
     let mut out = std::collections::BTreeMap::new();
     for path in candidates {

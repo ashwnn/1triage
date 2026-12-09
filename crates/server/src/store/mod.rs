@@ -264,6 +264,8 @@ pub struct AuditEvent {
 ///
 /// Internally operations are serialized because SQLite permits one writer at a
 /// time. Network/async code must never hold the lock across `.await`.
+type CachedFactRow = (Value, Option<f64>, DateTime<Utc>);
+
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
@@ -825,6 +827,7 @@ impl Store {
     }
 
     /// Upsert an enrichment cache fact.
+    #[allow(clippy::too_many_arguments)]
     pub fn cache_fact(
         &self,
         tenant_id: &str,
@@ -870,7 +873,7 @@ impl Store {
         entity: &str,
         source: &str,
         key: &str,
-    ) -> Result<Option<(Value, Option<f64>, DateTime<Utc>)>> {
+    ) -> Result<Option<CachedFactRow>> {
         let conn = self.lock();
         conn.query_row(
             "SELECT value_json, confidence, observed_at FROM enrichment_cache
@@ -1122,6 +1125,7 @@ fn signal_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SignalRecord> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audit_hash(
     previous_hash: &str,
     id: &str,

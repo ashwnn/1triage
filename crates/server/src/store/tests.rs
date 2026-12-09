@@ -26,7 +26,7 @@ fn case(_store: &Store) -> CaseRecord {
 fn tenant_key_alert_case_round_trip() {
     let store = Store::open_memory().unwrap();
     tenant(&store);
-    assert!(store.create_tenant("t1", "Tenant One").unwrap() == false);
+    assert!(!store.create_tenant("t1", "Tenant One").unwrap());
 
     let key = store
         .create_api_key("t1", "abc123hash", &["ingest".to_string()], Some("wazuh"))
