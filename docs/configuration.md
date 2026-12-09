@@ -199,7 +199,7 @@ packs:
       pack: "identity-triage/v1"
 
 providers:
-  # Decision-model adapters. The core is model-agnostic; these are wire-format adapters.
+  # System One decision-model adapters. The core is model-agnostic; these are wire-format adapters.
   adapters:
     openrouter-main:
       type: openrouter

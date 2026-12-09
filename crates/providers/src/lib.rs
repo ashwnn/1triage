@@ -1,4 +1,4 @@
-//! Decision provider adapters for 1triage.
+//! System One decision-provider adapters for 1triage.
 //!
 //! One [`DecisionProvider`] trait, thin wire-format adapters per API family,
 //! capability negotiation, and deterministic routing. The crate is
@@ -10,12 +10,12 @@
 //!
 //! - [`openrouter`]: OpenRouter Decisions API (`POST /api/alpha/decisions`),
 //!   reaching every hosted decision model behind one key.
-//! - [`foundry`]: Microsoft-Decision models at
+//! - [`foundry`]: Microsoft System One models at
 //!   `/providers/microsoft/v1/systemone` (SystemOne wire, `api-key` or Entra
 //!   bearer authentication).
 //! - [`azure_openai`]: Azure OpenAI Decisions API at `/openai/v1/decisions`
 //!   (`input`/questions-array shape) — a different contract from SystemOne.
-//! - [`local`]: self-hosted decision models behind a configurable HTTP
+//! - [`local`]: self-hosted System One-compatible models behind a configurable HTTP
 //!   endpoint speaking the canonical or SystemOne dialect.
 //! - [`mock`]: deterministic offline heuristic provider for tests and
 //!   quickstart. Always uncalibrated.

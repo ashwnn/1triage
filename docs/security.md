@@ -212,7 +212,7 @@ Audit records should include actor/credential identity, timestamp, correlation/c
 
 ## Fail-open, shadow mode, and decision safety
 
-Decision models are statistical predictors. Some providers state that their decision systems are not evaluated as sole decision-makers for consequential decisions. 1triage therefore uses these safety positions:
+System One decision models are statistical predictors. Some providers state that their decision systems are not evaluated as sole decision-makers for consequential decisions. 1triage therefore uses these safety positions:
 
 - **Shadow mode by default:** compute and record outcomes without dropping or sending until measured.
 - **Uncertainty escalates:** low confidence must never cause a drop.

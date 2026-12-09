@@ -1,4 +1,4 @@
-//! Microsoft Foundry adapter for Microsoft-Decision models (SystemOne wire).
+//! Microsoft Foundry adapter for System One models (SystemOne wire).
 //!
 //! Verified public contract (Microsoft Learn, December 2026):
 //!
@@ -18,7 +18,7 @@
 //!   embedding application's job.
 //!
 //! **Config distinction — do not confuse the two Foundry decision APIs:**
-//! Microsoft Decision models (`Microsoft-Decision-1`/`1.1`) live at
+//! Microsoft System One models (`Microsoft-Decision-1`/`1.1`) live at
 //! `/providers/microsoft/v1/systemone` (this adapter, SystemOne wire shape),
 //! while Azure OpenAI decision-capable models (for example `gpt-6-luna`)
 //! live at `/openai/v1/decisions` ([`crate::azure_openai`], a different

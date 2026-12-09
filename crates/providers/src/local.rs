@@ -1,6 +1,6 @@
 //! Self-hosted decision model adapter.
 //!
-//! `local` reaches open-weight decision models (for example Security-One or
+//! `local` reaches open-weight System One-compatible decision models (for example Security-One or
 //! Nemotron-class decision fine-tunes) running behind a configurable HTTP
 //! endpoint — typically a small inference sidecar on the same host, which
 //! covers air-gapped and data-residency deployments.

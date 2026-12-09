@@ -29,9 +29,11 @@ SIEMs produce more alerts than analysts or LLM agents can afford to read. 1triag
 | A3 | Implementation language is Rust, single static binary | Matches `q` and `wagwan`; easy to ship as container, sidecar, or SIEM-side binary |
 | A4 | Licence is Apache-2.0 | Needed for OSS SIEM plugin distribution |
 
-## 3. Decision models
+## 3. System One decision models and Decisions APIs
 
-1triage works with **any decision model**: a model that reads a `state` and answers closed, typed questions with calibrated probabilities instead of generated text. It is not tied to one vendor.
+Terminology matters here: **System One** is the typed-decision model/API family and interaction pattern; there is no separate “Decision One” model family in this design. Literal model identifiers such as `Microsoft-Decision-1` are retained only where a provider requires that exact id. The network interfaces are provider **Decisions APIs** (OpenRouter `/api/alpha/decisions`, Microsoft Foundry `/providers/microsoft/v1/systemone`, and Azure OpenAI `/openai/v1/decisions`).
+
+1triage works with **any System One-style decision model**: a model that reads a `state` and answers closed, typed questions with calibrated probabilities instead of generated text. It is not tied to one vendor.
 
 ### 3.1 Canonical contract
 
@@ -45,11 +47,11 @@ Internally everything uses one request/response shape, which most current decisi
 
 | Adapter | Reaches | Notes |
 |---|---|---|
-| `openrouter` | Any model on the OpenRouter Decisions API (`POST /api/alpha/decisions`): Jev, Clef, Mercury Decide, Liquid D1, Microsoft-Decision-1, ... | Widest coverage from one key; model list discoverable via `output_modalities=decisions` |
-| `foundry` | Microsoft-Decision-1 / 1.1 (`/providers/microsoft/v1/systemone`) and Azure OpenAI Decisions (`/openai/v1/decisions`) | Entra ID / managed identity; natural for Sentinel tenants |
+| `openrouter` | System One models on the OpenRouter Decisions API (`POST /api/alpha/decisions`): TypeSafe Jev, Cloudflare Clef, Inception Mercury Decide, Liquid D1, Microsoft-Decision-1, ... | Widest coverage from one key; model list discoverable via `output_modalities=decisions` |
+| `foundry` | Microsoft System One models such as Microsoft-Decision-1 / 1.1 (`/providers/microsoft/v1/systemone`) and Azure OpenAI Decisions (`/openai/v1/decisions`) | Entra ID / managed identity; natural for Sentinel tenants |
 | `native` | Vendor-direct decision APIs (e.g. TypeSafe Jev) | One thin adapter per vendor as needed |
-| `local` | Self-hosted open-weight decision models (e.g. Security-One 27B, Nemotron 3.5 Decision) behind a configurable HTTP endpoint | Air-gapped and data-residency installs; tunable on own alert history |
-| `logprob` | Any OpenAI-compatible LLM endpoint, emulating decisions by constraining output to option tokens and reading logprobs | Fallback when no decision model is available; marked uncalibrated |
+| `local` | Self-hosted open-weight System One-compatible decision models (e.g. Security-One 27B, Nemotron 3.5 Decision) behind a configurable HTTP endpoint | Air-gapped and data-residency installs; tunable on own alert history |
+| `logprob` | Any OpenAI-compatible LLM endpoint, emulating System One decisions by constraining output to option tokens and reading logprobs | Fallback when no decision model is available; marked uncalibrated |
 | `custom` | User-supplied adapter via config-defined request/response mapping, or a small plugin crate | No fork needed to add a model |
 
 ### 3.3 Design rules

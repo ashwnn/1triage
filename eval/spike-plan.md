@@ -1,8 +1,8 @@
-# Phase-0 spike plan — decision models on labelled alerts
+# Phase-0 spike plan — System One decision models on labelled alerts
 
 How to execute the PLAN.md phase-0 spike once API keys exist:
 
-> Score ~200 public sample alerts with 3–4 decision models (hosted and one
+> Score ~200 public sample alerts with 3–4 System One decision models (hosted and one
 > local), with and without enrichment; measure latency, cost, calibration.
 > Exit criterion: **go/no-go on default thresholds, pack wording, and the
 > canonical contract.**
@@ -12,7 +12,7 @@ documented public data. No production access, no real customer data.
 
 ## 1. Questions the spike must answer
 
-1. **Contract** — can at least 3 real decision models consume the same
+1. **Contract** — can at least 3 real System One decision models consume the same
    `state` + `questions` shape (`noul`/`choice`/`score`) and return calibrated
    probabilities, without per-model prompt engineering?
 2. **Thresholds** — do the default policy thresholds in
@@ -32,9 +32,9 @@ documented public data. No production access, no real customer data.
 
 | need | notes |
 |---|---|
-| `OPENROUTER_API_KEY` | covers the hosted decision models through the OpenRouter Decisions API; one key reaches every model there |
+| `OPENROUTER_API_KEY` | covers hosted System One models through the OpenRouter Decisions API; one key reaches every model there |
 | Azure credentials for `foundry` | if Microsoft-Decision-1 is in the matrix; skip otherwise |
-| a local inference endpoint | one open-weight decision model (or an OpenAI-compatible server for the `logprob` fallback arm) on a spare GPU or a rented spot instance |
+| a local inference endpoint | one open-weight System One-compatible decision model (or an OpenAI-compatible server for the `logprob` fallback arm) on a spare GPU or a rented spot instance |
 | this repo | the corpus here; `1triage` CLI once it exists — before that, a thin scoring script speaking the canonical contract directly is acceptable and is itself a contract test |
 | ~200-alert corpus | section 3 |
 | a results store | plain JSONL files are fine; one line per `(run, alert, model, arm, repetition)` with full raw answers, latency, token usage |
