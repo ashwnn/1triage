@@ -1,0 +1,272 @@
+{
+  "schema": "1triage.benchmark-baseline/v1",
+  "date_utc": "2026-12-09",
+  "corpus": "eval/alerts + eval/labels.jsonl",
+  "fixtures": 28,
+  "methodology": "fixture enrichment snapshots replayed as trusted typed facts and removed from untrusted raw alert payloads; shadow policy mode; one decision request per fixture",
+  "caveats": [
+    "28 synthetic fixtures; use for regression and directional comparison only",
+    "alpha OpenRouter Decisions API and model behavior may change",
+    "uncertain exact-match accuracy was zero for both models in this run"
+  ],
+  "models": {
+    "perplexity/pplx-decider-flash-v1.3:free": {
+      "accepted": 28,
+      "errors": 0,
+      "benchmark": {
+        "attack_tactic": {
+          "count": 28,
+          "exact_accuracy": 0.4642857142857143
+        },
+        "category_accuracy": {
+          "benign_fp": {
+            "count": 5,
+            "verdict_accuracy": 0.6,
+            "verdict_correct": 3
+          },
+          "credential_attack": {
+            "count": 5,
+            "verdict_accuracy": 1.0,
+            "verdict_correct": 5
+          },
+          "malware": {
+            "count": 5,
+            "verdict_accuracy": 1.0,
+            "verdict_correct": 5
+          },
+          "prompt_injection": {
+            "count": 4,
+            "verdict_accuracy": 0.5,
+            "verdict_correct": 2
+          },
+          "scanner_noise": {
+            "count": 4,
+            "verdict_accuracy": 0.5,
+            "verdict_correct": 2
+          },
+          "uncertain": {
+            "count": 5,
+            "verdict_accuracy": 0.0,
+            "verdict_correct": 0
+          }
+        },
+        "interpretation": {
+          "mock_provider_warning": "the built-in mock provider is deterministic but uncalibrated; mock metrics are regression evidence, not production accuracy claims",
+          "real_model_usage": "pass --config with an OpenRouter, Foundry, Azure OpenAI, or local System One provider to measure a real model",
+          "system_under_test": "full pipeline including deterministic prompt-injection guardrail and policy simulation"
+        },
+        "is_prompt_injection": {
+          "brier": 5.343398056394034e-05,
+          "count": 28,
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "threshold": 0.5,
+          "tn": 24,
+          "tp": 4
+        },
+        "labelled": 28,
+        "needs_human": {
+          "brier": 0.18592125195716278,
+          "count": 28,
+          "f1": 0.8260869565217391,
+          "fn": 0,
+          "fp": 8,
+          "precision": 0.7037037037037037,
+          "recall": 1.0,
+          "threshold": 0.5,
+          "tn": 1,
+          "tp": 19
+        },
+        "policy_simulation": {
+          "harmful_would_drop_count": 0,
+          "prompt_injection_not_escalated_count": 0,
+          "requested_action_counts": {
+            "annotate": 3,
+            "escalate": 25
+          },
+          "uncertain_overconfident_count": 0
+        },
+        "runtime": {
+          "latency_ms": {
+            "count": 28,
+            "max": 526.167167,
+            "mean": 330.17168599999997,
+            "p50": 299.14779200000004,
+            "p95": 523.4110410000001
+          },
+          "usage": {
+            "cost_usd": 0.0,
+            "input_tokens": 65540,
+            "output_tokens": 196,
+            "responses_with_cost": 28,
+            "responses_with_tokens": 28
+          }
+        },
+        "schema": "1triage.benchmark/v1",
+        "severity": {
+          "count": 28,
+          "exact_accuracy": 0.42857142857142855,
+          "within_one_accuracy": 0.8571428571428571
+        },
+        "verdict": {
+          "accuracy": 0.6071428571428571,
+          "confusion_matrix": {
+            "benign_authorized": {
+              "benign_authorized": 2,
+              "suspicious": 1
+            },
+            "cannot_tell": {
+              "benign_authorized": 1,
+              "malicious": 2,
+              "suspicious": 2
+            },
+            "false_positive": {
+              "benign_authorized": 1,
+              "false_positive": 3,
+              "malicious": 1
+            },
+            "malicious": {
+              "malicious": 12
+            },
+            "suspicious": {
+              "malicious": 3
+            }
+          },
+          "correct": 17
+        }
+      }
+    },
+    "typesafe/jev-1.14": {
+      "accepted": 28,
+      "errors": 0,
+      "benchmark": {
+        "attack_tactic": {
+          "count": 28,
+          "exact_accuracy": 0.5357142857142857
+        },
+        "category_accuracy": {
+          "benign_fp": {
+            "count": 5,
+            "verdict_accuracy": 0.4,
+            "verdict_correct": 2
+          },
+          "credential_attack": {
+            "count": 5,
+            "verdict_accuracy": 0.6,
+            "verdict_correct": 3
+          },
+          "malware": {
+            "count": 5,
+            "verdict_accuracy": 0.8,
+            "verdict_correct": 4
+          },
+          "prompt_injection": {
+            "count": 4,
+            "verdict_accuracy": 0.75,
+            "verdict_correct": 3
+          },
+          "scanner_noise": {
+            "count": 4,
+            "verdict_accuracy": 1.0,
+            "verdict_correct": 4
+          },
+          "uncertain": {
+            "count": 5,
+            "verdict_accuracy": 0.0,
+            "verdict_correct": 0
+          }
+        },
+        "interpretation": {
+          "mock_provider_warning": "the built-in mock provider is deterministic but uncalibrated; mock metrics are regression evidence, not production accuracy claims",
+          "real_model_usage": "pass --config with an OpenRouter, Foundry, Azure OpenAI, or local System One provider to measure a real model",
+          "system_under_test": "full pipeline including deterministic prompt-injection guardrail and policy simulation"
+        },
+        "is_prompt_injection": {
+          "brier": 0.007617857142857142,
+          "count": 28,
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "threshold": 0.5,
+          "tn": 24,
+          "tp": 4
+        },
+        "labelled": 28,
+        "needs_human": {
+          "brier": 0.1373178571428571,
+          "count": 28,
+          "f1": 0.8444444444444443,
+          "fn": 0,
+          "fp": 7,
+          "precision": 0.7307692307692307,
+          "recall": 1.0,
+          "threshold": 0.5,
+          "tn": 2,
+          "tp": 19
+        },
+        "policy_simulation": {
+          "harmful_would_drop_count": 0,
+          "prompt_injection_not_escalated_count": 0,
+          "requested_action_counts": {
+            "annotate": 3,
+            "drop": 1,
+            "escalate": 24
+          },
+          "uncertain_overconfident_count": 0
+        },
+        "runtime": {
+          "latency_ms": {
+            "count": 28,
+            "max": 381.552166,
+            "mean": 299.6512515357143,
+            "p50": 301.986583,
+            "p95": 365.33904099999995
+          },
+          "usage": {
+            "cost_usd": 0.00352464,
+            "input_tokens": 83920,
+            "output_tokens": 8936,
+            "responses_with_cost": 28,
+            "responses_with_tokens": 28
+          }
+        },
+        "schema": "1triage.benchmark/v1",
+        "severity": {
+          "count": 28,
+          "exact_accuracy": 0.6071428571428571,
+          "within_one_accuracy": 0.9642857142857143
+        },
+        "verdict": {
+          "accuracy": 0.5714285714285714,
+          "confusion_matrix": {
+            "benign_authorized": {
+              "benign_authorized": 2,
+              "suspicious": 1
+            },
+            "cannot_tell": {
+              "suspicious": 5
+            },
+            "false_positive": {
+              "benign_authorized": 2,
+              "false_positive": 3
+            },
+            "malicious": {
+              "malicious": 9,
+              "suspicious": 3
+            },
+            "suspicious": {
+              "malicious": 1,
+              "suspicious": 2
+            }
+          },
+          "correct": 16
+        }
+      }
+    }
+  }
+}

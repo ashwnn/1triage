@@ -63,6 +63,9 @@ enum Command {
         /// Minimum prompt-injection recall required for a passing benchmark.
         #[arg(long)]
         min_injection_recall: Option<f64>,
+        /// Delay between fixture submissions, useful for rate-limited providers.
+        #[arg(long, default_value_t = 0)]
+        request_delay_ms: u64,
     },
     /// Replay a JSON-lines alert file into the local pipeline.
     Replay {
@@ -103,12 +106,14 @@ async fn main() -> Result<()> {
             config,
             min_verdict_accuracy,
             min_injection_recall,
+            request_delay_ms,
         } => {
             eval(
                 directory,
                 config,
                 min_verdict_accuracy,
                 min_injection_recall,
+                request_delay_ms,
             )
             .await
         }
@@ -284,6 +289,8 @@ fn case_decisions(pipeline: &StandardPipeline, tenant: &str, case_ids: &[String]
                 "policy": decision.get("policy").cloned().unwrap_or(Value::Null),
                 "shadowed": decision.get("shadowed").cloned().unwrap_or(Value::Null),
                 "answers": decision.get("answers").cloned().unwrap_or(Value::Null),
+                "model": decision.get("model").cloned().unwrap_or(Value::Null),
+                "usage": decision.get("usage").cloned().unwrap_or(Value::Null),
             })
         })
         .collect()
@@ -419,6 +426,14 @@ fn severity_index(label: &str) -> Option<usize> {
         .position(|candidate| candidate.eq_ignore_ascii_case(label))
 }
 
+fn percentile(sorted: &[f64], percentile: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let index = ((sorted.len() - 1) as f64 * percentile).round() as usize;
+    sorted.get(index).copied()
+}
+
 fn benchmark_metrics(rows: &[Value], labels: &std::collections::BTreeMap<String, Value>) -> Value {
     let mut labelled = 0usize;
     let mut verdict_correct = 0usize;
@@ -437,6 +452,12 @@ fn benchmark_metrics(rows: &[Value], labels: &std::collections::BTreeMap<String,
     let mut harmful_would_drop = 0usize;
     let mut injection_not_escalated = 0usize;
     let mut uncertain_overconfident = 0usize;
+    let mut latencies = Vec::new();
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
+    let mut cost_usd = 0.0f64;
+    let mut cost_count = 0usize;
+    let mut usage_count = 0usize;
 
     for row in rows {
         if row.get("accepted").and_then(Value::as_bool) != Some(true) {
@@ -453,6 +474,28 @@ fn benchmark_metrics(rows: &[Value], labels: &std::collections::BTreeMap<String,
             .pointer("/cases/0/answers")
             .cloned()
             .unwrap_or(Value::Null);
+        if let Some(latency) = row.get("latency_ms").and_then(Value::as_f64) {
+            latencies.push(latency);
+        }
+        if let Some(usage) = row.pointer("/cases/0/usage") {
+            let input = usage
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let output = usage
+                .get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if input > 0 || output > 0 {
+                usage_count += 1;
+            }
+            input_tokens += input;
+            output_tokens += output;
+            if let Some(cost) = usage.get("cost").and_then(Value::as_f64) {
+                cost_usd += cost;
+                cost_count += 1;
+            }
+        }
         let expected_verdict = expected
             .get("verdict")
             .and_then(Value::as_str)
@@ -545,6 +588,8 @@ fn benchmark_metrics(rows: &[Value], labels: &std::collections::BTreeMap<String,
         );
     }
 
+    latencies.sort_by(f64::total_cmp);
+    let latency_sum: f64 = latencies.iter().sum();
     json!({
         "schema": "1triage.benchmark/v1",
         "labelled": labelled,
@@ -571,6 +616,22 @@ fn benchmark_metrics(rows: &[Value], labels: &std::collections::BTreeMap<String,
             "prompt_injection_not_escalated_count": injection_not_escalated,
             "uncertain_overconfident_count": uncertain_overconfident,
         },
+        "runtime": {
+            "latency_ms": {
+                "count": latencies.len(),
+                "mean": if latencies.is_empty() { None } else { Some(latency_sum / latencies.len() as f64) },
+                "p50": percentile(&latencies, 0.50),
+                "p95": percentile(&latencies, 0.95),
+                "max": latencies.last().copied(),
+            },
+            "usage": {
+                "responses_with_tokens": usage_count,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "responses_with_cost": cost_count,
+                "cost_usd": if cost_count > 0 { Some(cost_usd) } else { None },
+            },
+        },
         "interpretation": {
             "system_under_test": "full pipeline including deterministic prompt-injection guardrail and policy simulation",
             "mock_provider_warning": "the built-in mock provider is deterministic but uncalibrated; mock metrics are regression evidence, not production accuracy claims",
@@ -584,6 +645,7 @@ async fn eval(
     config_path: Option<PathBuf>,
     min_verdict_accuracy: Option<f64>,
     min_injection_recall: Option<f64>,
+    request_delay_ms: u64,
 ) -> Result<()> {
     let pipeline = if let Some(path) = config_path {
         let runtime = config::load(&path)?;
@@ -613,10 +675,18 @@ async fn eval(
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string();
-        match pipeline.submit("eval", "generic", payload).await {
+        let started = std::time::Instant::now();
+        let submission = pipeline
+            .submit_eval_fixture("eval", "generic", payload)
+            .await;
+        let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if request_delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(request_delay_ms)).await;
+        }
+        match submission {
             Ok(outcome) => {
                 let cases = case_decisions(&pipeline, "eval", &outcome.case_ids);
-                let mut row = json!({"fixture": id, "accepted": true, "case_ids": outcome.case_ids, "cases": cases});
+                let mut row = json!({"fixture": id, "accepted": true, "latency_ms": latency_ms, "case_ids": outcome.case_ids, "cases": cases});
                 if let Some(expected) = labels.get(&id) {
                     row["expected"] = json!({
                         "verdict": expected.get("verdict").cloned().unwrap_or(Value::Null),
@@ -627,7 +697,7 @@ async fn eval(
                 rows.push(row);
             }
             Err(err) => {
-                rows.push(json!({"fixture": id, "accepted": false, "error": err.to_string()}))
+                rows.push(json!({"fixture": id, "accepted": false, "latency_ms": latency_ms, "error": err.to_string()}))
             }
         }
     }

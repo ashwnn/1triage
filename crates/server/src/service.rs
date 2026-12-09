@@ -5,7 +5,7 @@ use crate::auth::hash_api_key;
 use crate::pipeline::{IngestOutcome, Pipeline, PipelineError};
 use crate::store::{AlertRecord, CaseRecord, Store};
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -90,6 +90,45 @@ impl Pipeline for StandardPipeline {
         source: &str,
         payload: Value,
     ) -> Result<IngestOutcome, PipelineError> {
+        self.submit_inner(tenant_id, source, payload, Vec::new())
+            .await
+    }
+}
+
+impl StandardPipeline {
+    /// Submit an offline evaluation fixture whose `enrichment` snapshot is
+    /// treated as already-trusted enrichment evidence.
+    ///
+    /// This method is deliberately not used by the network ingestion path:
+    /// attacker-controlled SIEM payloads must never be able to mint trusted
+    /// facts. It exists so the labelled eval corpus can faithfully replay the
+    /// enrichment snapshot that informed its ground-truth labels.
+    pub async fn submit_eval_fixture(
+        &self,
+        tenant_id: &str,
+        source: &str,
+        payload: Value,
+    ) -> Result<IngestOutcome, PipelineError> {
+        let trusted = eval_fixture_facts(&payload);
+        let mut alert_payload = payload;
+        if let Some(object) = alert_payload.as_object_mut() {
+            // The corpus-level enrichment snapshot is ground-truth provenance,
+            // not part of the original SIEM alert. Replay it only through the
+            // typed-facts path so the model cannot confuse it with attacker-
+            // controlled alert content or consume duplicate context tokens.
+            object.remove("enrichment");
+        }
+        self.submit_inner(tenant_id, source, alert_payload, trusted)
+            .await
+    }
+
+    async fn submit_inner(
+        &self,
+        tenant_id: &str,
+        source: &str,
+        payload: Value,
+        trusted_facts: Vec<Fact>,
+    ) -> Result<IngestOutcome, PipelineError> {
         let received_at = Utc::now();
         let alerts = normalize_source(tenant_id, source, payload.clone(), received_at)
             .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
@@ -128,8 +167,14 @@ impl Pipeline for StandardPipeline {
 
             let case_id = existing_or_new_case_id(&self.store, tenant_id, &fingerprint)?;
             if !duplicate || !case_ids.contains(&case_id) {
-                self.process_case(tenant_id, &case_id, &fingerprint, vec![alert])
-                    .await?;
+                self.process_case(
+                    tenant_id,
+                    &case_id,
+                    &fingerprint,
+                    vec![alert],
+                    trusted_facts.clone(),
+                )
+                .await?;
             }
             if !case_ids.contains(&case_id) {
                 case_ids.push(case_id);
@@ -241,6 +286,32 @@ impl Enricher for LocalHeuristicEnricher {
     }
 }
 
+fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
+    if payload.get("schema").and_then(Value::as_str) != Some("1triage.eval-alert/v1") {
+        return Vec::new();
+    }
+    payload
+        .get("enrichment")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let source = entry.get("source").and_then(Value::as_str)?;
+            let entity = entry.get("entity").and_then(Value::as_str)?;
+            let key = entry.get("key").and_then(Value::as_str)?;
+            let value = entry.get("value").cloned().unwrap_or(Value::Null);
+            let mut fact = Fact::new(source, entity, key, value);
+            fact.confidence = entry.get("confidence").and_then(Value::as_f64);
+            if let Some(observed_at) = entry.get("observed_at").and_then(Value::as_str) {
+                if let Ok(parsed) = DateTime::parse_from_rfc3339(observed_at) {
+                    fact.observed_at = parsed.with_timezone(&Utc);
+                }
+            }
+            fact.validate().ok().map(|_| fact)
+        })
+        .collect()
+}
+
 impl StandardPipeline {
     async fn process_case(
         &self,
@@ -248,6 +319,7 @@ impl StandardPipeline {
         case_id: &str,
         fingerprint: &str,
         alerts: Vec<triage_core::Alert>,
+        trusted_facts: Vec<Fact>,
     ) -> Result<(), PipelineError> {
         let injection_assessment = assess_prompt_injection(&alerts);
         let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
@@ -271,6 +343,7 @@ impl StandardPipeline {
             0.80
         });
         facts.push(guard_fact);
+        facts.extend(trusted_facts);
         for alert in &alerts {
             let report = engine
                 .enrich_alert(alert, &EnrichmentOptions::default())

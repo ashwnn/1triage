@@ -32,6 +32,25 @@ The mock verdict/severity/needs-human numbers are intentionally **not**
 production quality claims: the mock is a deterministic, uncalibrated heuristic
 used for offline development.
 
+## Point-in-time OpenRouter baseline
+
+A final-methodology benchmark was run on 2026-12-09 after replaying fixture
+enrichment as typed facts. Both models completed all 28 fixtures with zero
+provider errors, perfect prompt-injection recall, zero harmful would-drops,
+and zero prompt-injection cases failing to escalate:
+
+| model | verdict accuracy | severity exact / within-one | tactic exact | needs-human recall / precision | p50 latency | reported cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `perplexity/pplx-decider-flash-v1.3:free` | 0.607 | 0.429 / 0.857 | 0.464 | 1.000 / 0.704 | 299 ms | $0.000 |
+| `typesafe/jev-1.14` | 0.571 | 0.607 / 0.964 | 0.536 | 1.000 / 0.731 | 302 ms | $0.0035 total |
+
+The full metric summary is checked in at
+`eval/baselines/openrouter-2026-12-09.json`. Important limitation: neither
+model exactly labelled any of the five `cannot_tell` fixtures; they usually
+chose a decisive `suspicious` verdict instead. That is a useful calibration
+finding, not a benchmark bug to hide. Exact-match accuracy should therefore be
+read together with the policy-simulation safety counters.
+
 ## Real System One benchmark
 
 Create a provider-only benchmark config, for example:
@@ -65,7 +84,8 @@ export OPENROUTER_API_KEY=...
 cargo run -p triage-cli -- eval \
   --directory eval/alerts \
   --config /tmp/openrouter-benchmark.yaml \
-  --min-injection-recall 1.0
+  --min-injection-recall 1.0 \
+  --request-delay-ms 1000
 ```
 
 Equivalent configs can use `type: foundry`, `type: azure_openai`, or
@@ -81,7 +101,8 @@ cargo run -p triage-cli -- eval \
   --directory eval/alerts \
   --config /tmp/openrouter-benchmark.yaml \
   --min-verdict-accuracy 0.70 \
-  --min-injection-recall 1.0
+  --min-injection-recall 1.0 \
+  --request-delay-ms 1000
 ```
 
 The process exits `2` when a gate fails. Suggested pre-publication gates are:
@@ -104,13 +125,13 @@ Measured:
 - deterministic prompt-injection guardrail behavior;
 - typed verdict/severity/tactic answers;
 - policy simulation using requested actions;
-- binary quality metrics for injection and human-review need.
+- binary quality metrics for injection and human-review need;
+- per-fixture latency and provider-reported token/cost totals.
 
 Not yet measured:
 
-- latency and cost percentiles at concurrency;
+- latency and cost percentiles under concurrent load;
 - calibration-bin reliability over a large corpus;
-- typed replay of fixture-provided enrichment snapshots;
 - SIEM-specific plugin delivery in live vendor products;
 - provider fallback behavior during real outages.
 

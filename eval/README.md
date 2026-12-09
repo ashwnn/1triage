@@ -130,11 +130,20 @@ per-fixture outcomes plus a `1triage.benchmark/v1` summary:
 cargo run -p triage-cli -- eval --directory eval/alerts
 
 # Measure a real System One provider configured in YAML.
-cargo run -p triage-cli -- eval   --directory eval/alerts   --config /path/to/benchmark-provider.yaml
+cargo run -p triage-cli -- eval \
+  --directory eval/alerts \
+  --config /path/to/benchmark-provider.yaml
 
 # Quality gates suitable for CI or a pre-release checklist.
-cargo run -p triage-cli -- eval   --directory eval/alerts   --config /path/to/benchmark-provider.yaml   --min-verdict-accuracy 0.70   --min-injection-recall 1.0
+cargo run -p triage-cli -- eval \
+  --directory eval/alerts \
+  --config /path/to/benchmark-provider.yaml \
+  --min-verdict-accuracy 0.70 \
+  --min-injection-recall 1.0 \
+  --request-delay-ms 1000
 ```
+
+Use `--request-delay-ms` with rate-limited hosted providers.
 
 The benchmark reports:
 
@@ -147,7 +156,8 @@ The benchmark reports:
 - requested-policy-action distribution;
 - harmful would-drop count;
 - prompt-injection alerts that failed to escalate;
-- overconfident decisive answers on `cannot_tell` fixtures.
+- overconfident decisive answers on `cannot_tell` fixtures;
+- per-fixture latency plus provider-reported input/output token and cost totals.
 
 The result schema is `1triage.eval-result/v2`. Raw per-fixture case ids are
 local/in-memory and useful only for debugging that run.
@@ -161,10 +171,9 @@ local/in-memory and useful only for debugging that run.
   compare the model probability recorded in decision diagnostics with the
   effective floored probability.
 - Some labels deliberately depend on organisational context represented in the
-  fixture's `enrichment` snapshot. Today the eval harness submits the fixture
-  as alert evidence; embedded enrichment is visible in the raw evidence but is
-  not yet replayed as typed enrichment facts. Treat the corpus as a small,
-  conservative benchmark rather than a complete production simulation.
+  fixture's `enrichment` snapshot. The eval harness replays those entries as
+  trusted typed facts and strips them from the untrusted alert payload; normal
+  network ingestion never trusts embedded fixture enrichment.
 - 28 fixtures are enough for smoke benchmarking and regression detection, not
   for tight calibration intervals. `spike-plan.md` describes expansion toward
   ~200 alerts before making production threshold claims.
