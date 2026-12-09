@@ -86,6 +86,8 @@ cargo run -p triage-cli -- score \
 cargo run -p triage-cli -- eval --directory eval/alerts
 ```
 
+`eval` emits verdict, severity, attack-tactic, prompt-injection, needs-human, and policy-simulation metrics against the labelled synthetic corpus. See [docs/benchmarks.md](docs/benchmarks.md) before making quality claims.
+
 For a complete local server flow with mock decision/webhook services, follow [docs/quickstart.md](docs/quickstart.md).
 
 ## Configuration

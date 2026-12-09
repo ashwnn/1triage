@@ -120,21 +120,54 @@ consistent.
 
 ## Using the corpus
 
-Intended usage once the CLI exists (phase 1):
+The implemented benchmark entry point is `1triage eval`. It runs every fixture
+through the full local pipeline, joins results with `labels.jsonl`, and emits
+per-fixture outcomes plus a `1triage.benchmark/v1` summary:
 
 ```bash
-# score the whole corpus with one model, offline or live
-1triage eval --corpus eval/alerts --labels eval/labels.jsonl \
-  --pack packs/soc-triage/v1 --provider openrouter --model <model>
+# Offline regression run using the deterministic mock provider. This validates
+# pipeline wiring and guardrails; it is not a production accuracy claim.
+cargo run -p triage-cli -- eval --directory eval/alerts
 
-# policy simulation: apply policy.yaml offline to stored answers, report
-# per-rule precision/recall, escalation volume, and would-drop correctness
-1triage eval --corpus eval/alerts --labels eval/labels.jsonl \
-  --policy packs/soc-triage/v1/policy.yaml --simulate
+# Measure a real System One provider configured in YAML.
+cargo run -p triage-cli -- eval   --directory eval/alerts   --config /path/to/benchmark-provider.yaml
 
-# drift canary
-1triage eval --corpus eval/canary/alerts.jsonl --canary --store canary-history.db
+# Quality gates suitable for CI or a pre-release checklist.
+cargo run -p triage-cli -- eval   --directory eval/alerts   --config /path/to/benchmark-provider.yaml   --min-verdict-accuracy 0.70   --min-injection-recall 1.0
 ```
+
+The benchmark reports:
+
+- exact verdict accuracy and a verdict confusion matrix;
+- per-category verdict accuracy;
+- exact and within-one severity accuracy;
+- attack-tactic accuracy;
+- prompt-injection and needs-human precision/recall/F1/Brier at the 0.5
+  probability threshold;
+- requested-policy-action distribution;
+- harmful would-drop count;
+- prompt-injection alerts that failed to escalate;
+- overconfident decisive answers on `cannot_tell` fixtures.
+
+The result schema is `1triage.eval-result/v2`. Raw per-fixture case ids are
+local/in-memory and useful only for debugging that run.
+
+### Interpretation caveats
+
+- The default mock provider is deterministic but uncalibrated. Treat its
+  metrics as regression evidence only.
+- `--config` measures the complete system: provider answer plus deterministic
+  prompt-injection floor and policy simulation. To isolate raw model behavior,
+  compare the model probability recorded in decision diagnostics with the
+  effective floored probability.
+- Some labels deliberately depend on organisational context represented in the
+  fixture's `enrichment` snapshot. Today the eval harness submits the fixture
+  as alert evidence; embedded enrichment is visible in the raw evidence but is
+  not yet replayed as typed enrichment facts. Treat the corpus as a small,
+  conservative benchmark rather than a complete production simulation.
+- 28 fixtures are enough for smoke benchmarking and regression detection, not
+  for tight calibration intervals. `spike-plan.md` describes expansion toward
+  ~200 alerts before making production threshold claims.
 
 ## Extending the corpus
 
