@@ -118,11 +118,23 @@ and only three tactics appear (benign, credential_access, initial_access).
 Windows are raw log telemetry — no enrichment or organisational context
 exists, which is itself a finding about benchmark realism.
 
-**Leakage note:** the ORACLE `_meta.source` names correlate almost perfectly
-with labels (`range-windows-normal` is 100% benign, `range-windows-ssh-e3b` is
-100% credential_access). The converter deliberately emits a neutral constant
-`rule_id` and keeps the source only in label extras (which never reach the
-model). Do not "improve" the fixtures by re-adding it.
+**Leakage note:** ORACLE metadata is a perfect proxy for ground truth in two
+independent ways, and the converter deliberately neutralises both:
+
+1. `_meta.source` names correlate almost perfectly with labels
+   (`range-windows-normal` is 100% benign, `range-windows-ssh-e3b` is 100%
+   credential_access) — fixtures emit a neutral constant `rule_id`.
+2. `oracle_id` strings embed the scenario segment name itself
+   (`b15-ssh_bruteforce-…` → credential_access, `…web_sqli…` →
+   initial_access, `…backup_job…` → benign). The fixture summary is therefore
+   a generic constant; oracle ids live only in label extras, which never
+   reach the model.
+
+Do not "improve" the fixtures by re-adding either field to model-visible
+input — doing so invalidates the benchmark: the model could score near-perfect
+accuracy by reading metadata instead of logs. The 1triage harness additionally
+skips any `.json` file without the `1triage.eval-alert/v1` schema marker, so
+`CONVERSION_REPORT.json` never consumes a provider call.
 
 ### mfaks windows (`fetch.py mfaks`)
 

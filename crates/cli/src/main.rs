@@ -670,6 +670,24 @@ async fn eval(
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
     {
         let payload: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        // Directories may contain non-fixture JSON (for example the
+        // CONVERSION_REPORT.json written next to converted external
+        // benchmarks). Anything without the eval-alert schema marker is not
+        // a fixture: scoring it would waste provider calls and pollute the
+        // results, so record the skip instead of submitting it.
+        if payload.get("schema").and_then(Value::as_str) != Some("1triage.eval-alert/v1") {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "unknown".into());
+            rows.push(json!({
+                "fixture": name,
+                "accepted": false,
+                "skipped_non_fixture": true,
+                "error": "not a 1triage.eval-alert/v1 fixture",
+            }));
+            continue;
+        }
         let id = payload
             .get("id")
             .and_then(Value::as_str)

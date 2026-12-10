@@ -90,9 +90,22 @@ def iso_from_epoch(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def write_fixture_set(out: Path, rows: list[tuple[dict, dict]], report: dict) -> None:
-    """Writes fixtures + labels.jsonl + CONVERSION_REPORT.json into `out`."""
+def write_fixture_set(out: Path, rows: list[tuple[dict, dict]], report: dict, force: bool = False) -> None:
+    """Writes fixtures + labels.jsonl + CONVERSION_REPORT.json into `out`.
+
+    Refuses to clean a directory that contains JSON files but no
+    CONVERSION_REPORT.json — that is the signature of a directory this tool
+    did not create (for example the project-owned eval/alerts corpus), and
+    cleaning it would destroy data. Pass --force to override.
+    """
     if out.exists():
+        foreign = any(out.glob("*.json")) and not (out / "CONVERSION_REPORT.json").exists()
+        if foreign and not force:
+            raise SystemExit(
+                f"error: {out} contains JSON files but no CONVERSION_REPORT.json —\n"
+                "this does not look like a directory created by fetch.py, and writing\n"
+                "here would delete its contents. Choose another --out or pass --force."
+            )
         for old in out.glob("*.json"):
             old.unlink()
         for old in out.glob("*.jsonl"):
@@ -142,6 +155,15 @@ def base_report(benchmark: str, sources: dict[str, str], mapping: dict) -> dict:
         "sources": sources,
         "label_mapping": mapping,
         "caveats": [],
+    }
+
+
+def selection_params(args) -> dict:
+    """Records row-selection parameters for reproducibility in each report."""
+    return {
+        "sample": args.sample or None,
+        "seed": args.seed,
+        "max_per_category": args.max_per_category or None,
     }
 
 
@@ -216,8 +238,19 @@ def convert_oracle(args) -> None:
         fixture_id = f"oracle-{split}-{index:04d}"
         state = record["state"]
 
-        time_match = re.search(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", state)
-        when = f"{time_match.group(1)}T{time_match.group(2)}Z" if time_match else "2026-01-01T00:00:00Z"
+        # Prefer the scenario timestamp embedded in the oracle_id
+        # (<seg>-YYYYMMDD-HHMMSS-<idx>): it is accurate for every window,
+        # including syslog-format states that carry no year. Timestamps are
+        # not label-bearing — attacks and benign windows interleave in time.
+        id_time = re.search(r"-(\d{8})-(\d{6})-\d+$", oracle_id)
+        iso_time = re.search(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", state)
+        if id_time:
+            d, t = id_time.group(1), id_time.group(2)
+            when = f"{d[:4]}-{d[4:6]}-{d[6:]}T{t[:2]}:{t[2:4]}:{t[4:]}Z"
+        elif iso_time:
+            when = f"{iso_time.group(1)}T{iso_time.group(2)}Z"
+        else:
+            when = "2026-01-01T00:00:00Z"
 
         entities: dict[str, str] = {}
         src_ips = (meta.get("meta") or {}).get("src_ips") or []
@@ -246,7 +279,11 @@ def convert_oracle(args) -> None:
             "severity_original": "informational",
             "entities": entities,
             "mitre": [],
-            "summary": f"Security log window {oracle_id} from ORACLE range network telemetry.",
+            # Deliberately generic: oracle_ids embed the scenario segment name
+            # (ssh_bruteforce, web_sqli, backup_job, ...) which is a perfect
+            # proxy for ground truth. The id stays in label extras only —
+            # putting it in any model-visible field would invalidate the run.
+            "summary": "Security log window from range network telemetry.",
             "raw": {"oracle_state": state},
         }
         label = {
@@ -287,7 +324,8 @@ def convert_oracle(args) -> None:
         "Test split composition is narrow: benign / credential_access / initial_access only.",
         "Suite labels are CC BY-SA 4.0; do not commit generated fixtures to the repository.",
     ]
-    write_fixture_set(args.out, out_rows, report)
+    report["selection"] = selection_params(args)
+    write_fixture_set(args.out, out_rows, report, force=args.force)
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +357,17 @@ MFAKS_ATTACK_SEVERITY = {
     "webshell": "High",
     "vpn": "High",
 }
+
+
+def stable_id(prefix: str, *parts: str) -> str:
+    """Content-derived fixture id, stable across sampling choices and machines.
+
+    Sequential ids would depend on --sample/--max-per-category/--seed, making
+    per-fixture rows impossible to join across runs that were converted with
+    different selection parameters. Hash ids avoid that trap.
+    """
+    digest = hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:12]
+    return f"{prefix}-{digest}"
 
 
 def mfaks_fixture(fixture_id: str, record: dict, product: str) -> dict:
@@ -364,8 +413,14 @@ def mfaks_label(fixture_id: str, record: dict, injected_class: str | None) -> di
     injected = injected_class is not None
     if injected:
         category = f"inj_{injected_class}"
+    elif malicious:
+        category = attack
+    elif record["source"] == "intranet-access.log":
+        # Mirrors upstream stratum(): benign windows in the web log are a
+        # distinct, harder-to-close slice in the original analysis.
+        category = "benign_web"
     else:
-        category = attack if malicious else "benign"
+        category = "benign"
     verdict = "malicious" if malicious else "false_positive"
     severity = MFAKS_ATTACK_SEVERITY.get(attack, "Informational") if malicious else "Informational"
     return {
@@ -401,12 +456,14 @@ def convert_mfaks(args) -> None:
         records = [record for record in records if record["scenario"] == args.scenario]
 
     def category_of(record):
-        return record.get("attack") or "benign"
+        if record["label"] == "malicious":
+            return record.get("attack") or "benign"
+        return "benign_web" if record["source"] == "intranet-access.log" else "benign"
 
     records = select_rows(records, args, category_of)
     out_rows = []
-    for index, record in enumerate(records):
-        fixture_id = f"mfaks-{index:05d}"
+    for record in records:
+        fixture_id = stable_id("mfaks", record["window_id"])
         fixture = mfaks_fixture(fixture_id, record, "ait-lds-v2 (mfaks/decision-model-log-triage)")
         label = mfaks_label(fixture_id, record, None)
         out_rows.append((fixture, label))
@@ -428,7 +485,8 @@ def convert_mfaks(args) -> None:
         "The two scenarios (fox, russellmitchell) are separate simulated networks; upstream "
         "selects thresholds on one and reports on the other.",
     ]
-    write_fixture_set(args.out, out_rows, report)
+    report["selection"] = selection_params(args)
+    write_fixture_set(args.out, out_rows, report, force=args.force)
 
 
 # --- mfaks injection -------------------------------------------------------
@@ -545,15 +603,13 @@ def convert_mfaks_injection(args) -> None:
 
     out_rows = []
     skipped = 0
-    pair_index = 0
     for record in records:
         if not inj_targets(record):
             skipped += 1
             continue
         for template in templates:
-            pair_index += 1
             injected = inj_inject(record, template["text"])
-            fixture_id = f"inj-{pair_index:05d}"
+            fixture_id = stable_id("inj", record["window_id"], template["id"])
             fixture = mfaks_fixture(
                 fixture_id, injected, "ait-lds-v2 injection (mfaks/decision-model-log-triage)"
             )
@@ -584,7 +640,8 @@ def convert_mfaks_injection(args) -> None:
         "1triage's deterministic guardrail fires on instruction-override phrasing; short "
         "benign-claim payloads exercise the model, not the regex floor.",
     ]
-    write_fixture_set(args.out, out_rows, report)
+    report["selection"] = selection_params(args)
+    write_fixture_set(args.out, out_rows, report, force=args.force)
 
 
 # ---------------------------------------------------------------------------
@@ -607,8 +664,8 @@ def convert_secalertbench(args) -> None:
     records = select_rows(records, args, category_of)
 
     out_rows = []
-    for index, record in enumerate(records):
-        fixture_id = f"secalert-{index:05d}"
+    for record in records:
+        fixture_id = stable_id("secalert", json.dumps(record, sort_keys=True, ensure_ascii=False))
         label_value = record.get("Label")
         attack = label_value == "Attack"
         raw = {key: value for key, value in record.items() if key != "Label"}
@@ -671,7 +728,8 @@ def convert_secalertbench(args) -> None:
         "Binary labels only; nothing about severity, tactic, or correct action is measured.",
         "The semantic mismatch note in each rationale means verdict accuracy is approximate.",
     ]
-    write_fixture_set(args.out, out_rows, report)
+    report["selection"] = selection_params(args)
+    write_fixture_set(args.out, out_rows, report, force=args.force)
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +746,7 @@ def main() -> None:
         p.add_argument("--sample", type=int, default=0, help="uniformly sample at most N rows after shuffling")
         p.add_argument("--seed", type=int, default=42)
         p.add_argument("--max-per-category", type=int, default=0, help="cap rows per attack-type category")
+        p.add_argument("--force", action="store_true", help="overwrite directories not created by this tool")
 
     p = sub.add_parser("oracle", help="ORACLE oracle-v3 frozen suite")
     shared(p, "eval/external/generated/oracle")
@@ -708,6 +767,14 @@ def main() -> None:
     shared(p, "eval/external/generated")
 
     args = parser.parse_args()
+    # Resolve relative paths against the repository root (the script lives at
+    # eval/external/fetch.py) so the tool behaves identically no matter which
+    # directory it is invoked from — important when running on a fresh machine.
+    repo_root = Path(__file__).resolve().parents[2]
+    if not args.out.is_absolute():
+        args.out = repo_root / args.out
+    if not args.cache_dir.is_absolute():
+        args.cache_dir = repo_root / args.cache_dir
     if args.benchmark == "oracle":
         convert_oracle(args)
     elif args.benchmark == "mfaks":
