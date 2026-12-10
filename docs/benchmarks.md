@@ -116,6 +116,37 @@ The 28-fixture corpus is intentionally small. Do not use it to make narrow
 statistical claims or tune production drop thresholds. Expand it as described
 in `eval/spike-plan.md` before making those claims.
 
+## External benchmark corpora
+
+`eval/external/fetch.py` downloads published third-party benchmarks and
+converts them into the same fixture format, so this exact harness runs them
+unchanged:
+
+- **ORACLE oracle-v3** — 439 frozen test log windows with typed
+  tactic/urgency/severity/action labels;
+- **mfaks decision-model-log-triage** — 3,036 AIT-LDS log windows across two
+  simulated networks, plus 1,515 prompt-injection variants planted into
+  attacker-controlled fields;
+- **SecAlertBench** — 8,322 real production SOC alerts with binary
+  Attack/Non-Attack labels.
+
+```bash
+python3 eval/external/fetch.py oracle --split test
+cargo run -p triage-cli --release -- eval \
+  --directory eval/external/generated/oracle \
+  --config /path/to/openrouter-benchmark.yaml \
+  --request-delay-ms 1000
+```
+
+Generated fixtures are gitignored: several of these datasets are
+non-commercial-licensed or unlicensed, so nothing upstream may be committed.
+Label mappings are approximate in documented ways (ORACLE has no verdict
+question at all) — read `eval/external/README.md` and the per-run
+`CONVERSION_REPORT.json` before comparing numbers across corpora. External
+results measure judgement on context-free log windows; they complement rather
+than replace the project-owned corpus, which is the only one exercising
+enrichment-aware labels.
+
 ## What the benchmark does and does not measure
 
 Measured:

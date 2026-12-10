@@ -12,3 +12,6 @@
 
 __pycache__/
 *.pyc
+
+# external benchmark downloads and converted fixtures (data licences prohibit redistribution)
+/eval/external/generated/
