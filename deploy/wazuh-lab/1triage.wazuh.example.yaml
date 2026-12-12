@@ -1,0 +1,97 @@
+# Example 1triage configuration for a real Wazuh manager deployment.
+#
+# Shadow mode first: decisions and policy outcomes are recorded for every
+# Wazuh alert, nothing is dropped, and nothing is acted on. Promote only after
+# the shadow evaluation in docs/shadow-evaluation.md.
+#
+# Every value written as ${NAME} is read from the environment at startup
+# (`${NAME:-default}` supplies a default). Put the secrets in a root-only
+# EnvironmentFile, a container secret, or your secret manager; never in this
+# file. NOTE: an unset secret variable expands to an empty string and the
+# corresponding API key is silently not created (requests then fail with 401);
+# check `journalctl -u 1triage` / container logs after the first start.
+#
+# Only keys that `1triage serve --config` implements today are used here; see
+# docs/configuration.md for the full target schema.
+version: 1
+mode: shadow                      # shadow | enforce
+
+tenancy:
+  default_tenant: "${TRIAGE_TENANT:-soc}"
+
+server:
+  # 1triage speaks plain HTTP. Bind to loopback (or a private interface) and
+  # terminate TLS in a reverse proxy (nginx, Caddy, HAProxy, ingress) that the
+  # Wazuh manager reaches over HTTPS.
+  bind: "${TRIAGE_BIND:-127.0.0.1:8080}"
+  public_base_url: "${TRIAGE_PUBLIC_BASE_URL}"    # e.g. https://1triage.example.com
+
+storage:
+  sqlite:
+    path: "${TRIAGE_DB:-/var/lib/1triage/1triage.db}"
+
+auth:
+  admin:
+    # Break-glass operator key (implies every scope). Not for Wazuh, not for
+    # agents. Format used by the bootstrap helpers: itg_ + 48 lowercase hex.
+    token: "${TRIAGE_ADMIN_API_KEY}"              # secret-ref
+  ingest:
+    sources:
+      wazuh:
+        type: bearer
+        tenant_id: "${TRIAGE_TENANT:-soc}"
+        # The Wazuh manager sends this as `Authorization: Bearer ...` via the
+        # custom-1triage <api_key>. Ingest-scope only. Rotate by adding a new
+        # key, updating ossec.conf, restarting the manager, then revoking.
+        token: "${TRIAGE_WAZUH_INGEST_API_KEY}"   # secret-ref
+  mcp:
+    api_keys:
+      # Optional read-only key for dashboards/analysts reading GET /v1/cases.
+      - name: soc-readonly
+        tenant_id: "${TRIAGE_TENANT:-soc}"
+        value: "${TRIAGE_READONLY_API_KEY}"       # secret-ref; omit the entry if unused
+        scopes: [read, case:read]
+
+providers:
+  adapters:
+    # Pick ONE real decision provider and set routing.default to it. The
+    # adapters below are examples; disabled entries are ignored.
+    openrouter:
+      type: openrouter
+      enabled: false
+      model: "${TRIAGE_OPENROUTER_MODEL:-openai/gpt-4o-mini}"
+      api_key: "${OPENROUTER_API_KEY}"            # secret-ref
+      timeout: "8s"
+    local-model:
+      type: local
+      enabled: false
+      endpoint: "${TRIAGE_LOCAL_DECISION_URL:-http://127.0.0.1:9910/decide}"
+      model: "${TRIAGE_LOCAL_MODEL:-local-model}"
+      auth:
+        type: bearer
+        token: "${TRIAGE_LOCAL_DECISION_TOKEN}"   # secret-ref
+      timeout: "8s"
+      calibrated: false
+    # Deterministic keyword heuristics compiled into the binary. Useful to
+    # validate the Wazuh -> 1triage plumbing before a model is approved; its
+    # outputs say nothing about decision quality.
+    mock:
+      type: mock
+      enabled: true
+      model: "mock-wazuh-plumbing"
+  routing:
+    default: mock
+    fallback_chain: []
+
+# No `policy:` section: the packaged soc-triage/v1 policy is used and the
+# top-level `mode: shadow` keeps it in shadow.
+#
+# Sinks: leave escalation sinks out (or point them at a non-production
+# receiver) during shadow evaluation. See "Known issues" in docs/wazuh.md:
+# at the time of writing, shadow-mode annotate records are queued for the sink
+# named by the policy rule that matched.
+sinks: {}
+
+outbox:
+  worker_count: 1
+  poll_interval: "500ms"

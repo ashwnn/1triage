@@ -1,0 +1,44 @@
+# Local Wazuh manager lab for validating the custom-1triage integration.
+#
+# INTEGRATION-TEST LAB ONLY. One official Wazuh manager container
+# (analysisd + logcollector + integratord); no indexer, dashboard, agents, or
+# published ports. Alerts are generated from scripted synthetic log lines
+# (see generate_events.py) and forwarded to a 1triage instance running on the
+# Docker host via host.docker.internal. See README.md in this directory.
+name: 1triage-wazuh-lab
+
+services:
+  wazuh-manager:
+    image: wazuh/wazuh-manager:${WAZUH_VERSION:-4.14.11}
+    hostname: wazuh-lab-manager
+    container_name: 1triage-wazuh-lab-manager
+    # No `ports:` on purpose: the lab needs only outbound traffic from the
+    # manager to 1triage on the host. Nothing is exposed on the host network.
+    extra_hosts:
+      # Docker Desktop resolves host.docker.internal already; this line makes
+      # the same compose file work on Linux Docker Engine as well.
+      - "host.docker.internal:host-gateway"
+    environment:
+      # The image's filebeat init expects indexer settings. The lab has no
+      # indexer; these placeholders keep the init scripts quiet and are not
+      # credentials for anything.
+      - INDEXER_URL=https://127.0.0.1:9200
+      - INDEXER_USERNAME=lab-unused
+      - INDEXER_PASSWORD=lab-unused
+      - FILEBEAT_SSL_VERIFICATION_MODE=none
+    ulimits:
+      # Same limits as the upstream wazuh-docker single-node compose file;
+      # analysisd asks for ~458k descriptors and logs an error with less.
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 655360
+        hard: 655360
+    volumes:
+      # Read-only lab inputs: the repo's Wazuh plugin (installed with its own
+      # install.sh), the lab ossec.conf fragment, and the event generator.
+      - ../../plugins/wazuh:/lab/plugin:ro
+      - ./config:/lab/config:ro
+      - ./generate_events.py:/lab/generate_events.py:ro
+      - ./scripts:/lab/scripts:ro
