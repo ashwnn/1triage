@@ -1,0 +1,2 @@
+# Keep exported Wazuh alert JSON byte-identical to alerts.json in every checkout.
+* text=auto eol=lf

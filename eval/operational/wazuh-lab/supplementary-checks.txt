@@ -1,0 +1,31 @@
+# Supplementary checks against the same lab, immediately after the main run.
+# Integration testing with synthetic data: Wazuh 4.14.11 manager container,
+# 1triage shadow mode + mock provider. Tokens are never printed.
+
+## 1. Re-delivery of an already-ingested alert (1797116083.293364)
+store before: alerts=111 cases=40   (110 run alerts + 1 rule-502 'Wazuh server started' alert from manager start-up)
+$ sudo -u wazuh /var/ossec/integrations/custom-1triage /tmp/redeliver.alert <ingest token> http://host.docker.internal:18080 debug
+custom-1triage: delivered alert 1797116083.293364 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+exit=0
+$ curl -X POST http://127.0.0.1:18080/v1/ingest/wazuh --data-binary @redeliver.alert   # raw alert JSON, no plugin envelope
+{"accepted":true,"alert_ids":["1797116083.293364"],"case_ids":["c_cc8c35e7cf27414a999837c8dde1a910"],"duplicate":true,"source":"wazuh","tenant_id":"wazuh-lab"}
+store after: alerts=111 cases=40
+
+## 2. Wrong ingest token
+$ sudo -u wazuh /var/ossec/integrations/custom-1triage /tmp/redeliver.alert <wrong token> http://host.docker.internal:18080 debug /tmp/o.json   # o.json = {"allow_insecure_http": true}
+custom-1triage: debug: 2 attempt(s), timeout 8.0s each; token deliberately suppressed
+custom-1triage: delivery to http://host.docker.internal:18080/v1/ingest/wazuh failed: HTTP 401
+exit=4
+
+## 3. 1triage unavailable while Wazuh raises an alert
+(1triage process stopped; one 'user NOT in sudoers' line appended to /var/log/1triage-lab/auth.log)
+ossec.log (wazuh-integratord, poll lines omitted):
+2026/12/12 22:55:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:55:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116158-105206095.alert was written.
+2026/12/12 22:55:59 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: debug: 2 attempt(s), timeout 8.0s each; token deliberately suppressed
+2026/12/12 22:55:59 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivery to http://host.docker.internal:18080/v1/ingest/wazuh failed: URLError: [Errno 101] Network is unreachable
+2026/12/12 22:55:59 wazuh-integratord[2406] integrator.c:460 at OS_IntegratorD(): ERROR: Unable to run integration for custom-1triage -> integrations
+2026/12/12 22:55:59 wazuh-integratord[2406] integrator.c:461 at OS_IntegratorD(): ERROR: While running custom-1triage -> integrations. Output: custom-1triage: delivery to http://host.docker.internal:18080/v1/ingest/wazuh failed: URLError: [Errno 101] Network is unreachable
+2026/12/12 22:55:59 wazuh-integratord[2406] integrator.c:462 at OS_IntegratorD(): ERROR: Exit status was: 4
+integratord does not queue or retry failed integrations: this alert never reaches 1triage.
+It remains in alerts.json / archives and must be recovered by replay (docs/wazuh.md).

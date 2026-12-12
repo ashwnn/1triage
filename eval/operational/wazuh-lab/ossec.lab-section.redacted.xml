@@ -1,0 +1,33 @@
+<!-- BEGIN 1triage lab (configure_manager.sh) -->
+<!--
+  1triage Wazuh lab: log sources appended to the manager's ossec.conf by
+  configure_manager.sh. The generator (generate_events.py) appends synthetic
+  lines to these files; logcollector feeds them to analysisd exactly as it
+  would real sshd/sudo syslog and Apache/nginx combined access logs.
+-->
+<ossec_config>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/1triage-lab/auth.log</location>
+  </localfile>
+
+  <localfile>
+    <log_format>apache</log_format>
+    <location>/var/log/1triage-lab/access.log</location>
+  </localfile>
+</ossec_config>
+
+<ossec_config>
+<!-- Merge this block into the <ossec_config> section of ossec.conf. -->
+<integration>
+  <name>custom-1triage</name>
+  <hook_url>http://host.docker.internal:18080/v1/ingest/wazuh</hook_url>
+  <api_key>REDACTED</api_key>
+  <alert_format>json</alert_format>
+  <!-- Optional filters may further narrow which alerts invoke the script: -->
+  <level>3</level>
+  <!-- <rule_id>5710,5712</rule_id> -->
+  <!-- <group>authentication_failed</group> -->
+</integration>
+</ossec_config>
+<!-- END 1triage lab -->

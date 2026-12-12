@@ -1,0 +1,118 @@
+{
+  "alerts_by_rule": {
+    "31101 (level 5) Web server 400 error code.": 33,
+    "31103 (level 7) SQL injection attempt.": 3,
+    "31104 (level 6) Common web attack.": 2,
+    "31106 (level 6) A web attack returned code 200 (success).": 18,
+    "31151 (level 10) Multiple web server 400 error codes from same source ip.": 2,
+    "31166 (level 6) Shellshock attack attempt": 1,
+    "31516 (level 6) Suspicious URL access.": 2,
+    "40112 (level 12) Multiple authentication failures followed by a success.": 1,
+    "5402 (level 3) Successful sudo to ROOT executed.": 7,
+    "5403 (level 4) First time user executed sudo.": 1,
+    "5404 (level 10) Three failed attempts to run sudo": 1,
+    "5405 (level 5) Unauthorized user attempted to use sudo.": 3,
+    "5710 (level 5) sshd: Attempt to login using a non-existent user": 15,
+    "5712 (level 10) sshd: brute force trying to get access to the system. Non existent user.": 1,
+    "5715 (level 3) sshd: authentication success.": 9,
+    "5760 (level 5) sshd: authentication failed.": 10,
+    "5763 (level 10) sshd: brute force trying to get access to the system. Authentication failed.": 1
+  },
+  "alerts_by_scenario": {
+    "ssh_bruteforce_invalid_users": 16,
+    "ssh_bruteforce_root": 10,
+    "ssh_login_after_bruteforce": 1,
+    "ssh_routine_logins": 8,
+    "ssh_user_typo": 2,
+    "sudo_admin_activity": 8,
+    "sudo_failed_password": 1,
+    "sudo_not_in_sudoers": 3,
+    "web_monitoring_404_burst": 16,
+    "web_path_traversal": 3,
+    "web_scanner_404_burst": 20,
+    "web_search_sql_words": 3,
+    "web_shellshock": 1,
+    "web_sqli": 6,
+    "web_xss": 4,
+    "web_xss_duplicates": 8
+  },
+  "alerts_per_case_histogram": {
+    "1": 27,
+    "12": 1,
+    "15": 1,
+    "17": 1,
+    "2": 3,
+    "3": 3,
+    "7": 1,
+    "8": 1,
+    "9": 1
+  },
+  "case_actions": {
+    "annotate": 39
+  },
+  "case_policies": {
+    "uncertain": 39
+  },
+  "case_requested_actions": {
+    "escalate": 39
+  },
+  "case_shadowed": {
+    "True": 39
+  },
+  "custom_1triage_http_statuses": {
+    "202": 110
+  },
+  "delivery_rows": 0,
+  "dispositions": {
+    "benign_positive": 35,
+    "false_positive": 3,
+    "true_positive": 72
+  },
+  "evidence_kind": "integration_test_synthetic_events",
+  "integratord": {
+    "alert_file_written": 110,
+    "command_ran_successfully": 110,
+    "sending_new_alert": 110
+  },
+  "outbox_rows": 111,
+  "requested_action_by_ground_truth": {
+    "benign_positive": {
+      "escalate": 8
+    },
+    "false_positive": {
+      "escalate": 2
+    },
+    "true_positive": {
+      "escalate": 29
+    }
+  },
+  "review_required": 73,
+  "scripted_events": 170,
+  "scripted_events_by_scenario": {
+    "ssh_bruteforce_invalid_users": 16,
+    "ssh_bruteforce_root": 10,
+    "ssh_login_after_bruteforce": 1,
+    "ssh_routine_logins": 8,
+    "ssh_user_typo": 2,
+    "sudo_admin_activity": 8,
+    "sudo_failed_password": 1,
+    "sudo_not_in_sudoers": 3,
+    "web_health_checks": 40,
+    "web_monitoring_404_burst": 16,
+    "web_normal_browsing": 20,
+    "web_path_traversal": 3,
+    "web_scanner_404_burst": 20,
+    "web_search_sql_words": 3,
+    "web_shellshock": 1,
+    "web_sqli": 6,
+    "web_xss": 4,
+    "web_xss_duplicates": 8
+  },
+  "scripted_events_without_alert": 60,
+  "triage_alerts_missing": [],
+  "triage_alerts_stored": 110,
+  "triage_cases": 39,
+  "triage_cases_listed_by_api": 39,
+  "wazuh_alerts_from_lab_logs": 110,
+  "wazuh_alerts_other_locations": {}
+}

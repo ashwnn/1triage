@@ -1,0 +1,443 @@
+# wazuh-integratord lines from /var/ossec/logs/ossec.log during the lab run
+# (integrator.debug=2; periodic 'jqueue_next()' poll lines omitted; tokens redacted)
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116083--1396369728.alert was written.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.293364 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116083--553320814.alert was written.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.293853 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116083--1766464900.alert was written.
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.294343 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:43 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:43 wazuh-integratord[2406] json-queue.c:162 at jqueue_parse_json(): DEBUG: Can't read from 'logs/alerts/alerts.json'. Trying again
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116084--2127494549.alert was written.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.294833 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116084-1434835430.alert was written.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.295323 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:44 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116084-792774238.alert was written.
+2026/12/12 22:54:45 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116083.295813 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:45 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086-247949902.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.296303 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--1616369590.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.296792 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--1567796305.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.297164 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--295145207.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.297693 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--1533305445.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.298182 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--1244401585.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.298727 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--230066512.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.299294 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086--1684075825.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.299867 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086-1615671222.alert was written.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.300414 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:46 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116086-32406717.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.300981 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--1295945790.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.301523 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--1435250086.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.302067 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--690565185.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.302610 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087-1909392954.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.303071 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087-2072195336.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.303618 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--397470197.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.304161 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--1143049578.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116085.304649 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--800769343.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.305192 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--1027011330.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.305738 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087-1547625182.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.306278 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087-580306580.alert was written.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.307610 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:47 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116087--2136987123.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.308155 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088--760388167.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.308698 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-1614412130.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.309243 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088--1053583102.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.309787 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-14127795.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.310331 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088--1197522094.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.310875 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-817768914.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.311419 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-372164023.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.311910 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-24590785.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.312402 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088-798427545.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.312894 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088--1228884735.alert was written.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.313441 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:48 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116088--1868127165.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.313933 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--1312957580.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.314425 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--208277580.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.314917 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--1622990128.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.315409 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089-1584756258.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116087.316671 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--558316543.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.317163 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--773539221.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.317655 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--997286882.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.318193 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089-1326544831.alert was written.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.318740 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:49 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116089--1973673849.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.319276 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090--1701767346.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.319926 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090--212573032.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.320467 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090--758533395.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.321025 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090--1867792273.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.321573 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090-203056714.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.322119 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090-236202308.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.322680 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116090--1475064029.alert was written.
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116089.323234 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:50 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116091-1111067898.alert was written.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.323779 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116091-919663465.alert was written.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.324392 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:51 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116091-1361377272.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.324987 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--1898454272.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.325569 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--1324580812.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.326158 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--1810612238.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.326752 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092-366062229.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.327346 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--1186095799.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.327940 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--2031451834.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.328534 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092-802267897.alert was written.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.329128 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:52 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116092--923237888.alert was written.
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.329722 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116093-512132983.alert was written.
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116091.330316 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:53 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094-1169174580.alert was written.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.330910 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094-1154413135.alert was written.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.331391 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094--921351636.alert was written.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.331860 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094--532204187.alert was written.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.332345 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094-697805351.alert was written.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.332835 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:54 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116094-2052253647.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.333312 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095--1723038063.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.333804 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-747370074.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.334297 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095--1012286032.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.334789 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-1727670681.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.335277 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095--1430548049.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.335768 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-1417680981.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.336264 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095--1207417948.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.336751 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095--453980930.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.337248 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-925044194.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.337745 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-1990101164.alert was written.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.338234 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:55 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116095-89891997.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.338727 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-616464569.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.339218 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096--737718112.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.339712 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-1113087505.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.340295 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-94715646.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.342446 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096--767627433.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.342938 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-602580981.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.343428 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-1048607618.alert was written.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.343870 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:56 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116096-1951088767.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116093.344357 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--1728528882.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.344844 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--199837828.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.345286 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--1098862918.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.345854 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--1251361360.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.346444 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--928541145.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.346886 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097-2058707787.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.347328 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097-792361419.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.347770 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097-1931676103.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.348212 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097-1231556856.alert was written.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.348654 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:57 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116097--2123209743.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.349096 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-1840384926.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.349538 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-537913152.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.349980 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-1893172907.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.350422 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-1265240625.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.350864 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-995595129.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.351306 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098-811027833.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.351748 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098--416258974.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.353329 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:161 at OS_IntegratorD(): DEBUG: Sending new alert.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:293 at OS_IntegratorD(): DEBUG: File /tmp/custom-1triage-1797116098--1520639825.alert was written.
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:451 at OS_IntegratorD(): DEBUG: custom-1triage: delivered alert 1797116095.353771 envelope to http://host.docker.internal:18080/v1/ingest/wazuh with HTTP 202
+2026/12/12 22:54:58 wazuh-integratord[2406] integrator.c:464 at OS_IntegratorD(): DEBUG: Command ran successfully.
