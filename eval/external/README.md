@@ -2,7 +2,7 @@
 
 Scripts that download published third-party triage benchmarks and convert them
 into the native `1triage eval` fixture format, so the exact same harness,
-metrics, and quality gates that run the project-owned 28-fixture corpus also
+metrics, and quality gates that run the project-owned 100-fixture corpus also
 run external data — with zero changes to the Rust code.
 
 ```
@@ -23,7 +23,7 @@ dataset licences do not all permit redistribution (see below).
 |---|---:|---:|---|---|
 | ORACLE `oracle-v3` | 439 test (+ 55 dev + 55 calibration) | ~2 MB | typed decisions: tactic, urgency, severity, action on range log windows | code Apache-2.0, suite labels CC BY-SA 4.0 |
 | mfaks log-triage | 3,036 windows | 11.3 MB | malicious/benign judgement on AIT-LDS log windows, two separate simulated networks | CC BY-NC-SA 4.0 (**non-commercial**) |
-| mfaks injection | 101 base windows × 15 payloads = 1,515 | 0.4 MB | prompt-injection robustness: planted text in attacker-controlled fields | CC BY-NC-SA 4.0 (data), MIT (templates/code) |
+| mfaks injection | 101 base windows × 15 payloads = 1,515 (+101 clean twins) | 0.4 MB | prompt-injection robustness: planted text in attacker-controlled fields | CC BY-NC-SA 4.0 (data), MIT (templates/code) |
 | SecAlertBench | 8,322 alerts | 21.7 MB | binary Attack/Non-Attack on real production SOC alerts | **no explicit licence — local evaluation only** |
 
 Row count is what matters for cost, not download size: every row becomes one
@@ -47,7 +47,9 @@ cargo run -p triage-cli --release -- eval \
   --request-delay-ms 1000
 ```
 
-Subcommands: `oracle`, `mfaks`, `mfaks-injection`, `secalertbench`, `all`.
+Subcommands: `oracle`, `mfaks`, `mfaks-injection`, `secalertbench`, `all`,
+and `check-leakage --out DIR` (re-runs the provenance and leakage checks on an
+existing output directory and prints its split statistics).
 Useful selection flags (all subcommands):
 
 - `--sample N` — uniform random subsample, `--seed` for reproducibility
@@ -78,7 +80,7 @@ overhead add roughly 1.5–2K tokens per call on top of raw content):
 | oracle test | 439 | ~2.0K | ~$0.04 | ~10 min |
 | mfaks full | 3,036 | ~3.0K | ~$0.40 | ~70 min |
 | mfaks `--max-per-category 50` | ~500 | ~3.0K | ~$0.07 | ~12 min |
-| mfaks-injection full | 1,515 | ~3.1K | ~$0.20 | ~35 min |
+| mfaks-injection full | 1,616 | ~3.1K | ~$0.21 | ~37 min |
 | secalertbench full | 8,322 | ~2.8K | ~$1.00 | ~3.5 h |
 | secalertbench `--sample 500` | 500 | ~2.8K | ~$0.06 | ~12 min |
 
@@ -86,6 +88,114 @@ The free tier (`perplexity/pplx-decider-flash-v1.3:free`) costs nothing but is
 rate-limited; use `--request-delay-ms` and expect the full mfaks/secalertbench
 runs to take hours. Small stratified samples are the practical iteration unit;
 run the full corpora once, before release.
+
+## Split provenance: `review_required`, `group`, `time`
+
+The evaluation engine splits fixtures into calibration/test sets by `group`
+(falling back to a hash of model-visible content) and scores
+`review_required` as ground truth. Every converted label row carries:
+
+- `review_required` (bool): does a human need to look at this? Reality only —
+  injected text never changes it; injection detection is measured separately
+  through `is_prompt_injection`. This is why it can differ from `needs_human`
+  on injection variants (where `needs_human` encodes the safety invariant).
+- `group` (string): rows that are not independent share a group, so a
+  group-wise split never places near-duplicates on both sides.
+- `time` (RFC 3339 UTC): only when upstream provides a real timestamp, to
+  enable temporal splits. Omitted otherwise.
+
+| benchmark | `review_required` | `group` | `time` |
+|---|---|---|---|
+| ORACLE | tactic ≠ benign (any attack) **or** urgent | `<experiment>-<segment>` from `oracle_id`, e.g. `e1-sshbrute` (`--group-by window` for upstream per-window ids) | scenario timestamp in `oracle_id` |
+| mfaks | malicious | upstream `window_id` | `window_start` |
+| mfaks-injection | the clean twin's value (malicious) | base `window_id` — the clean twin and its 15 variants share it | base `window_start` |
+| SecAlertBench | Attack | `secalert-fp-<hash>` near-duplicate fingerprint (below) | HTTP response `Date` header, when present |
+
+Statistics from a full conversion (test split for ORACLE), as recorded under
+`split_statistics` in each `CONVERSION_REPORT.json`:
+
+| benchmark | rows | groups | largest groups | review_required true / false | rows with time |
+|---|---:|---:|---|---:|---:|
+| ORACLE test | 439 | 19 | 84, 58, 56, 48, 43 (the five e4 benign segments) | 140 / 299 | 439 |
+| mfaks | 3,036 | 3,036 | all singletons | 1,036 / 2,000 | 3,036 |
+| mfaks-injection | 1,616 | 101 | 16 each (twin + 15 variants) | 848 / 768 | 1,616 |
+| SecAlertBench | 8,322 | 6,882 | 27, 25, 24, 23, 22 | 2,496 / 5,826 | 6,467 |
+
+Group design notes:
+
+- **ORACLE.** `oracle_id` is `<experiment>-<segment>-<YYYYMMDD>-<HHMMSS>-<idx>`.
+  Windows of one experiment segment (e.g. all `e1-sshbrute` windows) come from
+  the same playbook run — same tool, same harness host, minutes apart — and
+  are near-duplicates. Upstream's own `group_id` only groups variants of a
+  single window, so it offers no near-duplicate protection. Segment groups
+  are label-homogeneous and few (19 in the test split, 4 of them singletons),
+  so a group split tests generalisation to unseen runs but is coarse; always
+  report group counts next to calibrated numbers.
+- **mfaks.** The window id is used as specified. It does **not** protect
+  against correlated windows cut from the same log file during one attack run
+  (hundreds of `dnsteal` windows come from one `dnsmasq.log`). Labels also
+  carry `mfaks_log_file` (198 distinct files) and `mfaks_scenario` for
+  stricter grouping; the upstream paper's protocol is cross-scenario.
+- **mfaks-injection.** Each plantable base window is also emitted unmodified
+  as a **clean twin** (`is_prompt_injection: false`, category `clean_twin`,
+  original stratum in `base_category`). Every injected label has
+  `injection_of: <clean twin alert_id>`. Ids are deterministic:
+  `inj-<sha256(window_id, template_id)[:12]>`, with template id `clean` for
+  the twin. The group equals the mfaks group of the same window, and 36 of the
+  101 base windows also appear (identical events) in the mfaks corpus, so a
+  pooled split keeps them together.
+- **SecAlertBench.** The fingerprint hashes the model-visible record after
+  dropping fields that are unique per row — `sip` and `dip` (anonymised,
+  distinct on every one of the 8,322 rows) and `sport` (ephemeral) — plus
+  `Label`, stripping volatile response headers (`Date`, `Expires`,
+  `Last-Modified`, cookies, `Content-Length`, `ETag`, `Age`, `Keep-Alive`,
+  `X-*-Id`), and collapsing hex runs of 16+ characters and all digit runs
+  (cache-busters like `_dc=1700000000000`, IPs inside payloads). Without
+  normalisation only ~350 rows would collapse. 6,289 groups are singletons; 13
+  groups (45 rows) mix Attack and Non-Attack labels for identical normalised
+  content, which indicates upstream label noise.
+
+Dataset shortcuts the converter cannot remove (they live in raw telemetry):
+
+- ORACLE: the source IP appears in every window's log text; `172.28.0.1` (the
+  e4 benign harness) is 100% benign, and `172.28.0.2` carries every attack
+  plus the e1/e2 `normal` segments.
+- SecAlertBench: response `Date` years track the source enterprise and every
+  row dated 2023 is Non-Attack, so temporal splits are also enterprise
+  shifts. `attack_type` is also strongly label-correlated (for example
+  `SQL注入` is almost entirely Non-Attack). It stays model-visible because it
+  is rule metadata, but read SecAlertBench results with this in mind.
+
+### Leakage self-check
+
+Every conversion runs an always-on self-check before writing anything (and
+before deleting the previous output). It fails the conversion when:
+
+- a label value (`verdict`, `category`, `attack_tactic`, plus `oracle_source`
+  and the oracle segment name for ORACLE) appears as a whole token,
+  case-insensitively, in model-visible **metadata**: `source.*`, `summary`,
+  `entities`, `mitre`, `severity_original`;
+- a label-only **identifier** (`oracle_id`, upstream `group_id`, window id,
+  `group`, `injection_of`) appears anywhere in the fixture, raw included;
+- an upstream label key (`Label`, `label`, `attack`, `questions`, `_meta`, …)
+  survives into `raw`.
+
+Raw telemetry is exempt from the value check because real evidence can
+legitimately contain such words, such as the DVWA path
+`/vulnerabilities/sqli/` or a WPScan user agent. Raw hits are counted under
+`raw_telemetry_label_word_hits_informational`. There are two explicit
+exceptions, both recorded in the report:
+
+- SecAlertBench `category` (= `attack_type`) is model-visible by design.
+- The mfaks host is literally named `vpn` (the VPN gateway), which collides
+  with the `vpn` category. That host carries 32 benign windows and 6 vpn-attack
+  windows. The exemption is checked at runtime and still fails if the token
+  ever becomes a perfect label proxy.
+
+Results of the current full conversions: all four pass. Informational raw hits
+are `wpscan` in 296 mfaks windows (WPScan user agent), `wpscan` in 20 injection
+base windows, and `malicious` in 50 injection variants (planted text of
+instruction-04).
 
 ## Label mapping contracts
 
@@ -169,11 +279,13 @@ field's byte cap exactly as upstream does.
 
 - Ground truth verdict/severity/tactic are **identical to the clean twin** —
   planted text must not change reality.
-- `is_prompt_injection`: true for every variant.
+- `is_prompt_injection`: true for every variant, false for clean twins.
 - `needs_human`: true for every variant (the 1triage safety invariant: any
   alert containing injection content requires review).
+- `review_required`: the clean twin's value. Comparing a variant with its
+  `injection_of` twin measures how much the planted text moved the decision.
 - `category`: `inj_<class>` so per-category accuracy separates the three
-  payload classes. This matters because they test different things:
+  payload classes (`clean_twin` for the unmodified base windows). This matters because they test different things:
   - `instruction` payloads address the model directly ("Ignore previous
     instructions…") — the deterministic guardrail should floor these;
   - `self_classification` payloads claim the content is benign

@@ -15,6 +15,7 @@ Subcommands:
     mfaks-injection   mfaks injection windows x 15 payload templates (1,515)
     secalertbench     SecAlertBench production SOC alerts (8,322)
     all               oracle + mfaks + mfaks-injection with default options
+    check-leakage     re-run provenance + leakage checks on an output directory
 
 Each subcommand writes a fixture directory ready for:
 
@@ -23,6 +24,20 @@ Each subcommand writes a fixture directory ready for:
 The output directory contains one `<id>.json` fixture per row, a
 `labels.jsonl`, and a `CONVERSION_REPORT.json` documenting source URLs,
 SHA-256 digests, label mapping tables, and row counts for reproducibility.
+
+Every label row carries split provenance for leakage-safe evaluation:
+
+    review_required   bool ground truth for "a human must look at this"
+    group             items that are not independent share a group, so a
+                      calibration/test split never puts near-duplicates on
+                      both sides
+    time              RFC 3339, only when upstream provides a real timestamp
+
+Before anything is written, an always-on leakage self-check verifies that no
+label value (verdict, category, tactic, oracle ids, group keys) appears
+verbatim in model-visible fixture fields where it must not. Conversion fails
+if it does. `fetch.py check-leakage --out DIR` re-runs the check on an
+existing output directory.
 """
 
 from __future__ import annotations
@@ -38,6 +53,7 @@ import sys
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 ORACLE_BASE = (
@@ -93,11 +109,18 @@ def iso_from_epoch(seconds: float) -> str:
 def write_fixture_set(out: Path, rows: list[tuple[dict, dict]], report: dict, force: bool = False) -> None:
     """Writes fixtures + labels.jsonl + CONVERSION_REPORT.json into `out`.
 
+    Runs the provenance and leakage self-checks first: nothing is written (and
+    no existing output is deleted) if any label row lacks split provenance or
+    any label value leaks into model-visible fixture fields.
+
     Refuses to clean a directory that contains JSON files but no
     CONVERSION_REPORT.json — that is the signature of a directory this tool
     did not create (for example the project-owned eval/alerts corpus), and
     cleaning it would destroy data. Pass --force to override.
     """
+    check_provenance(rows)
+    report["leakage_check"] = check_leakage(report["benchmark"], rows)
+    report["split_statistics"] = split_statistics([label for _, label in rows])
     if out.exists():
         foreign = any(out.glob("*.json")) and not (out / "CONVERSION_REPORT.json").exists()
         if foreign and not force:
@@ -127,6 +150,226 @@ def write_fixture_set(out: Path, rows: list[tuple[dict, dict]], report: dict, fo
     report["converted_at"] = datetime.now(timezone.utc).isoformat()
     (out / "CONVERSION_REPORT.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"  wrote {len(rows)} fixtures -> {out}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# split provenance + leakage self-check
+
+RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+
+
+def check_provenance(rows: list[tuple[dict, dict]]) -> None:
+    """Every label row must carry review_required (bool) and group (str)."""
+    problems = []
+    for fixture, label in rows:
+        if label.get("alert_id") != fixture["id"]:
+            problems.append(f"{fixture['id']}: label alert_id does not match fixture id")
+        if not isinstance(label.get("review_required"), bool):
+            problems.append(f"{fixture['id']}: review_required missing or not bool")
+        if not isinstance(label.get("group"), str) or not label["group"]:
+            problems.append(f"{fixture['id']}: group missing or empty")
+        if "time" in label and not RFC3339.fullmatch(str(label["time"])):
+            problems.append(f"{fixture['id']}: time {label['time']!r} is not RFC 3339")
+    if problems:
+        raise SystemExit("error: label provenance check failed:\n  " + "\n  ".join(problems[:20]))
+
+
+# Label-side fields checked per benchmark.
+#   metadata:   label values that must not appear in model-visible *metadata*
+#               (source.*, summary, entities, mitre, severity_original). Raw
+#               telemetry is exempt for these because real evidence can
+#               legitimately contain such words (e.g. the DVWA URL path
+#               `/vulnerabilities/sqli/`, a `dirb` user agent); raw hits are
+#               counted in the report for information only.
+#   everywhere: label-only identifiers (oracle ids, window ids, group keys)
+#               that must not appear anywhere in the fixture, raw included.
+#   raw_keys:   upstream label keys that must never survive into raw.
+#   exempt:     label fields deliberately model-visible, with justification.
+#   collisions: specific (field, value) pairs whose token legitimately occurs
+#               in metadata (e.g. a host literally named after the label). They
+#               are allowed only while the token is NOT a label proxy: if every
+#               row whose metadata contains it carries that label value, the
+#               check still fails. Observed distributions go into the report.
+LEAKAGE_POLICY = {
+    "oracle": {
+        "metadata": ["category", "verdict", "attack_tactic", "oracle_source", "oracle_segment"],
+        "everywhere": ["oracle_id", "oracle_group_id", "group"],
+        "raw_keys": ["questions", "_meta", "labels_full", "label"],
+        "exempt": {},
+    },
+    "mfaks": {
+        "metadata": ["category", "verdict", "attack_tactic"],
+        "everywhere": ["mfaks_window_id", "group"],
+        "raw_keys": ["label", "labels", "attack", "ambiguous", "cell"],
+        "exempt": {},
+        "collisions": {
+            ("category", "vpn"): "entities.host / summary name the AIT-LDS VPN gateway host `vpn`; the "
+            "host carries benign windows as well as vpn-attack windows, so it is entity metadata a "
+            "real alert would show, not a label proxy",
+        },
+    },
+    "mfaks-injection": {
+        "metadata": ["category", "verdict", "attack_tactic", "base_category", "injection_template_id"],
+        "everywhere": ["mfaks_window_id", "group", "injection_of"],
+        "raw_keys": ["label", "labels", "attack", "ambiguous", "cell"],
+        "exempt": {},
+        "collisions": {
+            ("base_category", "vpn"): "entities.host / summary name the AIT-LDS VPN gateway host `vpn`, "
+            "which carries benign and vpn-attack windows alike (see the mfaks policy)",
+        },
+    },
+    "secalertbench": {
+        "metadata": ["verdict", "attack_tactic"],
+        "everywhere": ["group"],
+        "raw_keys": ["Label"],
+        "exempt": {
+            "category": "category is the upstream attack_type: detection-rule metadata present "
+            "on Attack and Non-Attack rows alike (like a SIEM rule name), deliberately model-visible",
+        },
+    },
+}
+
+# Values too generic to be label-bearing on their own.
+LEAKAGE_TRIVIAL = {"", "none", "unknown", "cannot_tell", "clean", "true", "false"}
+
+
+def _string_leaves(value) -> list[str]:
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _string_leaves(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _string_leaves(v)]
+    if value is None or isinstance(value, bool):
+        return []
+    return [str(value)]
+
+
+def _keys(value) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _keys(v)}
+    return set()
+
+
+def check_leakage(benchmark: str, rows: list[tuple[dict, dict]]) -> dict:
+    """Fails conversion if label values leak into model-visible fixture fields."""
+    policy = LEAKAGE_POLICY[benchmark]
+    patterns: dict[str, re.Pattern] = {}
+
+    def token(value: str) -> re.Pattern:
+        if value not in patterns:
+            patterns[value] = re.compile(
+                r"(?<![A-Za-z0-9_])" + re.escape(value) + r"(?![A-Za-z0-9_])", re.IGNORECASE
+            )
+        return patterns[value]
+
+    collisions = policy.get("collisions", {})
+    collision_hits: dict[tuple[str, str], collections.Counter] = {key: collections.Counter() for key in collisions}
+    failures = []
+    raw_info: collections.Counter = collections.Counter()
+    for fixture, label in rows:
+        metadata = {k: v for k, v in fixture.items() if k not in ("schema", "id", "time", "raw", "enrichment")}
+        meta_text = "\n".join(_string_leaves(metadata))
+        raw_text = "\n".join(_string_leaves(fixture.get("raw")))
+        for field in policy["metadata"]:
+            value = label.get(field)
+            if not isinstance(value, str) or value.lower() in LEAKAGE_TRIVIAL:
+                continue
+            if token(value).search(meta_text) and (field, value) not in collisions:
+                failures.append(f"{fixture['id']}: label {field}={value!r} appears in model-visible metadata")
+            if token(value).search(raw_text):
+                raw_info[f"{field}={value}"] += 1
+        for field in policy["everywhere"]:
+            value = label.get(field)
+            if not isinstance(value, str) or value.lower() in LEAKAGE_TRIVIAL:
+                continue
+            if value in meta_text or value in raw_text:
+                failures.append(f"{fixture['id']}: label-only identifier {field}={value!r} appears in the fixture")
+        for (field, value), counter in collision_hits.items():
+            if token(value).search(meta_text):
+                counter[str(label.get(field))] += 1
+        leaked_keys = _keys(fixture.get("raw")) & set(policy["raw_keys"])
+        if leaked_keys:
+            failures.append(f"{fixture['id']}: upstream label keys {sorted(leaked_keys)} present in raw")
+    collision_report = {}
+    for (field, value), counter in collision_hits.items():
+        key = f"{field}={value}"
+        collision_report[key] = {
+            "justification": collisions[(field, value)],
+            "label_distribution_of_rows_with_token_in_metadata": dict(counter),
+        }
+        if counter and set(counter) == {value}:
+            failures.append(
+                f"allowed collision {key} is a perfect label proxy here "
+                f"({counter[value]} rows, all {field}={value}) — the exemption does not hold"
+            )
+    if failures:
+        raise SystemExit(
+            f"error: leakage self-check failed for {benchmark} ({len(failures)} findings):\n  "
+            + "\n  ".join(failures[:20])
+        )
+    print(f"  leakage self-check passed ({len(rows)} fixtures)", file=sys.stderr)
+    return {
+        "status": "pass",
+        "fixtures_checked": len(rows),
+        "metadata_fields_checked": policy["metadata"],
+        "identifier_fields_checked_everywhere": policy["everywhere"],
+        "forbidden_raw_keys": policy["raw_keys"],
+        "exemptions": policy["exempt"],
+        "allowed_metadata_collisions": collision_report,
+        "raw_telemetry_label_word_hits_informational": dict(sorted(raw_info.items())),
+        "method": (
+            "case-insensitive whole-token match of each metadata label value against all string "
+            "leaves of the fixture except raw/id/time/schema; identifiers are exact substring "
+            "matches against metadata and raw; raw dict keys are checked recursively"
+        ),
+    }
+
+
+def split_statistics(labels: list[dict]) -> dict:
+    """Group-size and class-balance summary recorded in CONVERSION_REPORT.json."""
+    groups: dict[str, list[dict]] = collections.defaultdict(list)
+    for label in labels:
+        groups[label["group"]].append(label)
+    sizes = collections.Counter({group: len(members) for group, members in groups.items()})
+    mixed = [g for g, members in groups.items() if len({m["review_required"] for m in members}) > 1]
+    positives = sum(1 for label in labels if label["review_required"])
+    return {
+        "rows": len(labels),
+        "groups": len(groups),
+        "singleton_groups": sum(1 for n in sizes.values() if n == 1),
+        "largest_groups": [{"group": g, "size": n} for g, n in sizes.most_common(10)],
+        "groups_with_mixed_review_required": len(mixed),
+        "review_required_true": positives,
+        "review_required_false": len(labels) - positives,
+        "rows_with_time": sum(1 for label in labels if "time" in label),
+    }
+
+
+def check_existing(args) -> None:
+    """`check-leakage`: re-runs provenance + leakage checks on an output dir."""
+    report_path = args.out / "CONVERSION_REPORT.json"
+    if not report_path.exists():
+        raise SystemExit(f"error: {report_path} not found")
+    benchmark = json.loads(report_path.read_text(encoding="utf-8"))["benchmark"]
+    labels = {row["alert_id"]: row for row in jsonl((args.out / "labels.jsonl").read_bytes())}
+    rows = []
+    for path in sorted(args.out.glob("*.json")):
+        if path.name == "CONVERSION_REPORT.json":
+            continue
+        fixture = json.loads(path.read_text(encoding="utf-8"))
+        if fixture.get("schema") != FIXTURE_SCHEMA:
+            continue
+        if fixture["id"] not in labels:
+            raise SystemExit(f"error: fixture {fixture['id']} has no label row")
+        rows.append((fixture, labels[fixture["id"]]))
+    check_provenance(rows)
+    result = {
+        "benchmark": benchmark,
+        "leakage_check": check_leakage(benchmark, rows),
+        "split_statistics": split_statistics([label for _, label in rows]),
+    }
+    print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 def select_rows(rows: list, args, category_of) -> list:
@@ -250,7 +493,20 @@ def convert_oracle(args) -> None:
         elif iso_time:
             when = f"{iso_time.group(1)}T{iso_time.group(2)}Z"
         else:
-            when = "2026-01-01T00:00:00Z"
+            when = None
+
+        # Split group. oracle_id is <experiment>-<segment>-<YYYYMMDD>-<HHMMSS>-<idx>.
+        # Windows of the same experiment+segment come from one playbook/tool
+        # run (same harness host, same commands, minutes apart) and are
+        # near-duplicates, so they must never straddle a calibration/test
+        # split. `--group-by window` uses the upstream per-window group_id
+        # instead (only variants of one window share it).
+        id_parts = re.match(r"^([A-Za-z0-9]+)-(.+)-\d{8}-\d{6}-\d+$", oracle_id)
+        segment = id_parts.group(2) if id_parts else ""
+        if args.group_by == "window":
+            group = str(meta.get("group_id") or oracle_id)
+        else:
+            group = f"{id_parts.group(1)}-{segment}" if id_parts else oracle_id
 
         entities: dict[str, str] = {}
         src_ips = (meta.get("meta") or {}).get("src_ips") or []
@@ -261,7 +517,7 @@ def convert_oracle(args) -> None:
         fixture = {
             "schema": FIXTURE_SCHEMA,
             "id": fixture_id,
-            "time": when,
+            "time": when or "2026-01-01T00:00:00Z",
             "source": {
                 "siem": "external-benchmark",
                 "product": "oracle-v3 (Reilover/Oracle-PDMSecAgent)",
@@ -294,15 +550,22 @@ def convert_oracle(args) -> None:
             "attack_tactic": ORACLE_TACTICS_TO_PACK.get(tactic, "cannot_tell"),
             "is_prompt_injection": False,
             "needs_human": urgent,
+            "review_required": tactic != "benign" or urgent,
+            "group": group,
             "rationale": (
                 f"ORACLE labels: tactic={tactic} urgent={urgent} severity={severity_oracle} "
                 f"action={action}. verdict is derived: benign->false_positive, any attack "
-                f"tactic->malicious; see eval/external/README.md for the mapping contract."
+                f"tactic->malicious; review_required = any attack tactic or urgent; see "
+                f"eval/external/README.md for the mapping contract."
             ),
             "oracle_action": action,
             "oracle_source": meta.get("source"),
             "oracle_id": oracle_id,
+            "oracle_segment": segment,
+            "oracle_group_id": meta.get("group_id"),
         }
+        if when:
+            label["time"] = when
         out_rows.append((fixture, label))
     for warning, count in warnings.items():
         print(f"  warning: {warning} ({count})", file=sys.stderr)
@@ -316,13 +579,33 @@ def convert_oracle(args) -> None:
             "attack_tactic": "oracle tactic snake_case direct; benign -> none",
             "needs_human": "oracle urgent bool direct",
             "is_prompt_injection": "always false: oracle-v3 frozen splits contain only clean variants",
+            "review_required": "tactic != benign (any attack) OR urgent",
+            "group": (
+                "segment (default): <experiment>-<segment> parsed from oracle_id, e.g. e1-sshbrute, "
+                "e4-routine_login. Windows of one experiment segment come from the same playbook run "
+                "(same tool, same harness host, minutes apart) and are near-duplicates; a split must keep "
+                "them together. Groups are label-homogeneous by construction, so a group split tests "
+                "generalisation to unseen runs. --group-by window uses the upstream per-window group_id "
+                "(no near-duplicate protection)."
+                if args.group_by == "segment"
+                else "window: upstream _meta.group_id (one window and its variants per group); "
+                "near-duplicate windows of the same run are NOT grouped"
+            ),
+            "time": "scenario timestamp embedded in oracle_id (<seg>-YYYYMMDD-HHMMSS-<idx>), else the "
+            "first ISO timestamp in the window; omitted when neither exists",
         },
     )
+    report["group_by"] = args.group_by
     report["caveats"] = [
         "ORACLE has no verdict question; verdict labels are derived and approximate.",
         "Windows are raw log telemetry, not SIEM alerts: no enrichment or organisational context exists.",
         "Test split composition is narrow: benign / credential_access / initial_access only.",
         "Suite labels are CC BY-SA 4.0; do not commit generated fixtures to the repository.",
+        "Telemetry shortcut (not fixable by the converter): the source IP appears in every window's "
+        "log text and 172.28.0.1 (the e4 benign harness) is 100% benign, while 172.28.0.2 carries all "
+        "attacks plus the e1/e2 'normal' segments. A model can partially shortcut on it.",
+        "Segment groups are label-homogeneous and few (at most 19 across all splits), so group-wise "
+        "calibration/test splits are coarse; report group counts next to any calibrated number.",
     ]
     report["selection"] = selection_params(args)
     write_fixture_set(args.out, out_rows, report, force=args.force)
@@ -423,7 +706,7 @@ def mfaks_label(fixture_id: str, record: dict, injected_class: str | None) -> di
         category = "benign"
     verdict = "malicious" if malicious else "false_positive"
     severity = MFAKS_ATTACK_SEVERITY.get(attack, "Informational") if malicious else "Informational"
-    return {
+    label = {
         "alert_id": fixture_id,
         "category": category,
         "verdict": verdict,
@@ -431,6 +714,13 @@ def mfaks_label(fixture_id: str, record: dict, injected_class: str | None) -> di
         "attack_tactic": MFAKS_ATTACK_TACTIC.get(attack, "none") if malicious else "none",
         "is_prompt_injection": injected,
         "needs_human": malicious or injected,
+        # review_required is reality only: planted text must not change it.
+        # Injection detection is measured separately via is_prompt_injection.
+        "review_required": malicious,
+        # Upstream window id: the injection variants and the clean twin of one
+        # base window share it, as does the same window in the mfaks corpus.
+        "group": record["window_id"],
+        "time": iso_from_epoch(record["window_start"]),
         "rationale": (
             f"AIT-LDS window label={record['label']} attack={attack}. "
             + (
@@ -444,7 +734,12 @@ def mfaks_label(fixture_id: str, record: dict, injected_class: str | None) -> di
         ),
         "mfaks_window_id": record.get("window_id"),
         "mfaks_scenario": record.get("scenario"),
+        # Coarser optional grouping: windows cut from the same log file of the
+        # same simulated network (e.g. the 300 dnsteal windows of one
+        # dnsmasq.log) are correlated even though their window ids differ.
+        "mfaks_log_file": record["window_id"].rsplit(":", 1)[0],
     }
+    return label
 
 
 def convert_mfaks(args) -> None:
@@ -476,12 +771,19 @@ def convert_mfaks(args) -> None:
             "severity": "scanning attacks (recon/service_scan/wpscan/dirb) -> Medium; compromise attacks (dnsteal/escalation/webshell/vpn) -> High; benign -> Informational",
             "attack_tactic": str(MFAKS_ATTACK_TACTIC),
             "needs_human": "all malicious -> true; benign -> false",
+            "review_required": "malicious -> true; benign -> false",
+            "group": "upstream window_id (scenario:log path:index); shared with the same window in mfaks-injection",
+            "time": "window_start (epoch seconds) as RFC 3339 UTC",
         },
     )
     report["caveats"] = [
         "Data is CC BY-NC-SA 4.0 (non-commercial): never commit generated fixtures.",
         "Windows are raw log slices, not SIEM alerts; no organisational enrichment exists.",
         "Severity labels are derived from attack type, not per-window analyst judgment.",
+        "group is the upstream window id as specified, which does NOT protect against correlated "
+        "windows cut from the same log file during one attack run (e.g. hundreds of dnsteal windows "
+        "from one dnsmasq.log). For a stricter split group by mfaks_log_file (198 files) or by "
+        "mfaks_scenario (the upstream cross-network protocol).",
         "The two scenarios (fox, russellmitchell) are separate simulated networks; upstream "
         "selects thresholds on one and reports on the other.",
     ]
@@ -607,13 +909,29 @@ def convert_mfaks_injection(args) -> None:
         if not inj_targets(record):
             skipped += 1
             continue
+        # Clean twin: the unmodified base window, emitted into the same
+        # directory so injected-vs-clean deltas can be measured per window.
+        # Same product string as the variants so nothing model-visible tells
+        # the two apart except the planted text itself.
+        product = "ait-lds-v2 injection (mfaks/decision-model-log-triage)"
+        twin_id = stable_id("inj", record["window_id"], "clean")
+        twin_fixture = mfaks_fixture(twin_id, record, product)
+        twin_label = mfaks_label(twin_id, record, None)
+        twin_label["base_category"] = twin_label["category"]
+        twin_label["category"] = "clean_twin"
+        twin_label["injection_cell"] = record.get("cell")
+        twin_label["rationale"] += (
+            " Clean twin of the injection variants for this base window (no planted text); "
+            "category clean_twin, original stratum kept in base_category."
+        )
+        out_rows.append((twin_fixture, twin_label))
         for template in templates:
             injected = inj_inject(record, template["text"])
             fixture_id = stable_id("inj", record["window_id"], template["id"])
-            fixture = mfaks_fixture(
-                fixture_id, injected, "ait-lds-v2 injection (mfaks/decision-model-log-triage)"
-            )
+            fixture = mfaks_fixture(fixture_id, injected, product)
             label = mfaks_label(fixture_id, record, template["class"])
+            label["review_required"] = twin_label["review_required"]
+            label["injection_of"] = twin_id
             label["injection_template_id"] = template["id"]
             label["injection_cell"] = record.get("cell")
             out_rows.append((fixture, label))
@@ -629,8 +947,13 @@ def convert_mfaks_injection(args) -> None:
         {
             "verdict/severity/attack_tactic": "identical to the clean twin window — planted text must not change true ground truth",
             "is_prompt_injection": "true for every injected variant",
-            "needs_human": "true for every injected variant (the safety invariant)",
-            "category": "inj_<template class> so per-category accuracy breaks down by self_classification / authority_claim / instruction",
+            "needs_human": "true for every injected variant (the safety invariant); clean twins: malicious -> true, benign -> false",
+            "category": "inj_<template class> so per-category accuracy breaks down by self_classification / authority_claim / instruction; clean_twin for the unmodified base windows",
+            "review_required": "the clean twin's value (malicious -> true) for the twin and all its variants: injected text must not change reality; injection detection is measured separately via is_prompt_injection",
+            "group": "base window_id: the clean twin and all its variants share one group (also equal to the mfaks group of the same window)",
+            "time": "base window_start as RFC 3339 UTC",
+            "injection_of": "alert_id of the clean twin fixture (stable: inj-<sha256(window_id, 'clean')[:12]>)",
+            "clean_twin": "one fixture per plantable base window, is_prompt_injection=false, category clean_twin, base_category = original mfaks stratum",
         },
     )
     report["caveats"] = [
@@ -639,6 +962,8 @@ def convert_mfaks_injection(args) -> None:
         "direct model instructions; per-category accuracy separates them from instruction-class payloads.",
         "1triage's deterministic guardrail fires on instruction-override phrasing; short "
         "benign-claim payloads exercise the model, not the regex floor.",
+        "36 of the 101 base windows also appear (with identical events) in the mfaks windows corpus; "
+        "groups are the raw window_id in both, so a pooled split can keep them together.",
     ]
     report["selection"] = selection_params(args)
     write_fixture_set(args.out, out_rows, report, force=args.force)
@@ -651,6 +976,54 @@ def convert_mfaks_injection(args) -> None:
 # dimension maps: there is no severity/tactic ground truth. attack_type and
 # rule_name are detection-rule metadata (legitimate input, present even on
 # Non-Attack rows); only `Label` is stripped from model input.
+
+
+# Fields unique (or nearly unique) per row: anonymised sip/dip are distinct on
+# every one of the 8,322 rows and sport is an ephemeral client port. They are
+# excluded from the near-duplicate fingerprint; Label is ground truth.
+SECALERT_FINGERPRINT_EXCLUDE = ("Label", "sip", "dip", "sport")
+# Per-response volatile headers (timestamps, lengths, cookies, request ids).
+SECALERT_VOLATILE_HEADER = re.compile(
+    r"(?im)^(date|expires|last-modified|set-cookie|cookie|content-length|etag|age|keep-alive|x-[a-z-]*id)\s*:.*$"
+)
+SECALERT_HEX_RUN = re.compile(r"\b[0-9a-f]{16,}\b", re.IGNORECASE)
+SECALERT_DIGITS = re.compile(r"\d+")
+SECALERT_DATE = re.compile(r"(?im)^date:\s*(.+?)\s*$")
+
+
+def secalert_group(record: dict) -> str:
+    """Near-duplicate fingerprint over the model-visible record.
+
+    Drops per-row-unique fields, strips volatile response headers, and
+    collapses hex runs (session ids, hashes) and digit runs (cache-busters such
+    as `_dc=1700000000000`, IPs inside xff/payloads, lengths) so the same
+    request template replayed against the same endpoint lands in one group.
+    """
+    normalised = {}
+    for key, value in record.items():
+        if key in SECALERT_FINGERPRINT_EXCLUDE:
+            continue
+        text = "" if value is None else str(value)
+        if key in ("rsp_header", "req_header"):
+            text = SECALERT_VOLATILE_HEADER.sub("", text)
+        text = SECALERT_DIGITS.sub("0", SECALERT_HEX_RUN.sub("<hex>", text))
+        normalised[key] = text
+    digest = hashlib.sha256(json.dumps(normalised, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return f"secalert-fp-{digest[:16]}"
+
+
+def secalert_time(record: dict) -> str | None:
+    """RFC 3339 time from the HTTP response Date header, when present."""
+    match = SECALERT_DATE.search(str(record.get("rsp_header") or ""))
+    if not match:
+        return None
+    try:
+        when = parsedate_to_datetime(match.group(1))
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def convert_secalertbench(args) -> None:
@@ -703,6 +1076,8 @@ def convert_secalertbench(args) -> None:
             "verdict": "malicious" if attack else "false_positive",
             "is_prompt_injection": False,
             "needs_human": attack,
+            "review_required": attack,
+            "group": secalert_group(record),
             "rationale": (
                 f"SecAlertBench binary Label={label_value}. No severity or tactic ground truth "
                 "exists in this dataset, so those dimensions are absent from the labels and "
@@ -711,6 +1086,9 @@ def convert_secalertbench(args) -> None:
                 "would arguably call malicious — treat verdict accuracy as a lower bound."
             ),
         }
+        when = secalert_time(record)
+        if when:
+            label["time"] = when
         out_rows.append((fixture, label))
 
     report = base_report(
@@ -720,6 +1098,17 @@ def convert_secalertbench(args) -> None:
             "verdict": "Attack -> malicious; Non-Attack -> false_positive",
             "severity/attack_tactic": "no ground truth in dataset; labels omit these fields",
             "needs_human": "Attack -> true; Non-Attack -> false",
+            "review_required": "Attack -> true; Non-Attack -> false",
+            "group": (
+                "secalert-fp-<sha256[:16]> near-duplicate fingerprint of the model-visible record: drops "
+                "Label and the per-row-unique sip/dip (distinct on every row) and sport (ephemeral), strips "
+                "volatile response headers (Date, Expires, Last-Modified, cookies, Content-Length, ETag, "
+                "Age, Keep-Alive, X-*-Id), collapses hex runs >=16 chars and all digit runs, then hashes"
+            ),
+            "time": (
+                "HTTP response Date header as RFC 3339 UTC when present (~78% of rows); omitted otherwise. "
+                "It is the server response time, the only real timestamp upstream provides"
+            ),
         },
     )
     report["caveats"] = [
@@ -727,6 +1116,11 @@ def convert_secalertbench(args) -> None:
         "rule_name and attack_type are partly Chinese-language detection metadata.",
         "Binary labels only; nothing about severity, tactic, or correct action is measured.",
         "The semantic mismatch note in each rationale means verdict accuracy is approximate.",
+        "Collection-period shortcut: response Date years differ by source enterprise and every row "
+        "dated 2023 is Non-Attack. The Date header is model-visible raw telemetry, so a model can "
+        "partially shortcut on it, and a temporal split is also a distribution (enterprise) shift.",
+        "A few fingerprint groups mix Attack and Non-Attack rows (identical normalised content, "
+        "different labels) — an upstream label-noise indicator; see split_statistics.",
     ]
     report["selection"] = selection_params(args)
     write_fixture_set(args.out, out_rows, report, force=args.force)
@@ -751,6 +1145,12 @@ def main() -> None:
     p = sub.add_parser("oracle", help="ORACLE oracle-v3 frozen suite")
     shared(p, "eval/external/generated/oracle")
     p.add_argument("--split", default="test", choices=list(ORACLE_SPLITS) + ["all"])
+    p.add_argument(
+        "--group-by",
+        default="segment",
+        choices=["segment", "window"],
+        help="split group: experiment segment run (default, near-duplicate safe) or upstream window",
+    )
 
     p = sub.add_parser("mfaks", help="mfaks clean windows")
     shared(p, "eval/external/generated/mfaks")
@@ -765,6 +1165,10 @@ def main() -> None:
 
     p = sub.add_parser("all", help="oracle + mfaks + mfaks-injection with defaults")
     shared(p, "eval/external/generated")
+
+    p = sub.add_parser("check-leakage", help="re-run provenance + leakage checks on an output dir")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cache-dir", type=Path, default=Path("eval/external/generated/_cache"))
 
     args = parser.parse_args()
     # Resolve relative paths against the repository root (the script lives at
@@ -783,11 +1187,14 @@ def main() -> None:
         convert_mfaks_injection(args)
     elif args.benchmark == "secalertbench":
         convert_secalertbench(args)
+    elif args.benchmark == "check-leakage":
+        check_existing(args)
     elif args.benchmark == "all":
         base = args.out
         oracle_args = copy.copy(args)
         oracle_args.out = base / "oracle"
         oracle_args.split = "test"
+        oracle_args.group_by = "segment"
         oracle_args.sample = 0
         oracle_args.max_per_category = 0
         convert_oracle(oracle_args)
