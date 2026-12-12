@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 triage-core.workspace = true
+triage-eval.workspace = true
 triage-ingest.workspace = true
 triage-providers.workspace = true
 triage-server.workspace = true
