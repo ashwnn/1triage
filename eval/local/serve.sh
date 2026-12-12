@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start llama.cpp llama-server for one local model with deterministic settings.
 #
-# Usage: eval/local/serve.sh <qwen3-4b|llama3.2-3b|phi4-mini> [port]
+# Usage: eval/local/serve.sh <qwen3-4b|llama3.2-3b|phi4-mini|qwen3-8b> [port]
 #
 # Environment:
 #   MODELS_DIR     directory holding the GGUF files (default: E:/models/gguf)
@@ -24,8 +24,9 @@ case "$name" in
   qwen3-4b) file="Qwen3-4B-Instruct-2507-Q4_K_M.gguf" ;;
   llama3.2-3b) file="Llama-3.2-3B-Instruct-Q4_K_M.gguf" ;;
   phi4-mini) file="Phi-4-mini-instruct-Q4_K_M.gguf" ;;
+  qwen3-8b) file="Qwen3-8B-Q4_K_M.gguf" ;;
   *)
-    echo "usage: $0 <qwen3-4b|llama3.2-3b|phi4-mini> [port]" >&2
+    echo "usage: $0 <qwen3-4b|llama3.2-3b|phi4-mini|qwen3-8b> [port]" >&2
     exit 64
     ;;
 esac

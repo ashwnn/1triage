@@ -13,7 +13,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("qwen3-4b", "llama3.2-3b", "phi4-mini")]
+    [ValidateSet("qwen3-4b", "llama3.2-3b", "phi4-mini", "qwen3-8b")]
     [string]$Model,
     [int]$Port = 8081,
     [string]$ModelsDir = $(if ($env:MODELS_DIR) { $env:MODELS_DIR } else { "E:\models\gguf" }),
@@ -27,6 +27,7 @@ $files = @{
     "qwen3-4b"    = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
     "llama3.2-3b" = "Llama-3.2-3B-Instruct-Q4_K_M.gguf"
     "phi4-mini"   = "Phi-4-mini-instruct-Q4_K_M.gguf"
+    "qwen3-8b"    = "Qwen3-8B-Q4_K_M.gguf"
 }
 
 $modelPath = Join-Path $ModelsDir $files[$Model]
