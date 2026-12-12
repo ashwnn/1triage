@@ -33,16 +33,17 @@ decision-model call. See the cost table below.
 
 ```bash
 # 1. Convert a benchmark (downloads once, caches, converts)
-python3 eval/external/fetch.py oracle --split test
+python3 eval/external/fetch.py oracle --split all
 
 # 2. Run the standard eval harness on it — offline mock provider first,
 #    to validate wiring for free
 cargo run -p triage-cli --release -- eval \
-  --directory eval/external/generated/oracle
+  --directory eval/external/generated/oracle --split predefined --out target/oracle-mock
 
 # 3. Real provider run (see docs/benchmarks.md for the config file shape)
 cargo run -p triage-cli --release -- eval \
   --directory eval/external/generated/oracle \
+  --split predefined --out target/oracle-provider \
   --config /path/to/openrouter-benchmark.yaml \
   --request-delay-ms 1000
 ```
@@ -50,6 +51,11 @@ cargo run -p triage-cli --release -- eval \
 Subcommands: `oracle`, `mfaks`, `mfaks-injection`, `secalertbench`, `all`,
 and `check-leakage --out DIR` (re-runs the provenance and leakage checks on an
 existing output directory and prints its split statistics).
+ORACLE defaults to `--split all`: upstream calibration and development rows
+are labelled `split: calibration`, and upstream test rows `split: test`.
+Use `--split predefined` in the harness to preserve this cross-network design;
+linked groups and duplicate content remain together, with conflicts moved to
+test. `fetch.py oracle --split test` still emits the original test fixtures.
 Useful selection flags (all subcommands):
 
 - `--sample N` — uniform random subsample, `--seed` for reproducibility
@@ -307,6 +313,9 @@ Binary Attack/Non-Attack only:
 - `rule_name`/`attack_type` stay in model input: they are detection-rule
   metadata, present on attack and non-attack rows alike, exactly like the
   rule description in a real SIEM alert. Only `Label` is stripped.
+- `source.rule_id` uses upstream `rule_name`, the actual detection-rule
+  identity available to a SOC, rather than coarse `attack_type`; the latter
+  remains visible in raw telemetry and is strongly label-correlated.
 
 Semantic caveat: upstream `Non-Attack` includes failed exploit attempts
 against the organisation — activity the `soc-triage/v1` pack arguably calls

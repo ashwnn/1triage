@@ -133,12 +133,9 @@ Reading the numbers honestly:
 
 - Given identical request bodies, `llama-server` returned bit-identical
   logprobs on repeat (`cache_prompt: false`).
-- The 1triage state currently embeds a wall-clock `observed_at` timestamp
-  in the prompt-injection guard fact, so the prompt text differs between
-  runs; probabilities then drift (observed up to ~0.17 on borderline noul
-  answers) even though choice/label decisions were identical across Qwen
-  runs. Llama 3.2's verdict accuracy moved 0.179 → 0.107 between two runs
-  for the same reason.
+- For fixtures with event timestamps, pipeline-generated guard and local
+  heuristic facts now use the alert time rather than wall-clock time.
+  Missing or invalid event times can still fall back to receipt time.
 - With prompt caching on, reused KV-cache prefixes are computed with a
   different batch shape than a full recompute, so logprobs differ slightly
   (~1e-2 in logprob) from the uncached path and can depend on server

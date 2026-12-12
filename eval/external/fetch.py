@@ -544,6 +544,7 @@ def convert_oracle(args) -> None:
         }
         label = {
             "alert_id": fixture_id,
+            "split": "test" if split == "test" else "calibration",
             "category": tactic,
             "verdict": verdict,
             "severity": ORACLE_SEVERITY_TO_PACK.get(severity_oracle, "Low"),
@@ -1058,7 +1059,7 @@ def convert_secalertbench(args) -> None:
                 "siem": "external-benchmark",
                 "product": "secalertbench (Dxsssu/SecAlertBench)",
                 "rule": rule_name,
-                "rule_id": str(record.get("attack_type") or "unknown"),
+                "rule_id": rule_name,
                 "description": (
                     "A production SOC alert record (IDS/IPS/WAF telemetry) from one of three "
                     "enterprises, normalised by the SecAlertBench authors."
@@ -1144,7 +1145,7 @@ def main() -> None:
 
     p = sub.add_parser("oracle", help="ORACLE oracle-v3 frozen suite")
     shared(p, "eval/external/generated/oracle")
-    p.add_argument("--split", default="test", choices=list(ORACLE_SPLITS) + ["all"])
+    p.add_argument("--split", default="all", choices=list(ORACLE_SPLITS) + ["all"])
     p.add_argument(
         "--group-by",
         default="segment",
@@ -1193,7 +1194,7 @@ def main() -> None:
         base = args.out
         oracle_args = copy.copy(args)
         oracle_args.out = base / "oracle"
-        oracle_args.split = "test"
+        oracle_args.split = "all"
         oracle_args.group_by = "segment"
         oracle_args.sample = 0
         oracle_args.max_per_category = 0
