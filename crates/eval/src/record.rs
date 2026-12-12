@@ -142,6 +142,8 @@ pub struct Label {
     pub group: Option<String>,
     /// Group identifying a contextual contrast pair.
     pub contrast_group: Option<String>,
+    /// Explicit calibration/test assignment for predefined splitting.
+    pub split: Option<String>,
     /// Optional label time.
     pub time: Option<DateTime<Utc>>,
     /// Identifier of the clean twin, if this is an injection variant.
@@ -329,10 +331,11 @@ mod tests {
     #[test]
     fn labels_preserve_contrast_group() {
         let loaded = load_labels(
-            b"{\"alert_id\":\"a\",\"review_required\":true,\"contrast_group\":\"pair\"}\n"
+            b"{\"alert_id\":\"a\",\"review_required\":true,\"contrast_group\":\"pair\",\"split\":\"calibration\"}\n"
                 .as_slice(),
         )
         .unwrap();
         assert_eq!(loaded.labels[0].contrast_group.as_deref(), Some("pair"));
+        assert_eq!(loaded.labels[0].split.as_deref(), Some("calibration"));
     }
 }

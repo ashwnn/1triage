@@ -17,11 +17,15 @@ pub struct SplitUnit {
     pub positive: bool,
     /// Label time or alert time, when known.
     pub time: Option<DateTime<Utc>>,
+    /// Label-provided `calibration` or `test` assignment.
+    pub split: Option<String>,
 }
 
 /// Partitioning strategy.
 #[derive(Debug, Clone, Copy)]
 pub enum Split {
+    /// Use label-provided assignments without guessing missing values.
+    Predefined,
     /// Deterministic shuffle within group-level positive/negative strata.
     GroupStratified {
         /// Fraction of groups in each stratum used for calibration.
@@ -101,14 +105,22 @@ pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bo
         }
         | Split::Temporal {
             calibration_fraction,
-        } => calibration_fraction,
+        } => Some(calibration_fraction),
+        Split::Predefined => None,
     };
-    if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+    if fraction.is_some_and(|fraction| !fraction.is_finite() || !(0.0..=1.0).contains(&fraction)) {
         return None;
     }
     let components = group_components(units)?;
     let mut selected = vec![false; components.len()];
     match strategy {
+        Split::Predefined => {
+            for (index, component) in components.iter().enumerate() {
+                selected[index] = !component
+                    .iter()
+                    .any(|&i| units[i].split.as_deref() == Some("test"));
+            }
+        }
         Split::GroupStratified { seed, .. } => {
             let mut rng = SplitMix64::new(seed);
             for positive in [false, true] {
@@ -122,7 +134,7 @@ pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bo
                     let j = rng.index(i + 1)?;
                     stratum.swap(i, j);
                 }
-                let count = (fraction * stratum.len() as f64).floor() as usize;
+                let count = (fraction.unwrap_or(0.0) * stratum.len() as f64).floor() as usize;
                 for &i in stratum.iter().take(count) {
                     selected[i] = true;
                 }
@@ -141,7 +153,7 @@ pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bo
                     units[components[i][0]].alert_id.as_str(),
                 )
             });
-            let cutoff = (fraction * units.len() as f64).floor() as usize;
+            let cutoff = (fraction.unwrap_or(0.0) * units.len() as f64).floor() as usize;
             let mut count = 0;
             for i in indices {
                 if count >= cutoff {
@@ -155,6 +167,11 @@ pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bo
     let mut result = BTreeMap::new();
     for (component, &calibration) in components.iter().zip(&selected) {
         for &i in component {
+            if matches!(strategy, Split::Predefined)
+                && !matches!(units[i].split.as_deref(), Some("calibration" | "test"))
+            {
+                continue;
+            }
             result.insert(units[i].alert_id.clone(), calibration);
         }
     }
@@ -256,6 +273,7 @@ mod tests {
             content_hash: hash.into(),
             positive,
             time: Some(Utc.timestamp_opt(second, 0).unwrap()),
+            split: None,
         }
     }
 
@@ -292,6 +310,25 @@ mod tests {
         .unwrap();
         assert!(temporal["a"]);
         assert!(!temporal["d"]);
+    }
+
+    #[test]
+    fn predefined_excludes_unknown_and_moves_conflicting_components_to_test() {
+        let mut units = vec![
+            unit("a", Some("g1"), "h1", true, 10),
+            unit("bridge", Some("g1"), "h2", false, 20),
+            unit("c", Some("g2"), "h2", false, 30),
+            unit("d", None, "h3", true, 40),
+        ];
+        units[0].split = Some("calibration".into());
+        units[1].split = Some("invalid".into());
+        units[2].split = Some("test".into());
+        units[3].split = Some("calibration".into());
+        let result = split(&units, Split::Predefined).unwrap();
+        assert!(!result["a"]);
+        assert!(!result["c"]);
+        assert!(result["d"]);
+        assert!(!result.contains_key("bridge"));
     }
 
     #[test]

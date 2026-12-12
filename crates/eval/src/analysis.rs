@@ -1117,21 +1117,55 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             content_hash: unit.feature.content_hash.clone(),
             positive: unit.label.review_required,
             time: unit.label.time.or(unit.feature.time),
+            split: unit.label.split.clone(),
         })
         .collect();
     let assignments = split(&split_units, config.split).unwrap_or_default();
+    let predefined = matches!(config.split, Split::Predefined);
+    let excluded_predefined = if predefined {
+        units.len().saturating_sub(assignments.len())
+    } else {
+        0
+    };
+    let invalid_predefined_labels = if predefined {
+        labels
+            .values()
+            .filter(|label| !matches!(label.split.as_deref(), Some("calibration" | "test")))
+            .count()
+    } else {
+        0
+    };
+    let invalid_split = !predefined && assignments.len() != units.len();
+    let components = group_components(&split_units).unwrap_or_default();
+    let predefined_conflicts = if predefined {
+        components
+            .iter()
+            .filter(|component| {
+                component
+                    .iter()
+                    .any(|&i| split_units[i].split.as_deref() == Some("calibration"))
+                    && component
+                        .iter()
+                        .any(|&i| split_units[i].split.as_deref() == Some("test"))
+            })
+            .count()
+    } else {
+        0
+    };
     for unit in &mut units {
         unit.calibration = assignments
             .get(&unit.label.alert_id)
             .copied()
             .unwrap_or(false);
     }
-    let components = group_components(&split_units).unwrap_or_default();
     for component in &components {
         let cluster = units[component[0]].label.alert_id.clone();
         for &index in component {
             units[index].cluster = cluster.clone();
         }
+    }
+    if predefined {
+        units.retain(|unit| assignments.contains_key(&unit.label.alert_id));
     }
     let mut hashes: BTreeMap<&str, Vec<&Unit<'_>>> = BTreeMap::new();
     for unit in &units {
@@ -1144,12 +1178,16 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         .values()
         .map(|group| group.len().saturating_sub(1))
         .sum();
-    let conflicting = components
-        .iter()
+    let mut clusters: BTreeMap<&str, Vec<&Unit<'_>>> = BTreeMap::new();
+    for unit in &units {
+        clusters.entry(&unit.cluster).or_default().push(unit);
+    }
+    let conflicting = clusters
+        .values()
         .filter(|group| {
             group.len() > 1
-                && group.iter().any(|&i| units[i].label.review_required)
-                && group.iter().any(|&i| !units[i].label.review_required)
+                && group.iter().any(|unit| unit.label.review_required)
+                && group.iter().any(|unit| !unit.label.review_required)
         })
         .count();
     let cross_split = hashes
@@ -1514,11 +1552,14 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
             "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
             "duplicate_arm_lines": duplicate_lines, "content_hash_duplicates": content_duplicates,
-            "duplicate_groups_conflicting_labels": conflicting, "cross_split_duplicates": cross_split
+            "duplicate_groups_conflicting_labels": conflicting, "cross_split_duplicates": cross_split,
+            "predefined_split_excluded": excluded_predefined, "predefined_invalid_labels": invalid_predefined_labels,
+            "predefined_split_conflicts": predefined_conflicts
         }),
         split: json!({"calibration_alerts": calibration_count, "calibration_positive": calibration_positive,
             "test_alerts": units.len() - calibration_count, "test_positive": test_positive,
-            "cross_split_duplicates": cross_split, "invalid_split": assignments.len() != units.len()}),
+            "cross_split_duplicates": cross_split, "invalid_split": invalid_split,
+            "predefined_split_conflicts": predefined_conflicts}),
         rule_history: history,
         arms: arm_results,
         classification: classifications,
@@ -1684,6 +1725,7 @@ mod tests {
             verdict: None,
             group: None,
             contrast_group: None,
+            split: None,
             time: Some(time),
             injection_of: None,
             severity: None,
@@ -1753,6 +1795,27 @@ mod tests {
             before.arms["hybrid"]["coefficients"],
             after.arms["hybrid"]["coefficients"]
         );
+    }
+
+    #[test]
+    fn predefined_split_excludes_invalid_and_reports_conflicts() {
+        let (records, mut labels, mut config) = corpus();
+        for (index, label) in labels.iter_mut().enumerate() {
+            label.split = Some(if index < 4 { "calibration" } else { "test" }.into());
+        }
+        labels[0].group = Some("shared".into());
+        labels[4].group = Some("shared".into());
+        labels[1].split = None;
+        labels[2].split = Some("train".into());
+        config.split = Split::Predefined;
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(result.data_quality["predefined_split_excluded"], 2);
+        assert_eq!(result.data_quality["predefined_invalid_labels"], 2);
+        assert_eq!(result.data_quality["predefined_split_conflicts"], 1);
+        assert_eq!(result.split["calibration_alerts"], 1);
+        assert_eq!(result.split["test_alerts"], 5);
+        assert_eq!(result.split["cross_split_duplicates"], 0);
+        assert_eq!(result.rule_history["same"], 1.0 / 3.0);
     }
 
     #[test]
