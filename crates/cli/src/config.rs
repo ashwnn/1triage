@@ -16,8 +16,9 @@ use std::time::Duration;
 use triage_core::{DecisionRequest, DecisionResponse};
 use triage_providers::{
     AzureOpenAiAuth, AzureOpenAiConfig, AzureOpenAiProvider, DecisionProvider, FoundryAuth,
-    FoundryConfig, FoundryProvider, LocalConfig, LocalProvider, LocalWireFormat, MockProvider,
-    OpenRouterConfig, OpenRouterProvider, ProviderCapabilities, Router,
+    FoundryConfig, FoundryProvider, LocalConfig, LocalProvider, LocalWireFormat, LogprobConfig,
+    LogprobProvider, MockProvider, OpenRouterConfig, OpenRouterProvider, ProviderCapabilities,
+    Router,
 };
 use triage_sinks::{GenericWebhookConfig, GenericWebhookSink, GrokConfig, GrokSink, Sink};
 
@@ -295,7 +296,45 @@ fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>
             azure.auth = azure_auth(config)?;
             Ok(Arc::new(AzureOpenAiProvider::new(azure)?))
         }
+        "logprob" => {
+            let base_url = required_string(config, "base_url")?;
+            let model = required_string(config, "model")?;
+            let mut logprob = LogprobConfig::new(base_url, model);
+            // One request per question against a possibly local model:
+            // a longer default than the hosted decision adapters.
+            logprob.timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(60));
+            if let Some(top) = config.get("top_logprobs") {
+                let top = top
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(|| anyhow!("`top_logprobs` must be a positive integer"))?;
+                logprob.top_logprobs = top;
+            }
+            logprob.api_key = string_at(config, "api_key")
+                .filter(|v| !v.is_empty())
+                .or_else(|| auth_token(config))
+                .map(triage_providers::SecretString::new);
+            logprob.extra_body = logprob_extra_body(config)?;
+            Ok(Arc::new(LogprobProvider::new(logprob)?))
+        }
         other => Err(anyhow!("unsupported enabled provider type `{other}`")),
+    }
+}
+
+/// Optional `extra_body` mapping merged into every logprob request body.
+fn logprob_extra_body(config: &Value) -> Result<Option<serde_json::Map<String, JsonValue>>> {
+    let Some(value) = config.get("extra_body") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    if !value.is_mapping() {
+        return Err(anyhow!("`extra_body` must be a mapping"));
+    }
+    match serde_json::to_value(value).context("convert `extra_body` to JSON")? {
+        JsonValue::Object(map) => Ok(Some(map)),
+        _ => Err(anyhow!("`extra_body` must be a mapping with string keys")),
     }
 }
 
@@ -529,5 +568,114 @@ fn json_type_name(value: &JsonValue) -> &'static str {
         JsonValue::String(_) => "string",
         JsonValue::Array(_) => "array",
         JsonValue::Object(_) => "object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(yaml: &str) -> Value {
+        let mut value: Value = serde_yaml::from_str(yaml).unwrap();
+        interpolate_env(&mut value);
+        value
+    }
+
+    #[test]
+    fn builds_logprob_provider_from_yaml() {
+        let yaml = parse(
+            r#"
+providers:
+  adapters:
+    local-llm:
+      type: logprob
+      base_url: "http://127.0.0.1:8081/v1"
+      model: "qwen3-4b-instruct-2507"
+      api_key: "${TRIAGE_TEST_UNSET_LOGPROB_KEY:-}"
+      timeout: "45s"
+      top_logprobs: 10
+      extra_body:
+        cache_prompt: true
+        chat_template_kwargs:
+          enable_thinking: false
+  routing:
+    default: local-llm
+"#,
+        );
+        let adapter = &yaml["providers"]["adapters"]["local-llm"];
+        let extra = logprob_extra_body(adapter).unwrap().unwrap();
+        assert_eq!(extra["cache_prompt"], JsonValue::Bool(true));
+        assert_eq!(
+            extra["chat_template_kwargs"]["enable_thinking"],
+            JsonValue::Bool(false)
+        );
+        let provider = build_provider(&yaml).unwrap();
+        let capabilities = provider.capabilities();
+        assert_eq!(capabilities.provider, "logprob");
+        assert_eq!(capabilities.model, "qwen3-4b-instruct-2507");
+        assert!(!capabilities.calibrated);
+    }
+
+    #[test]
+    fn logprob_requires_base_url_and_model() {
+        let missing_url = parse(
+            "providers:
+  adapters:
+    l:
+      type: logprob
+      model: m
+",
+        );
+        let error = format!("{:#}", build_provider(&missing_url).err().unwrap());
+        assert!(error.contains("base_url"), "{error}");
+        let missing_model = parse(
+            "providers:
+  adapters:
+    l:
+      type: logprob
+      base_url: http://x
+",
+        );
+        let error = format!("{:#}", build_provider(&missing_model).err().unwrap());
+        assert!(error.contains("model"), "{error}");
+    }
+
+    #[test]
+    fn logprob_rejects_bad_extra_body_and_top_logprobs() {
+        let reserved = parse(
+            "providers:
+  adapters:
+    l:
+      type: logprob
+      base_url: http://x
+      model: m
+      extra_body:
+        temperature: 1
+",
+        );
+        let error = format!("{:#}", build_provider(&reserved).err().unwrap());
+        assert!(error.contains("temperature"), "{error}");
+        let not_mapping = parse(
+            "providers:
+  adapters:
+    l:
+      type: logprob
+      base_url: http://x
+      model: m
+      extra_body: [1]
+",
+        );
+        assert!(build_provider(&not_mapping).is_err());
+        let bad_top = parse(
+            "providers:
+  adapters:
+    l:
+      type: logprob
+      base_url: http://x
+      model: m
+      top_logprobs: many
+",
+        );
+        assert!(build_provider(&bad_top).is_err());
     }
 }
