@@ -192,17 +192,52 @@ fn time_known(alert: &Alert) -> bool {
         })
 }
 
-/// SHA-256 of the canonical alert-only model state. Unknown alert times are
-/// pinned to the Unix epoch so the digest does not depend on receipt time.
+/// SHA-256 of canonical alert-only state after removing each alert's `id`,
+/// `time`, and `tenant_id`, and recursively removing `id`, `time`, `timestamp`,
+/// `@timestamp`, and `schema` keys from its raw payload.
 pub fn content_hash(alert: &Alert) -> Result<String> {
     let mut alert = alert.clone();
     if !time_known(&alert) {
         alert.time = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
     }
-    let state = StateBuilder::default()
+    let mut state = StateBuilder::default()
         .build(std::slice::from_ref(&alert), &[])
         .map_err(|e| anyhow::anyhow!("build alert-only state: {e}"))?;
+    if let Some(alerts) = state.get_mut("alerts").and_then(Value::as_array_mut) {
+        for alert in alerts {
+            if let Some(alert) = alert.as_object_mut() {
+                for key in ["id", "time", "tenant_id"] {
+                    alert.remove(key);
+                }
+                if let Some(raw) = alert.get_mut("raw_payload_untrusted_data") {
+                    strip_raw_identifiers(raw);
+                }
+            }
+        }
+    }
     Ok(sha256_hex(canonical_json_value(&state)))
+}
+
+fn strip_raw_identifiers(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| {
+                !matches!(
+                    key.as_str(),
+                    "id" | "time" | "timestamp" | "@timestamp" | "schema"
+                )
+            });
+            for value in map.values_mut() {
+                strip_raw_identifiers(value);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                strip_raw_identifiers(value);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn fact_lite(facts: &[Fact]) -> Vec<FactLite> {
@@ -784,6 +819,43 @@ pub fn models_observed(records: &[ScoredRecord]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn content_hash_ignores_ids_and_timestamps_but_not_content() {
+        let fixture = json!({
+            "schema": "1triage.eval-alert/v1", "id": "a", "time": "2026-01-01T00:00:00Z",
+            "source": {"rule_id":"r", "rule":"rule"}, "severity_original":"high",
+            "evidence": [{"id":"inner-a", "timestamp":"old", "@timestamp":"old",
+                "nested":{"time":"old", "schema":"v1", "description":"same"}}]
+        });
+        let mut twin = fixture.clone();
+        twin["id"] = json!("b");
+        twin["time"] = json!("2026-01-02T00:00:00Z");
+        twin["evidence"][0]["id"] = json!("inner-b");
+        twin["evidence"][0]["timestamp"] = json!("new");
+        twin["evidence"][0]["@timestamp"] = json!("new");
+        twin["evidence"][0]["nested"]["time"] = json!("new");
+        twin["evidence"][0]["nested"]["schema"] = json!("v2");
+        let mut changed = twin.clone();
+        changed["evidence"][0]["nested"]["description"] = json!("different");
+        let pipeline = StandardPipeline::new(
+            triage_server::store::Store::open_memory().unwrap(),
+            Arc::new(MockProvider::default()),
+            "http://localhost",
+        )
+        .unwrap();
+        let mut hashes = Vec::new();
+        for payload in [fixture, twin, changed] {
+            let result = pipeline
+                .evaluate_alerts("tenant", "generic", payload, &EvalOptions::default())
+                .await
+                .unwrap();
+            hashes.push(content_hash(&result[0].alert).unwrap());
+        }
+        assert_eq!(hashes[0], hashes[1]);
+        assert_ne!(hashes[0], hashes[2]);
+    }
 
     fn features(id: &str) -> AlertFeatures {
         AlertFeatures {

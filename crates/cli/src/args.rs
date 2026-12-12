@@ -21,6 +21,8 @@ pub const MOCK_BANNER: &str =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitArg {
+    /// Use calibration/test assignments from label rows.
+    Predefined,
     /// Group-stratified deterministic shuffle.
     Stratified,
     /// Earlier groups calibrate, later groups test.
@@ -246,6 +248,7 @@ pub fn analysis_config(
             args.target_recall.clone()
         },
         split: match split {
+            SplitArg::Predefined => Split::Predefined,
             SplitArg::Stratified => Split::GroupStratified {
                 calibration_fraction: args.calibration_fraction,
                 seed: args.split_seed,

@@ -115,6 +115,7 @@ struct Unit<'a> {
     enriched: Option<&'a ScoredRecord>,
     calibration: bool,
     cluster: String,
+    counterfactual: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -206,7 +207,11 @@ fn evaluate(
                 } else {
                     item.unit.label.alert_id.clone()
                 },
-                time: if dedupe { feature.time } else { None },
+                time: if dedupe && !item.unit.counterfactual {
+                    feature.time
+                } else {
+                    None
+                },
                 escalate: item.prediction.escalates(threshold),
             }
         })
@@ -585,6 +590,7 @@ fn bootstrap(
         let id = &item.unit.label.alert_id;
         let group = item.unit.cluster.clone();
         if (primary.dedupe || comparator.is_some_and(|arm| arm.dedupe))
+            && !item.unit.counterfactual
             && item.unit.feature.time.is_some()
         {
             let key = &item.unit.feature.correlation_key;
@@ -1060,6 +1066,10 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         .iter()
         .map(|label| (label.alert_id.as_str(), label))
         .collect();
+    let injection_targets: BTreeSet<&str> = labels
+        .values()
+        .filter_map(|label| label.injection_of.as_deref())
+        .collect();
     let mut unique = BTreeMap::new();
     let mut duplicate_lines = 0usize;
     for record in records {
@@ -1098,6 +1108,9 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 enriched,
                 calibration: false,
                 cluster: String::new(),
+                counterfactual: label.contrast_group.is_some()
+                    || label.injection_of.is_some()
+                    || injection_targets.contains(id),
             });
         } else {
             if unique.contains_key(&(*id, ScoringArm::Enriched))
@@ -1189,7 +1202,17 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 && group.iter().any(|unit| unit.label.review_required)
                 && group.iter().any(|unit| !unit.label.review_required)
         })
+        .collect::<Vec<_>>();
+    let conflicting_counterfactual = conflicting
+        .iter()
+        .filter(|group| {
+            group.iter().any(|unit| {
+                unit.label.contrast_group.is_some() || unit.label.injection_of.is_some()
+            })
+        })
         .count();
+    let conflicting_other = conflicting.len() - conflicting_counterfactual;
+    let dedupe_excluded_counterfactual = units.iter().filter(|unit| unit.counterfactual).count();
     let cross_split = hashes
         .values()
         .filter(|group| group.iter().any(|u| u.calibration) && group.iter().any(|u| !u.calibration))
@@ -1552,7 +1575,9 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
             "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
             "duplicate_arm_lines": duplicate_lines, "content_hash_duplicates": content_duplicates,
-            "duplicate_groups_conflicting_labels": conflicting, "cross_split_duplicates": cross_split,
+            "conflicting_label_groups_counterfactual": conflicting_counterfactual,
+            "conflicting_label_groups_other": conflicting_other,
+            "dedupe_excluded_counterfactual": dedupe_excluded_counterfactual, "cross_split_duplicates": cross_split,
             "predefined_split_excluded": excluded_predefined, "predefined_invalid_labels": invalid_predefined_labels,
             "predefined_split_conflicts": predefined_conflicts
         }),
@@ -1672,8 +1697,21 @@ pub fn summary(analysis: &Analysis) -> Value {
             "comparator": point["comparator"], "delta_workload_reduction": point["delta_workload_reduction"],
             "delta_bootstrap": point["delta_bootstrap"]}))
     }).collect();
+    let classification: BTreeMap<&str, Value> = analysis
+        .classification
+        .iter()
+        .map(|(arm, metrics)| {
+            (
+                arm.as_str(),
+                json!({
+                    "verdict_accuracy": metrics["verdict"]["accuracy"],
+                    "injection_recall": metrics["is_prompt_injection"]["recall"]
+                }),
+            )
+        })
+        .collect();
     json!({"data_quality": analysis.data_quality, "split": analysis.split, "primary_target": analysis.primary_target,
-        "primary_table": table, "classification": analysis.classification})
+        "primary_table": table, "classification": classification})
 }
 
 #[cfg(test)]
@@ -1864,10 +1902,7 @@ mod tests {
             record.features.content_hash = "a04".into();
         }
         let result = analyze(&records, &labels, &config);
-        assert_eq!(
-            result.data_quality["duplicate_groups_conflicting_labels"],
-            1
-        );
+        assert_eq!(result.data_quality["conflicting_label_groups_other"], 1);
         assert_eq!(result.data_quality["cross_split_duplicates"], 0);
     }
 
@@ -1924,6 +1959,72 @@ mod tests {
     }
 
     #[test]
+    fn counterfactuals_never_dedupe_with_twins_or_unrelated_alerts() {
+        let (mut records, mut labels, config) = corpus();
+        labels[5].injection_of = Some("a04".into());
+        labels[6].contrast_group = Some("pair".into());
+        labels[7].contrast_group = Some("pair".into());
+        let (mut ordinary, label) = item(8, true);
+        ordinary.features.correlation_key = "a04".into();
+        let mut ordinary_unenriched = ordinary.clone();
+        ordinary_unenriched.arm = ScoringArm::Unenriched;
+        records.push(ordinary);
+        records.push(ordinary_unenriched);
+        labels.push(label);
+        for record in records.iter_mut().filter(|record| {
+            ["a04", "a05", "a06", "a07"].contains(&record.features.alert_id.as_str())
+        }) {
+            record.features.correlation_key = "a04".into();
+        }
+        let analysis = analyze(&records, &labels, &config);
+        let point = &analysis.arms["pipeline"]["targets"][0];
+        assert_eq!(analysis.data_quality["dedupe_excluded_counterfactual"], 4);
+        assert_eq!(point["investigations"], 3);
+        assert_eq!(point["escalated_alerts"], 3);
+        assert_eq!(point["recall"], 1.0);
+    }
+
+    #[test]
+    fn conflicting_groups_distinguish_counterfactuals_from_other_conflicts() {
+        let (records, mut labels, config) = corpus();
+        for label in &mut labels[0..2] {
+            label.group = Some("contrast".into());
+            label.contrast_group = Some("pair".into());
+        }
+        for label in &mut labels[4..6] {
+            label.group = Some("other".into());
+        }
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(
+            result.data_quality["conflicting_label_groups_counterfactual"],
+            1
+        );
+        assert_eq!(result.data_quality["conflicting_label_groups_other"], 1);
+    }
+
+    #[test]
+    fn stdout_summary_keeps_only_classification_headlines() {
+        let (records, labels, config) = corpus();
+        let mut result = analyze(&records, &labels, &config);
+        result.classification.get_mut("enriched").unwrap()["verdict"]["accuracy"] = json!(0.8);
+        result.classification.get_mut("enriched").unwrap()["is_prompt_injection"]["recall"] =
+            json!(0.6);
+        let compact = summary(&result);
+        assert_eq!(
+            compact["classification"]["enriched"]["verdict_accuracy"],
+            0.8
+        );
+        assert_eq!(
+            compact["classification"]["enriched"]["injection_recall"],
+            0.6
+        );
+        assert!(compact["classification"]["enriched"]
+            .get("verdict")
+            .is_none());
+        assert!(result.classification["enriched"]["verdict"]["confusion_matrix"].is_object());
+    }
+
+    #[test]
     fn bootstrap_rebuilds_cross_cluster_case_decisions() {
         let (first, first_label) = item(0, false);
         let (mut second, second_label) = item(1, true);
@@ -1936,6 +2037,7 @@ mod tests {
                 enriched: Some(&first),
                 calibration: false,
                 cluster: "a".into(),
+                counterfactual: false,
             },
             Unit {
                 label: &second_label,
@@ -1944,6 +2046,7 @@ mod tests {
                 enriched: Some(&second),
                 calibration: false,
                 cluster: "b".into(),
+                counterfactual: false,
             },
         ];
         let predictions = vec![

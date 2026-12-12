@@ -862,8 +862,16 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
         ("Duplicate alert/arm lines", "duplicate_arm_lines"),
         ("Content-hash duplicates", "content_hash_duplicates"),
         (
-            "Duplicate groups with conflicting labels",
-            "duplicate_groups_conflicting_labels",
+            "Other conflicting-label groups",
+            "conflicting_label_groups_other",
+        ),
+        (
+            "Counterfactual groups with conflicting labels (expected)",
+            "conflicting_label_groups_counterfactual",
+        ),
+        (
+            "Counterfactual alerts excluded from deduplication",
+            "dedupe_excluded_counterfactual",
         ),
         (
             "Cross-split duplicate content groups",
@@ -890,6 +898,12 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     };
     quality_rows.push(vec!["Rejected label rows".into(), text(rejected)]);
     output.push_str(&table(&["Measure", "Count"], &quality_rows));
+    if let Some(count) = quality["conflicting_label_groups_other"]
+        .as_u64()
+        .filter(|count| *count > 0)
+    {
+        let _ = write!(output, "<p class=\"notice\">Warning: conflicting review labels in {count} non-counterfactual group(s).</p>");
+    }
     output.push_str("<p class=\"muted\">Rejected label rows are shown only when supplied by the caller; they cannot be recovered from accepted labels alone.</p></section><section><h2>Provenance</h2>");
     if let Some(manifest) = &ctx.manifest {
         let json = serde_json::to_string_pretty(manifest).unwrap_or_else(|_| "{}".into());
@@ -991,6 +1005,21 @@ mod tests {
             Value::Null;
         let html = render_html(&analysis, &context());
         assert!(html.contains("cannot be assessed because the interval is unavailable"));
+    }
+
+    #[test]
+    fn only_non_counterfactual_conflicts_trigger_a_warning() {
+        let mut analysis = example();
+        analysis.data_quality["conflicting_label_groups_counterfactual"] = json!(2);
+        analysis.data_quality["conflicting_label_groups_other"] = json!(0);
+        let html = render_html(&analysis, &context());
+        assert!(html.contains("Counterfactual groups with conflicting labels (expected)"));
+        assert!(!html.contains("Warning: conflicting review labels in"));
+        analysis.data_quality["conflicting_label_groups_other"] = json!(1);
+        let html = render_html(&analysis, &context());
+        assert!(
+            html.contains("Warning: conflicting review labels in 1 non-counterfactual group(s)")
+        );
     }
 
     #[test]
