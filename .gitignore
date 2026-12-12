@@ -15,3 +15,9 @@ __pycache__/
 
 # external benchmark downloads and converted fixtures (data licences prohibit redistribution)
 /eval/external/generated/
+
+# experiment outputs: aggregate artifacts are committed; row-level scores only
+# for project-owned data (external datasets have redistribution limits)
+/eval/results/**/scored.jsonl
+!/eval/results/*/corpus/*/scored.jsonl
+!/eval/results/*/wazuh-lab/*/scored.jsonl
