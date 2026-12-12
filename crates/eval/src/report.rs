@@ -136,6 +136,59 @@ fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     output
 }
 
+fn exploratory_table(analysis: &Analysis, show_baselines: bool) -> String {
+    let rows = analysis
+        .exploratory
+        .iter()
+        .filter(|(name, _)| {
+            show_baselines
+                || !name.starts_with("deterministic[")
+                    && !name.starts_with("deterministic_enriched[")
+        })
+        .map(|(name, arm)| {
+            let point = arm["targets"]
+                .as_array()
+                .and_then(|points| points.first())
+                .cloned()
+                .unwrap_or(Value::Null);
+            vec![
+                name.clone(),
+                format!(
+                    "{} {}",
+                    percent(&point["workload_reduction"]),
+                    ci(&point["workload_reduction_ci"])
+                ),
+                percent(&point["recall"]),
+                text(&point["missed_count"]),
+                format!(
+                    "{}: {} {}",
+                    text(&point["comparator"]),
+                    percent(&point["delta_workload_reduction"]),
+                    ci(&point["delta_bootstrap"]["ci"])
+                ),
+                format!(
+                    "{} {}",
+                    percent(&point["delta_vs_no_dedupe_comparator"]["point"]),
+                    ci(&point["delta_vs_no_dedupe_comparator"]["bootstrap"]["ci"])
+                ),
+                decimal(&arm["discrimination"]["auroc"], 3),
+            ]
+        })
+        .collect::<Vec<_>>();
+    table(
+        &[
+            "Arm",
+            "WR [95% CI]",
+            "Recall",
+            "Missed",
+            "ΔWR vs comparator [95% CI]",
+            "ΔWR vs deterministic enriched, no dedupe [95% CI]",
+            "AUROC",
+        ],
+        &rows,
+    )
+}
+
 fn svg_start(title: &str, height: usize) -> String {
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="{height}" viewBox="0 0 800 {height}" role="img" font-family="system-ui, sans-serif"><title>{}</title>"#,
@@ -455,13 +508,25 @@ fn verdict(analysis: &Analysis) -> String {
             analysis.primary_target, 100.0 * model, 100.0 * baseline, comparator_name, significance),
         _ => "The pipeline or comparator operating point is unavailable; no workload comparison can be made.".into(),
     };
+    let merged = analysis.data_quality["dedupe_merged_alerts_test"]
+        .as_u64()
+        .unwrap_or(0);
+    let total = analysis.split["test_alerts"].as_u64().unwrap_or(0);
+    let note = if total > 0 && merged as f64 / total as f64 > 0.2 {
+        format!(
+            "<p>Deduplication merged {:.1}% of test alerts; see dedupe sensitivity.</p>",
+            100.0 * merged as f64 / total as f64
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "<div class=\"verdict\"><p class=\"lead\">{}</p><dl class=\"metrics\"><div><dt>Pipeline workload reduction</dt><dd>{} {}</dd></div><div><dt>Comparator: {}</dt><dd>{} {}</dd></div><div><dt>Difference in workload reduction</dt><dd>{} {}</dd></div><div><dt>Bootstrap P(Δ ≤ 0)</dt><dd>{}</dd></div><div><dt>Test recall · Wilson 95% CI</dt><dd>{} {}</dd></div><div><dt>Review-required missed</dt><dd>{}</dd></div></dl></div>",
+        "<div class=\"verdict\"><p class=\"lead\">{}</p><dl class=\"metrics\"><div><dt>Pipeline workload reduction</dt><dd>{} {}</dd></div><div><dt>Comparator: {}</dt><dd>{} {}</dd></div><div><dt>Difference in workload reduction</dt><dd>{} {}</dd></div><div><dt>Bootstrap P(Δ ≤ 0)</dt><dd>{}</dd></div><div><dt>Test recall · Wilson 95% CI</dt><dd>{} {}</dd></div><div><dt>Review-required missed</dt><dd>{}</dd></div></dl>{}</div>",
         escape(&sentence), escape(&percent(&pipeline["workload_reduction"])),
         escape(&ci(&pipeline["workload_reduction_ci"])), escape(comparator_name),
         escape(&percent(&comparator["workload_reduction"])), escape(&ci(&comparator["workload_reduction_ci"])),
         escape(&percent(delta)), escape(&ci(delta_ci)), escape(&percent(&pipeline["delta_bootstrap"]["probability_nonpositive"])),
-        escape(&percent(&pipeline["recall"])), escape(&ci(&pipeline["recall_wilson_ci"])), escape(&text(&pipeline["missed_count"]))
+        escape(&percent(&pipeline["recall"])), escape(&ci(&pipeline["recall_wilson_ci"])), escape(&text(&pipeline["missed_count"])), note
     )
 }
 
@@ -847,6 +912,8 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     }
     output.push_str("<h3>Abstention and uncertainty</h3>");
     output.push_str(&abstention_table(analysis));
+    output.push_str("</section><section><h2>Exploratory analyses (not pre-registered)</h2><p>These analyses were added after observing results and must not be read as confirmatory.</p>");
+    output.push_str(&exploratory_table(analysis, ctx.show_baselines));
     output.push_str("</section><section><h2>Cost and latency</h2><p>Reported costs exclude responses without a cost; per-1k values are not estimates of missing charges.</p>");
     output.push_str(&runtime_table(analysis));
     output.push_str("</section><section><h2>Data quality</h2>");
@@ -956,6 +1023,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            exploratory: BTreeMap::new(),
             classification: BTreeMap::new(),
             runtime: BTreeMap::new(),
             calibration: BTreeMap::new(),
@@ -995,6 +1063,32 @@ mod tests {
     }
 
     #[test]
+    fn exploratory_section_is_labeled_and_escaped() {
+        let mut analysis = example();
+        analysis.exploratory.insert("model[<script>]".into(), json!({
+            "available": true,
+            "targets": [{"comparator":"<script>","workload_reduction":0.5,"recall":1.0,"missed_count":0}],
+            "discrimination": {"auroc": 0.9}
+        }));
+        let html = render_html(&analysis, &context());
+        assert!(html.contains("Exploratory analyses (not pre-registered)"));
+        assert!(html.contains("added after observing results"));
+        assert!(html.contains("model[&lt;script&gt;]"));
+        assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn verdict_warns_only_when_more_than_twenty_percent_are_merged() {
+        let mut analysis = example();
+        analysis.split["test_alerts"] = json!(10);
+        analysis.data_quality["dedupe_merged_alerts_test"] = json!(2);
+        assert!(!verdict(&analysis).contains("Deduplication merged"));
+        analysis.data_quality["dedupe_merged_alerts_test"] = json!(3);
+        assert!(verdict(&analysis)
+            .contains("Deduplication merged 30.0% of test alerts; see dedupe sensitivity."));
+    }
+
+    #[test]
     fn verdict_does_not_overclaim_when_interval_spans_zero() {
         let mut analysis = example();
         analysis.arms.get_mut("pipeline").unwrap()["targets"][0]["delta_bootstrap"]["ci"]
@@ -1024,13 +1118,18 @@ mod tests {
 
     #[test]
     fn hidden_baselines_still_appear_in_verdict_but_not_in_tables_or_charts() {
-        let analysis = example();
+        let mut analysis = example();
+        analysis.exploratory.insert(
+            "deterministic[no_dedupe]".into(),
+            json!({"available": true, "targets": []}),
+        );
         let mut ctx = context();
         let all = render_html(&analysis, &ctx);
         assert!(all.contains("<td>Deterministic</td>"));
         ctx.show_baselines = false;
         let html = render_html(&analysis, &ctx);
         assert!(!html.contains("<td>Deterministic</td>"));
+        assert!(!html.contains("<td>deterministic[no_dedupe]</td>"));
         assert!(!html.contains(">Deterministic</text>"));
         assert!(html.contains("Comparator: Deterministic"));
     }

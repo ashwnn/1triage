@@ -65,6 +65,9 @@ pub struct Analysis {
     pub rule_history: BTreeMap<String, f64>,
     /// Per-arm operating points, curves, and flags.
     pub arms: BTreeMap<String, Value>,
+    /// Post-hoc, non-confirmatory component and uncertainty analyses.
+    #[serde(default)]
+    pub exploratory: BTreeMap<String, Value>,
     /// Classification metrics by scoring arm.
     pub classification: BTreeMap<String, Value>,
     /// Provider runtime and cost by scoring arm.
@@ -196,27 +199,7 @@ fn evaluate(
     };
     let mut decisions = BTreeMap::new();
     let mut investigations = BTreeMap::new();
-    let units: Vec<CaseUnit> = observations
-        .iter()
-        .map(|item| {
-            let feature = item.unit.feature;
-            CaseUnit {
-                alert_id: item.unit.label.alert_id.clone(),
-                correlation_key: if dedupe {
-                    feature.correlation_key.clone()
-                } else {
-                    item.unit.label.alert_id.clone()
-                },
-                time: if dedupe && !item.unit.counterfactual {
-                    feature.time
-                } else {
-                    None
-                },
-                escalate: item.prediction.escalates(threshold),
-            }
-        })
-        .collect();
-    for case in deduplicate(&units, window) {
+    for case in cases(observations, threshold, dedupe, window) {
         if case.escalate {
             counts.investigations += 1;
             if let Some(first) = case.alert_ids.first() {
@@ -237,6 +220,35 @@ fn evaluate(
         counts.covered += usize::from(escalated && item.unit.label.review_required);
     }
     (counts, decisions, investigations)
+}
+
+fn cases(
+    observations: &[Observation<'_>],
+    threshold: Option<f64>,
+    dedupe: bool,
+    window: u64,
+) -> Vec<crate::partition::Case> {
+    let units: Vec<CaseUnit> = observations
+        .iter()
+        .map(|item| {
+            let feature = item.unit.feature;
+            CaseUnit {
+                alert_id: item.unit.label.alert_id.clone(),
+                correlation_key: if dedupe {
+                    feature.correlation_key.clone()
+                } else {
+                    item.unit.label.alert_id.clone()
+                },
+                time: if dedupe && !item.unit.counterfactual {
+                    feature.time
+                } else {
+                    None
+                },
+                escalate: item.prediction.escalates(threshold),
+            }
+        })
+        .collect();
+    deduplicate(&units, window)
 }
 
 fn forced_counts(items: &[Observation<'_>]) -> BTreeMap<String, usize> {
@@ -321,10 +333,18 @@ fn pipeline_record<'a>(unit: &'a Unit<'_>, enrichment_available: bool) -> Option
     }
 }
 
-fn record_prediction(record: Option<&ScoredRecord>) -> Prediction {
+fn record_prediction(record: Option<&ScoredRecord>, component: Option<&str>) -> Prediction {
     match record {
         Some(record) if record.status == ScoreStatus::Scored => {
-            match primary_score(&record.raw_answers) {
+            let components = score_components(&record.raw_answers);
+            let score = match component {
+                Some("is_malicious") => components.is_malicious,
+                Some("needs_human") => components.needs_human,
+                Some("verdict_attention") => components.verdict_attention,
+                Some(_) => None,
+                None => primary_score(&record.raw_answers),
+            };
+            match score {
                 Some(score) => Prediction {
                     score: Some(score),
                     reasons: Vec::new(),
@@ -464,11 +484,13 @@ fn predictions(
     enriched: bool,
     coefficients: Option<&[f64]>,
 ) -> Vec<Prediction> {
+    let (base, variant) = arm_variant(name);
+    let component = variant.filter(|variant| !matches!(*variant, "no_uncertainty" | "no_dedupe"));
     units
         .iter()
         .map(|unit| {
             let guard = unit.feature.guard_detected;
-            match name {
+            match base {
                 "escalate_all" => Prediction {
                     score: Some(1.0),
                     reasons: vec!["always"],
@@ -492,7 +514,7 @@ fn predictions(
                     };
                     if guard {
                         prediction.reasons.push("guard");
-                    } else if name == "deterministic_enriched" {
+                    } else if base == "deterministic_enriched" {
                         match first_match(&config.fact_rules, &unit.feature.facts) {
                             Some(FactEffect::Escalate) => prediction.reasons.push("fact_rule"),
                             Some(FactEffect::Suppress) => prediction.score = Some(0.0),
@@ -501,22 +523,23 @@ fn predictions(
                     }
                     prediction
                 }
-                "model" => record_prediction(unit.unenriched),
-                "model_enriched" => record_prediction(unit.enriched),
+                "model" => record_prediction(unit.unenriched, component),
+                "model_enriched" => record_prediction(unit.enriched, component),
                 "pipeline" | "hybrid" => {
                     let record = pipeline_record(unit, enriched);
-                    let mut prediction = record_prediction(record);
+                    let mut prediction = record_prediction(record, component);
                     if guard {
                         prediction.reasons.push("guard");
                     }
-                    if record
-                        .and_then(|record| record.raw_answers.get("verdict"))
-                        .and_then(|answer| answer.confidence())
-                        .is_some_and(|confidence| confidence < config.uncertainty_confidence)
+                    if variant != Some("no_uncertainty")
+                        && record
+                            .and_then(|record| record.raw_answers.get("verdict"))
+                            .and_then(|answer| answer.confidence())
+                            .is_some_and(|confidence| confidence < config.uncertainty_confidence)
                     {
                         prediction.reasons.push("uncertainty");
                     }
-                    if name == "hybrid" {
+                    if base == "hybrid" {
                         if let (Some(score), Some(coefficients)) = (prediction.score, coefficients)
                         {
                             let x = features(unit, score, history);
@@ -561,19 +584,95 @@ fn predictions(
         .collect()
 }
 
+fn arm_variant(name: &str) -> (&str, Option<&str>) {
+    match name.split_once('[') {
+        Some((base, variant)) => (base, variant.strip_suffix(']')),
+        None => (name, None),
+    }
+}
+
+const EXPLORATORY_ARMS: [&str; 14] = [
+    "model[is_malicious]",
+    "model[needs_human]",
+    "model[verdict_attention]",
+    "model_enriched[is_malicious]",
+    "model_enriched[needs_human]",
+    "model_enriched[verdict_attention]",
+    "pipeline[is_malicious]",
+    "pipeline[needs_human]",
+    "pipeline[verdict_attention]",
+    "pipeline[no_uncertainty]",
+    "deterministic[no_dedupe]",
+    "deterministic_enriched[no_dedupe]",
+    "pipeline[no_dedupe]",
+    "hybrid[no_dedupe]",
+];
+
 #[derive(Clone, Copy)]
 struct BootstrapArm<'a, 'b> {
     items: &'a [Observation<'b>],
     decisions: &'a BTreeMap<String, bool>,
     investigations: &'a BTreeMap<String, usize>,
-    threshold: Option<f64>,
     dedupe: bool,
+}
+
+fn bootstrap_groups(
+    items: &[Observation<'_>],
+    dedupe_cases: &[crate::partition::Case],
+) -> BTreeMap<String, String> {
+    let names: Vec<String> = items
+        .iter()
+        .map(|item| item.unit.cluster.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let index: BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.as_str(), i))
+        .collect();
+    let by_alert: BTreeMap<&str, usize> = items
+        .iter()
+        .map(|item| {
+            (
+                item.unit.label.alert_id.as_str(),
+                index[item.unit.cluster.as_str()],
+            )
+        })
+        .collect();
+    let mut parents: Vec<usize> = (0..names.len()).collect();
+    fn root(parents: &mut [usize], mut i: usize) -> usize {
+        while parents[i] != i {
+            parents[i] = parents[parents[i]];
+            i = parents[i];
+        }
+        i
+    }
+    for case in dedupe_cases {
+        if let Some(first) = case.alert_ids.first() {
+            for id in case.alert_ids.iter().skip(1) {
+                let a = root(&mut parents, by_alert[first.as_str()]);
+                let b = root(&mut parents, by_alert[id.as_str()]);
+                parents[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.clone(), names[root(&mut parents, i)].clone()))
+        .collect()
+}
+
+struct BootstrapGroups {
+    dedupe: BTreeMap<String, String>,
+    no_dedupe: BTreeMap<String, String>,
 }
 
 fn bootstrap(
     primary: BootstrapArm<'_, '_>,
     comparator: Option<BootstrapArm<'_, '_>>,
-    window: u64,
+    bootstrap_groups: &BootstrapGroups,
     resamples: usize,
     seed: u64,
 ) -> (
@@ -584,20 +683,14 @@ fn bootstrap(
 ) {
     let mut groups: BTreeMap<String, Counts> = BTreeMap::new();
     let mut comparison: BTreeMap<String, Counts> = BTreeMap::new();
-    let mut correlated = BTreeMap::new();
-    let mut crosses_clusters = false;
+    let clusters = if primary.dedupe || comparator.is_some_and(|arm| arm.dedupe) {
+        &bootstrap_groups.dedupe
+    } else {
+        &bootstrap_groups.no_dedupe
+    };
     for item in primary.items {
         let id = &item.unit.label.alert_id;
-        let group = item.unit.cluster.clone();
-        if (primary.dedupe || comparator.is_some_and(|arm| arm.dedupe))
-            && !item.unit.counterfactual
-            && item.unit.feature.time.is_some()
-        {
-            let key = &item.unit.feature.correlation_key;
-            if let Some(previous) = correlated.insert(key, &item.unit.cluster) {
-                crosses_clusters |= previous != &item.unit.cluster;
-            }
-        }
+        let group = clusters[&item.unit.cluster].clone();
         let positive = item.unit.label.review_required;
         let escalate = primary.decisions.get(id).copied().unwrap_or(true);
         let entry = groups.entry(group.clone()).or_default();
@@ -617,47 +710,18 @@ fn bootstrap(
         return (None, None, None, None);
     }
     let mut rng = SplitMix64::new(seed);
-    let group_indices: BTreeMap<&str, usize> = groups
-        .iter()
-        .enumerate()
-        .map(|(i, (key, _))| (key.as_str(), i))
-        .collect();
     let (mut wr, mut recall, mut precision, mut delta) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..resamples {
         let mut counts = Counts::default();
         let mut comparator_investigations = 0;
-        let mut frequency = vec![0usize; groups.len()];
         for _ in 0..groups.len() {
             let Some(index) = rng.index(groups.len()) else {
                 break;
             };
-            frequency[index] += 1;
             let (key, group) = groups[index];
             counts.add(group);
             comparator_investigations += comparison.get(key).map(|c| c.investigations).unwrap_or(0);
-        }
-        if crosses_clusters {
-            counts = Counts::default();
-            comparator_investigations = 0;
-            for layer in 0..frequency.iter().copied().max().unwrap_or(0) {
-                let selected = |item: &&Observation<'_>| {
-                    group_indices
-                        .get(item.unit.cluster.as_str())
-                        .is_some_and(|&index| frequency[index] > layer)
-                };
-                let subset: Vec<Observation<'_>> =
-                    primary.items.iter().filter(selected).cloned().collect();
-                counts.add(&evaluate(&subset, primary.threshold, primary.dedupe, window).0);
-                if let Some(arm) = comparator {
-                    let subset: Vec<Observation<'_>> =
-                        arm.items.iter().filter(selected).cloned().collect();
-                    comparator_investigations +=
-                        evaluate(&subset, arm.threshold, arm.dedupe, window)
-                            .0
-                            .investigations;
-                }
-            }
         }
         if let Some(value) = counts.workload_reduction() {
             wr.push(value);
@@ -1239,6 +1303,21 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         *arm == ScoringArm::Unenriched && record.status != ScoreStatus::Skipped
     });
     let coefficients = fit_hybrid(&units, &history, enriched_available);
+    let grouping_scores = predictions(
+        "deterministic",
+        &units,
+        &history,
+        config,
+        enriched_available,
+        coefficients.as_deref(),
+    );
+    let grouping_items = observations(&units, &grouping_scores, false);
+    // All dedupe arms use the same alert-feature-derived case membership.
+    let dedupe_cases = cases(&grouping_items, None, true, config.dedupe_window_secs);
+    let bootstrap_groups = BootstrapGroups {
+        dedupe: bootstrap_groups(&grouping_items, &dedupe_cases),
+        no_dedupe: bootstrap_groups(&grouping_items, &[]),
+    };
     let names = [
         "escalate_all",
         "siem_severity",
@@ -1252,8 +1331,9 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     ];
     let mut prediction_map = BTreeMap::new();
     let mut arm_results = BTreeMap::new();
-    for name in names {
-        let available = match name {
+    for name in names.into_iter().chain(EXPLORATORY_ARMS) {
+        let (base, variant) = arm_variant(name);
+        let available = match base {
             "model" => unenriched_available,
             "model_enriched" => enriched_available,
             "pipeline" | "hybrid" | "pipeline_default_policy" => {
@@ -1276,10 +1356,11 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             enriched_available,
             coefficients.as_deref(),
         );
-        let dedupe = matches!(
-            name,
-            "deterministic" | "deterministic_enriched" | "pipeline" | "hybrid"
-        );
+        let dedupe = variant != Some("no_dedupe")
+            && matches!(
+                base,
+                "deterministic" | "deterministic_enriched" | "pipeline" | "hybrid"
+            );
         let calibration_items = observations(&units, &scores, true);
         let test_items = observations(&units, &scores, false);
         let mut metrics = Vec::new();
@@ -1313,11 +1394,10 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                     items: &test_items,
                     decisions: &decisions,
                     investigations: &investigations,
-                    threshold,
                     dedupe,
                 },
                 None,
-                config.dedupe_window_secs,
+                &bootstrap_groups,
                 config.bootstrap_resamples,
                 config.seed,
             );
@@ -1363,7 +1443,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             .collect();
         let mut result = json!({"available": true, "dedupe": dedupe,
             "enrichment_available": enriched_available, "informative": name != "siem_severity" || ranks.len() >= 2,
-            "coefficients": if name == "hybrid" { coefficients.clone() } else { None },
+            "coefficients": if base == "hybrid" { coefficients.clone() } else { None },
             "targets": metrics, "test_set_oracle_curve": curve, "discrimination": discrimination(&rank_values)});
         if matches!(name, "model" | "model_enriched" | "pipeline" | "hybrid") {
             let mut malicious = Vec::new();
@@ -1420,11 +1500,15 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         "pipeline",
         "hybrid",
         "pipeline_default_policy",
-    ] {
+    ]
+    .into_iter()
+    .chain(EXPLORATORY_ARMS)
+    {
         let Some(scores) = prediction_map.get(name) else {
             continue;
         };
-        let dedupe = name == "pipeline" || name == "hybrid";
+        let (base, variant) = arm_variant(name);
+        let dedupe = variant != Some("no_dedupe") && (base == "pipeline" || base == "hybrid");
         let test_items = observations(&units, scores, false);
         let target_count = if name == "pipeline_default_policy" {
             1
@@ -1466,17 +1550,15 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                     items: &test_items,
                     decisions: &decisions,
                     investigations: &investigations,
-                    threshold,
                     dedupe,
                 },
                 Some(BootstrapArm {
                     items: &baseline_items,
                     decisions: &base_decisions,
                     investigations: &base_investigations,
-                    threshold: baseline_threshold,
                     dedupe: baseline_dedupe,
                 }),
-                config.dedupe_window_secs,
+                &bootstrap_groups,
                 config.bootstrap_resamples,
                 config.seed,
             );
@@ -1488,6 +1570,57 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             arm["targets"][target_index]["comparator"] = json!(baseline);
             arm["targets"][target_index]["delta_workload_reduction"] = json!(delta);
             arm["targets"][target_index]["delta_bootstrap"] = json!(paired);
+        }
+    }
+
+    for name in [
+        "deterministic[no_dedupe]",
+        "deterministic_enriched[no_dedupe]",
+        "pipeline[no_dedupe]",
+        "hybrid[no_dedupe]",
+    ] {
+        let Some(scores) = prediction_map.get(name) else {
+            continue;
+        };
+        let comparator_name = "deterministic_enriched[no_dedupe]";
+        let comparator_scores = &prediction_map[comparator_name];
+        let items = observations(&units, scores, false);
+        let baseline_items = observations(&units, comparator_scores, false);
+        for index in 0..targets.len() {
+            let threshold = arm_results[name]["targets"][index]["threshold"].as_f64();
+            let baseline_threshold =
+                arm_results[comparator_name]["targets"][index]["threshold"].as_f64();
+            let (counts, decisions, investigations) =
+                evaluate(&items, threshold, false, config.dedupe_window_secs);
+            let (base_counts, base_decisions, base_investigations) = evaluate(
+                &baseline_items,
+                baseline_threshold,
+                false,
+                config.dedupe_window_secs,
+            );
+            let (_, _, _, paired) = bootstrap(
+                BootstrapArm {
+                    items: &items,
+                    decisions: &decisions,
+                    investigations: &investigations,
+                    dedupe: false,
+                },
+                Some(BootstrapArm {
+                    items: &baseline_items,
+                    decisions: &base_decisions,
+                    investigations: &base_investigations,
+                    dedupe: false,
+                }),
+                &bootstrap_groups,
+                config.bootstrap_resamples,
+                config.seed,
+            );
+            let delta = counts
+                .workload_reduction()
+                .zip(base_counts.workload_reduction())
+                .map(|(a, b)| a - b);
+            arm_results.get_mut(name).unwrap()["targets"][index]["delta_vs_no_dedupe_comparator"] =
+                json!({"comparator": comparator_name, "point": delta, "bootstrap": paired});
         }
     }
 
@@ -1567,6 +1700,22 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         &arm_results,
         config.dedupe_window_secs,
     );
+    let dedupe_cases_test = dedupe_cases.len();
+    let dedupe_merged_alerts_test = grouping_items.len().saturating_sub(dedupe_cases_test);
+    let bootstrap_clusters_test = bootstrap_groups
+        .dedupe
+        .values()
+        .collect::<BTreeSet<_>>()
+        .len();
+    let bootstrap_clusters_test_no_dedupe = bootstrap_groups
+        .no_dedupe
+        .values()
+        .collect::<BTreeSet<_>>()
+        .len();
+    let exploratory = EXPLORATORY_ARMS
+        .into_iter()
+        .filter_map(|name| arm_results.remove(name).map(|arm| (name.to_string(), arm)))
+        .collect();
     Analysis {
         schema: "1triage.analysis/v1".into(),
         primary_target: targets[0],
@@ -1579,14 +1728,17 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             "conflicting_label_groups_other": conflicting_other,
             "dedupe_excluded_counterfactual": dedupe_excluded_counterfactual, "cross_split_duplicates": cross_split,
             "predefined_split_excluded": excluded_predefined, "predefined_invalid_labels": invalid_predefined_labels,
-            "predefined_split_conflicts": predefined_conflicts
+            "predefined_split_conflicts": predefined_conflicts,
+            "dedupe_cases_test": dedupe_cases_test, "dedupe_merged_alerts_test": dedupe_merged_alerts_test
         }),
         split: json!({"calibration_alerts": calibration_count, "calibration_positive": calibration_positive,
             "test_alerts": units.len() - calibration_count, "test_positive": test_positive,
             "cross_split_duplicates": cross_split, "invalid_split": invalid_split,
-            "predefined_split_conflicts": predefined_conflicts}),
+            "predefined_split_conflicts": predefined_conflicts, "bootstrap_clusters_test": bootstrap_clusters_test,
+            "bootstrap_clusters_test_no_dedupe": bootstrap_clusters_test_no_dedupe}),
         rule_history: history,
         arms: arm_results,
+        exploratory,
         classification: classifications,
         runtime: runtimes,
         calibration: calibrations,
@@ -1813,6 +1965,103 @@ mod tests {
     }
 
     #[test]
+    fn exploratory_components_share_comparator_force_missing_and_do_not_affect_gates() {
+        let (mut records, labels, config) = corpus();
+        for record in &mut records {
+            record.raw_answers.insert(
+                "verdict".into(),
+                Answer::choice(
+                    "benign_authorized",
+                    [
+                        ("benign_authorized".into(), 0.4),
+                        ("false_positive".into(), 0.3),
+                        ("malicious".into(), 0.3),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    Some(0.4),
+                ),
+            );
+        }
+        records
+            .iter_mut()
+            .filter(|r| r.features.alert_id == "a05")
+            .for_each(|r| r.features.guard_detected = true);
+        records
+            .iter_mut()
+            .filter(|r| r.features.alert_id == "a07")
+            .for_each(|r| r.status = ScoreStatus::ProviderError);
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(result.exploratory.len(), 14);
+        for (name, arm) in &result.exploratory {
+            let base = arm_variant(name).0;
+            assert!(!result.arms.contains_key(name));
+            if matches!(base, "model" | "model_enriched" | "pipeline" | "hybrid") {
+                assert_eq!(
+                    arm["targets"][0]["comparator"],
+                    result.arms[base]["targets"][0]["comparator"]
+                );
+            }
+        }
+        assert_eq!(
+            result.exploratory["model_enriched[needs_human]"]["targets"][0]["forced_counts"]
+                ["unscored"],
+            3
+        );
+        assert_eq!(
+            result.exploratory["pipeline[is_malicious]"]["targets"][0]["forced_counts"]["guard"],
+            1
+        );
+        assert_eq!(
+            result.exploratory["pipeline[is_malicious]"]["targets"][0]["forced_counts"]
+                ["provider_error"],
+            1
+        );
+        assert!(
+            result.arms["pipeline"]["targets"][0]["forced_counts"]["uncertainty"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        assert_eq!(
+            result.exploratory["pipeline[no_uncertainty]"]["targets"][0]["forced_counts"]
+                ["uncertainty"],
+            0
+        );
+        for name in [
+            "deterministic[no_dedupe]",
+            "deterministic_enriched[no_dedupe]",
+            "pipeline[no_dedupe]",
+            "hybrid[no_dedupe]",
+        ] {
+            assert_eq!(result.exploratory[name]["dedupe"], false);
+            assert_eq!(
+                result.exploratory[name]["targets"][0]["delta_vs_no_dedupe_comparator"]
+                    ["comparator"],
+                "deterministic_enriched[no_dedupe]"
+            );
+        }
+        assert_eq!(
+            result.exploratory["deterministic_enriched[no_dedupe]"]["targets"][0]
+                ["delta_vs_no_dedupe_comparator"]["point"],
+            0.0
+        );
+        let gates = Gates {
+            min_recall: Some(1.0),
+            max_missed: Some(0),
+            ..Gates::default()
+        };
+        let expected = evaluate_gates(&result, &gates);
+        let mut without_exploratory = result.clone();
+        without_exploratory.exploratory.clear();
+        assert_eq!(evaluate_gates(&without_exploratory, &gates), expected);
+        assert_eq!(
+            serde_json::to_vec(&result).unwrap(),
+            serde_json::to_vec(&analyze(&records, &labels, &config)).unwrap()
+        );
+    }
+
+    #[test]
     fn changing_test_label_does_not_refit_calibration() {
         let (records, mut labels, config) = corpus();
         let before = analyze(&records, &labels, &config);
@@ -2025,9 +2274,10 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_rebuilds_cross_cluster_case_decisions() {
+    fn bootstrap_keeps_cross_cluster_cases_intact() {
         let (first, first_label) = item(0, false);
         let (mut second, second_label) = item(1, true);
+        let (third, third_label) = item(2, false);
         second.features.correlation_key = first.features.correlation_key.clone();
         let units = vec![
             Unit {
@@ -2048,6 +2298,15 @@ mod tests {
                 cluster: "b".into(),
                 counterfactual: false,
             },
+            Unit {
+                label: &third_label,
+                feature: &third.features,
+                unenriched: None,
+                enriched: Some(&third),
+                calibration: false,
+                cluster: "c".into(),
+                counterfactual: false,
+            },
         ];
         let predictions = vec![
             Prediction {
@@ -2058,24 +2317,106 @@ mod tests {
                 score: Some(0.9),
                 reasons: vec![],
             },
+            Prediction {
+                score: Some(0.9),
+                reasons: vec![],
+            },
         ];
         let items = observations(&units, &predictions, false);
         let (counts, decisions, investigations) = evaluate(&items, Some(0.5), true, 900);
         assert_eq!(counts.recall(), Some(0.0));
+        let groups = BootstrapGroups {
+            dedupe: bootstrap_groups(&items, &cases(&items, None, true, 900)),
+            no_dedupe: bootstrap_groups(&items, &[]),
+        };
         let (_, recall, _, _) = bootstrap(
             BootstrapArm {
                 items: &items,
                 decisions: &decisions,
                 investigations: &investigations,
-                threshold: Some(0.5),
                 dedupe: true,
             },
             None,
-            900,
+            &groups,
             300,
             42,
         );
-        assert_eq!(recall.unwrap().upper, 1.0);
+        assert_eq!(recall.unwrap().upper, 0.0);
+        assert_eq!(groups.dedupe["a"], groups.dedupe["b"]);
+        let (wr, _, _, _) = bootstrap(
+            BootstrapArm {
+                items: &items,
+                decisions: &decisions,
+                investigations: &investigations,
+                dedupe: true,
+            },
+            None,
+            &groups,
+            300,
+            42,
+        );
+        let point = counts.workload_reduction().unwrap();
+        let ci = wr.unwrap();
+        assert!(ci.lower <= point && point <= ci.upper);
+        let deduped = BootstrapArm {
+            items: &items,
+            decisions: &decisions,
+            investigations: &investigations,
+            dedupe: true,
+        };
+        let undeduped = BootstrapArm {
+            dedupe: false,
+            ..deduped
+        };
+        assert_eq!(
+            bootstrap(undeduped, Some(deduped), &groups, 300, 42),
+            bootstrap(deduped, Some(undeduped), &groups, 300, 42)
+        );
+        let mean = (0..200)
+            .map(|seed| {
+                bootstrap(
+                    BootstrapArm {
+                        items: &items,
+                        decisions: &decisions,
+                        investigations: &investigations,
+                        dedupe: true,
+                    },
+                    None,
+                    &groups,
+                    1,
+                    seed,
+                )
+                .0
+                .unwrap()
+                .lower
+            })
+            .sum::<f64>()
+            / 200.0;
+        assert!((mean - point).abs() < 0.1);
+
+        let (_, decisions, investigations) = evaluate(&items, Some(0.5), false, 0);
+        let arm = BootstrapArm {
+            items: &items,
+            decisions: &decisions,
+            investigations: &investigations,
+            dedupe: false,
+        };
+        let singleton_groups = BootstrapGroups {
+            dedupe: bootstrap_groups(&items, &cases(&items, None, true, 0)),
+            no_dedupe: bootstrap_groups(&items, &[]),
+        };
+        let no_dedupe = bootstrap(arm, None, &singleton_groups, 300, 42);
+        let singleton_dedupe = bootstrap(
+            BootstrapArm {
+                dedupe: true,
+                ..arm
+            },
+            None,
+            &singleton_groups,
+            300,
+            42,
+        );
+        assert_eq!(no_dedupe, singleton_dedupe);
     }
 
     #[test]
