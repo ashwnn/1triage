@@ -1,0 +1,27 @@
+# Local benchmark config: phi4-mini served by llama.cpp llama-server
+# (start it with: eval/local/serve.sh phi4-mini 8081). Uses the logprob adapter,
+# so answers are first-token likelihoods of a general chat model —
+# uncalibrated emulation, not a decision model.
+mode: shadow
+server:
+  bind: "127.0.0.1:8080"
+  public_base_url: "http://127.0.0.1:8080"
+storage:
+  sqlite:
+    path: "target/1triage-local-phi4-mini.db"
+providers:
+  adapters:
+    local-phi4-mini:
+      type: logprob
+      enabled: true
+      base_url: "${LOCAL_LLM_BASE_URL:-http://127.0.0.1:8081/v1}"
+      model: "phi4-mini"
+      timeout: "60s"
+      top_logprobs: 20
+      extra_body:
+        # Reuse the identical alert-state prefix across the per-question
+        # requests of one alert.
+        cache_prompt: true
+  routing:
+    default: local-phi4-mini
+    fallback_chain: []

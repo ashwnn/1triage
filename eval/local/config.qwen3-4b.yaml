@@ -1,0 +1,27 @@
+# Local benchmark config: qwen3-4b served by llama.cpp llama-server
+# (start it with: eval/local/serve.sh qwen3-4b 8081). Uses the logprob adapter,
+# so answers are first-token likelihoods of a general chat model —
+# uncalibrated emulation, not a decision model.
+mode: shadow
+server:
+  bind: "127.0.0.1:8080"
+  public_base_url: "http://127.0.0.1:8080"
+storage:
+  sqlite:
+    path: "target/1triage-local-qwen3-4b.db"
+providers:
+  adapters:
+    local-qwen3-4b:
+      type: logprob
+      enabled: true
+      base_url: "${LOCAL_LLM_BASE_URL:-http://127.0.0.1:8081/v1}"
+      model: "qwen3-4b"
+      timeout: "60s"
+      top_logprobs: 20
+      extra_body:
+        # Reuse the identical alert-state prefix across the per-question
+        # requests of one alert.
+        cache_prompt: true
+  routing:
+    default: local-qwen3-4b
+    fallback_chain: []
