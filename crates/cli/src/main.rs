@@ -1,5 +1,6 @@
 //! 1triage command line interface.
 
+mod analyze_cmd;
 mod args;
 mod config;
 mod eval_cmd;
@@ -57,6 +58,8 @@ enum Command {
     },
     /// Score labelled eval fixtures (resumable, budgeted) and analyze them.
     Eval(Box<eval_cmd::EvalArgs>),
+    /// Analyze an existing scored JSONL file offline (no provider calls).
+    Analyze(Box<analyze_cmd::AnalyzeArgs>),
     /// Replay a JSON-lines alert file into the local pipeline.
     Replay {
         /// Source type.
@@ -98,6 +101,7 @@ async fn main() -> Result<()> {
             0
         }
         Command::Eval(args) => eval_cmd::run(*args).await?,
+        Command::Analyze(args) => analyze_cmd::run(*args)?,
         Command::Replay { source, input } => {
             replay(source, input).await?;
             0
