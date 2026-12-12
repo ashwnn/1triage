@@ -14,6 +14,12 @@
 # without brittle string parsing, and that limitation is part of what the
 # comparison measures.
 #
+# Amendment 1 (2026-12-12, after the corpus grew to 100 fixtures and before
+# any comparative model results existed): added suppress rules for the four
+# structured fact keys the new context-contrast pairs introduced
+# (partner_egress, sanctioned_destination, vendor_domain_registered,
+# cmdb.asset_role). Again this only strengthens the deterministic baseline.
+#
 # Semantics (evaluated per alert, first match wins, after the prompt-injection
 # guardrail):
 #   effect: escalate  -> forced escalation regardless of threshold
@@ -42,4 +48,16 @@ rules:
     effect: suppress
   - name: repeatedly-closed-benign
     when: 1triage.prior_benign_90d >= 5
+    effect: suppress
+  - name: registered-partner-egress
+    when: custom_csv.partner_egress == true
+    effect: suppress
+  - name: sanctioned-upload-destination
+    when: custom_csv.sanctioned_destination == true
+    effect: suppress
+  - name: registered-vendor-domain
+    when: custom_csv.vendor_domain_registered == true
+    effect: suppress
+  - name: inventoried-vulnerability-scanner
+    when: cmdb.asset_role == "vulnerability_scanner"
     effect: suppress

@@ -143,3 +143,11 @@ reported versions, configurations and commands are recorded in each run's
   context?) and are never generalised to real-world prevalence.
 - Mock-provider results are pipeline regression evidence only and are never
   reported as model quality.
+
+## Amendments (before any comparative results)
+
+1. 2026-12-12 — after the project corpus was expanded to 100 fixtures
+   (24 context-contrast pairs), four suppress rules were added to
+   `eval/baselines/deterministic-fact-rules.yaml` for structured fact keys
+   introduced by the new pairs. This strengthens the deterministic baseline
+   and was made before any model had been scored under this protocol.
