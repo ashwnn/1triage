@@ -27,12 +27,15 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
     match config {
         Some(path) => {
             let runtime = crate::config::load(path)?;
-            let pipeline = crate::memory_pipeline_with_provider(
+            let mut pipeline = crate::memory_pipeline_with_provider(
                 runtime.public_base_url(),
                 runtime.provider.clone(),
                 !runtime.enforce,
                 runtime.inline_policy_yaml.as_deref(),
             )?;
+            if let Some(redaction) = runtime.redaction.clone() {
+                pipeline = pipeline.with_redaction(redaction)?;
+            }
             Ok(PipelineUnderTest {
                 pipeline: Arc::new(pipeline),
                 inline_policy: runtime.inline_policy_yaml.clone(),
@@ -168,4 +171,51 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
         records,
         mock: put.mock,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use triage_server::service::EvalOptions;
+
+    #[tokio::test]
+    async fn configured_scoring_pipeline_redacts_provider_state() {
+        let file = std::env::temp_dir().join(format!(
+            "1triage-redaction-{}-{}.yaml",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(
+            &file,
+            r#"
+providers:
+  adapters:
+    mock:
+      type: mock
+  routing:
+    default: mock
+redaction:
+  regexes:
+    - pattern: "secret=[a-z0-9]+"
+      replacement: "[REDACTED]"
+  tokenize_usernames: true
+"#,
+        )
+        .unwrap();
+        let pipeline = pipeline_under_test(Some(&file)).unwrap().pipeline;
+        std::fs::remove_file(file).unwrap();
+        for tenant in ["eval", "replay"] {
+            let result = pipeline.evaluate_alerts(tenant, "generic",
+                json!({"alert_id":"a", "rule":"r", "user":"alice_ops", "message":"secret=abc123"}),
+                &EvalOptions::default()).await.unwrap();
+            let state = result[0].state.to_string();
+            assert!(!state.contains("alice_ops"));
+            assert!(!state.contains("secret=abc123"));
+            assert!(state.contains("[REDACTED]"));
+        }
+    }
 }

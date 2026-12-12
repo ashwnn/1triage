@@ -4,6 +4,28 @@ Status: target `v1` configuration schema for the scaffolded implementation. Conf
 
 If an enabled component references a missing environment variable, startup must fail closed. Empty strings are not valid secrets.
 
+## Implemented provider-state redaction
+
+The current runtime accepts the following `redaction` section for `serve`,
+`eval`, and `replay` (the larger example below is a target schema, not supported
+runtime syntax). Unknown redaction settings and invalid regexes stop startup.
+
+```yaml
+redaction:
+  regexes:
+    - pattern: '(?i)secret=[^\s]+'
+      replacement: '[REDACTED]'
+  tokenize_usernames: false
+  tokenize_hosts: false
+  tokenize_ips: false
+```
+
+Regex rule names are optional. Username tokenization covers typed user/email
+entities and occurrences of those values; arbitrary unidentified names need
+regex rules. Token mappings are scoped to each provider request. Stored alerts
+and outbound case payloads can retain original values inside the trust boundary;
+this setting redacts provider state, not outbound cases or logs.
+
 ## Complete annotated example
 
 ```yaml

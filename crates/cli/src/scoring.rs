@@ -194,7 +194,8 @@ fn time_known(alert: &Alert) -> bool {
 
 /// SHA-256 of canonical alert-only state after removing each alert's `id`,
 /// `time`, and `tenant_id`, and recursively removing `id`, `time`, `timestamp`,
-/// `@timestamp`, and `schema` keys from its raw payload.
+/// `@timestamp`, and `schema` keys from its raw payload. This internal duplicate
+/// detection uses unredacted content so redaction does not collapse distinct alerts.
 pub fn content_hash(alert: &Alert) -> Result<String> {
     let mut alert = alert.clone();
     if !time_known(&alert) {

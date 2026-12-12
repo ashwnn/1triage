@@ -6,14 +6,14 @@
 //! mode. Unknown keys are ignored so deployments can share a forward-compatible
 //! configuration file, but enabled adapters/sinks with unsupported types are
 /// startup errors rather than silent no-ops.
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value as JsonValue;
 use serde_yaml::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use triage_core::{DecisionRequest, DecisionResponse};
+use triage_core::{DecisionRequest, DecisionResponse, RedactionConfig, Redactor};
 use triage_providers::{
     AzureOpenAiAuth, AzureOpenAiConfig, AzureOpenAiProvider, DecisionProvider, FoundryAuth,
     FoundryConfig, FoundryProvider, LocalConfig, LocalProvider, LocalWireFormat, LogprobConfig,
@@ -41,6 +41,8 @@ pub struct RuntimeConfig {
     pub bootstrap_keys: Vec<BootstrapKey>,
     /// Inline policy YAML when configured.
     pub inline_policy_yaml: Option<String>,
+    /// Optional provider-state redaction.
+    pub redaction: Option<RedactionConfig>,
     /// Provider routing plan.
     pub provider: Arc<dyn DecisionProvider>,
     /// Configured delivery sinks by logical name.
@@ -76,7 +78,8 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let mut yaml: Value =
         serde_yaml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-    interpolate_env(&mut yaml);
+    interpolate_env(&mut yaml)?;
+    let redaction = parse_redaction(&yaml)?;
 
     let server = yaml.get("server").cloned().unwrap_or(Value::Null);
     let service = yaml.get("service").cloned().unwrap_or(Value::Null);
@@ -194,11 +197,40 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
         require_auth,
         bootstrap_keys,
         inline_policy_yaml,
+        redaction,
         provider,
         sinks,
         worker_count,
         poll_interval,
     })
+}
+
+fn parse_redaction(root: &Value) -> Result<Option<RedactionConfig>> {
+    let Some(mut value) = root.get("redaction").cloned().filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    if let Some(map) = value.as_mapping() {
+        for key in map.keys() {
+            if !matches!(
+                key.as_str(),
+                Some("regexes" | "tokenize_usernames" | "tokenize_hosts" | "tokenize_ips")
+            ) {
+                bail!("unsupported redaction setting `{}`", yaml_key(key));
+            }
+        }
+    }
+    if let Some(rules) = value.get_mut("regexes").and_then(Value::as_sequence_mut) {
+        for (index, rule) in rules.iter_mut().enumerate() {
+            if let Some(map) = rule.as_mapping_mut() {
+                map.entry(Value::String("name".into()))
+                    .or_insert_with(|| Value::String(format!("rule-{index}")));
+            }
+        }
+    }
+    let config: RedactionConfig =
+        serde_yaml::from_value(value).context("invalid redaction configuration")?;
+    Redactor::from_config(&config).context("invalid redaction configuration")?;
+    Ok(Some(config))
 }
 
 fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
@@ -451,16 +483,29 @@ impl DecisionProvider for RouterProvider {
     }
 }
 
-fn interpolate_env(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = expand_env(text),
-        Value::Sequence(items) => items.iter_mut().for_each(interpolate_env),
-        Value::Mapping(map) => map.values_mut().for_each(interpolate_env),
-        _ => {}
-    }
+fn interpolate_env(value: &mut Value) -> Result<()> {
+    interpolate_with(value, &|name| std::env::var(name).ok())
 }
 
-fn expand_env(input: &str) -> String {
+fn interpolate_with(value: &mut Value, lookup: &impl Fn(&str) -> Option<String>) -> Result<()> {
+    match value {
+        Value::String(text) => *text = expand_env(text, lookup)?,
+        Value::Sequence(items) => {
+            for item in items {
+                interpolate_with(item, lookup)?;
+            }
+        }
+        Value::Mapping(map) => {
+            for item in map.values_mut() {
+                interpolate_with(item, lookup)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn expand_env(input: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result<String> {
     let mut out = String::new();
     let mut rest = input;
     while let Some(start) = rest.find("${") {
@@ -468,15 +513,21 @@ fn expand_env(input: &str) -> String {
         let after = &rest[start + 2..];
         let Some(end) = after.find('}') else {
             out.push_str(&rest[start..]);
-            return out;
+            return Ok(out);
         };
         let expr = &after[..end];
-        let (name, default) = expr.split_once(":-").unwrap_or((expr, ""));
-        out.push_str(&std::env::var(name).unwrap_or_else(|_| default.to_string()));
+        let (name, default) = expr
+            .split_once(":-")
+            .map_or((expr, None), |(name, default)| (name, Some(default)));
+        let value = lookup(name)
+            .filter(|value| default.is_none() || !value.is_empty())
+            .or_else(|| default.map(str::to_string))
+            .ok_or_else(|| anyhow!("environment variable `{name}` is not set"))?;
+        out.push_str(&value);
         rest = &after[end + 1..];
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 fn yaml_key(value: &Value) -> String {
@@ -577,8 +628,97 @@ mod tests {
 
     fn parse(yaml: &str) -> Value {
         let mut value: Value = serde_yaml::from_str(yaml).unwrap();
-        interpolate_env(&mut value);
+        interpolate_env(&mut value).unwrap();
         value
+    }
+
+    #[test]
+    fn environment_interpolation_requires_unset_variables_and_honors_defaults() {
+        let lookup = |name: &str| match name {
+            "PRESENT" => Some("test-value".to_string()),
+            "EMPTY" => Some(String::new()),
+            _ => None,
+        };
+        let mut yaml: Value = serde_yaml::from_str(
+            "a: '${PRESENT}'\nb: '${MISSING:-default}'\nc: '${EMPTY:-fallback}'\nd: '${MISSING:-}'",
+        )
+        .unwrap();
+        interpolate_with(&mut yaml, &lookup).unwrap();
+        assert_eq!(yaml["a"].as_str(), Some("test-value"));
+        assert_eq!(yaml["b"].as_str(), Some("default"));
+        assert_eq!(yaml["c"].as_str(), Some("fallback"));
+        assert_eq!(yaml["d"].as_str(), Some(""));
+        let mut bad: Value = serde_yaml::from_str("token: '${REQUIRED_SECRET}'").unwrap();
+        let error = interpolate_with(&mut bad, &lookup).unwrap_err().to_string();
+        assert!(error.contains("REQUIRED_SECRET"));
+        assert!(!error.contains("test-value"));
+    }
+
+    #[test]
+    fn missing_variable_fails_runtime_config_load() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("TRIAGE_TEST_MISSING_{}_{}", std::process::id(), nonce);
+        assert!(std::env::var_os(&name).is_none());
+        let path = std::env::temp_dir().join(format!("{name}.yaml"));
+        std::fs::write(
+            &path,
+            format!("auth:\n  ingest:\n    sources:\n      wazuh:\n        token: '${{{name}}}'\n"),
+        )
+        .unwrap();
+        let error = load(&path).err().unwrap().to_string();
+        std::fs::remove_file(path).unwrap();
+        assert!(error.contains(&name));
+    }
+
+    #[test]
+    fn redaction_config_accepts_unnamed_rules_and_rejects_invalid_settings() {
+        let yaml = parse("redaction:\n  regexes:\n    - pattern: 'secret=[a-z]+'\n      replacement: '[REDACTED]'\n  tokenize_usernames: true\n");
+        let config = parse_redaction(&yaml).unwrap().unwrap();
+        assert_eq!(config.regexes[0].name, "rule-0");
+        assert!(config.tokenize_usernames);
+        let invalid = parse("redaction:\n  regexes:\n    - pattern: '['\n");
+        assert!(parse_redaction(&invalid).is_err());
+        let unknown = parse("redaction:\n  patterns: []\n");
+        assert!(parse_redaction(&unknown)
+            .unwrap_err()
+            .to_string()
+            .contains("patterns"));
+    }
+
+    #[test]
+    fn deploy_and_local_runtime_examples_load_with_required_variables() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lookup = |name: &str| match name {
+            "TRIAGE_PUBLIC_BASE_URL" => Some("http://localhost:18080".into()),
+            "TRIAGE_ADMIN_API_KEY"
+            | "TRIAGE_INGEST_API_KEY"
+            | "TRIAGE_WAZUH_INGEST_API_KEY"
+            | "TRIAGE_READONLY_API_KEY"
+            | "OPENROUTER_API_KEY"
+            | "TRIAGE_LOCAL_DECISION_TOKEN"
+            | "TRIAGE_LAB_ADMIN_TOKEN"
+            | "TRIAGE_LAB_INGEST_TOKEN" => Some("test-only".into()),
+            _ => None,
+        };
+        for relative in [
+            "deploy/config.compose.yaml",
+            "deploy/wazuh-lab/1triage.lab.yaml",
+            "deploy/wazuh-lab/1triage.wazuh.example.yaml",
+            "eval/local/config.llama3.2-3b.yaml",
+            "eval/local/config.phi4-mini.yaml",
+            "eval/local/config.qwen3-4b.yaml",
+        ] {
+            let text = std::fs::read_to_string(root.join(relative)).unwrap();
+            let mut yaml: Value = serde_yaml::from_str(&text).unwrap();
+            interpolate_with(&mut yaml, &lookup)
+                .unwrap_or_else(|error| panic!("{relative}: {error}"));
+            build_provider(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
+            build_sinks(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
+            parse_redaction(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
+        }
     }
 
     #[test]
