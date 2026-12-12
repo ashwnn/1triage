@@ -331,6 +331,22 @@ class CustomOneTriageTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(calls), 1)
 
+    def test_failure_reason_is_the_last_stderr_line_in_debug_mode(self):
+        # integratord quotes only the last output line in its ERROR message.
+        path = self.temp_alert('{"rule":{"id":"1002"}}')
+
+        def fake_urlopen(request, timeout):
+            raise urllib.error.URLError("connection refused")
+
+        rc, err = self.run_with_fake_urlopen(
+            ["custom-1triage", path, "secret-token", "https://triage.example.test", "debug"],
+            fake_urlopen,
+        )
+        self.assertEqual(rc, self.mod.EXIT_NETWORK)
+        last = err.strip().splitlines()[-1]
+        self.assertIn("failed: URLError", last)
+        self.assertNotIn("secret-token", err)
+
     def test_sent_at_is_utc_without_deprecation_warning(self):
         import warnings
 

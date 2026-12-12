@@ -404,10 +404,15 @@ def main(argv):
     try:
         status = post_json(endpoint, token, envelope, timeout, retries)
     except Exception as exc:
-        # Never include headers, the token, or alert content in this message.
-        stderr("delivery to " + redacted_url(endpoint) + " failed: " + str(exc))
         if debug:
-            stderr("debug: enable endpoint connectivity and credential checks; token deliberately suppressed")
+            stderr(
+                "debug: " + str(retries + 1) + " attempt(s), timeout "
+                + str(timeout) + "s each; token deliberately suppressed"
+            )
+        # Never include headers, the token, or alert content in this message.
+        # Emit it last: on a non-zero exit integratord's ERROR line quotes
+        # only the final line of script output.
+        stderr("delivery to " + redacted_url(endpoint) + " failed: " + str(exc))
         return EXIT_NETWORK
 
     if debug:
