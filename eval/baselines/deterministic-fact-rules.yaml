@@ -1,0 +1,45 @@
+# Deterministic enrichment-fact rules for the `deterministic_enriched` and
+# `hybrid` comparison arms of `1triage eval` / `1triage replay`.
+#
+# Purpose: give the model-free baseline the same structured context the
+# decision model sees, so that "models add value beyond deterministic
+# filtering" is tested against a baseline that is allowed to use enrichment.
+#
+# Authorship note (bias disclosure): these rules were written with knowledge of
+# the fact keys present in eval/alerts, before any model results were
+# collected under the comparative harness. That makes the deterministic
+# baseline stronger, not weaker, which is the conservative direction for the
+# research question. Only structured facts are used: free-text facts (for
+# example change-ticket prose) cannot be matched by deterministic rules
+# without brittle string parsing, and that limitation is part of what the
+# comparison measures.
+#
+# Semantics (evaluated per alert, first match wins, after the prompt-injection
+# guardrail):
+#   effect: escalate  -> forced escalation regardless of threshold
+#   effect: suppress  -> alert scored 0.0 (escalated only at threshold 0)
+# Expressions use the policy expression language over enrichment facts
+# (`<source>.<key>`); a path that is absent for an alert never matches.
+schema: 1triage.fact-rules/v1
+rules:
+  - name: high-confidence-abusive-ip
+    when: abuseipdb.abuse_confidence >= 75
+    effect: escalate
+  - name: threat-intel-malicious-classification
+    when: greynoise.classification == "malicious"
+    effect: escalate
+  - name: known-good-file-hash
+    when: hashlookup.known_good == true
+    effect: suppress
+  - name: internet-mass-scanner
+    when: greynoise.mass_scanner == true and greynoise.classification == "benign"
+    effect: suppress
+  - name: corporate-egress-ip
+    when: custom_csv.corporate_egress == true
+    effect: suppress
+  - name: repeatedly-closed-false-positive
+    when: 1triage.prior_fp_30d >= 10
+    effect: suppress
+  - name: repeatedly-closed-benign
+    when: 1triage.prior_benign_90d >= 5
+    effect: suppress
