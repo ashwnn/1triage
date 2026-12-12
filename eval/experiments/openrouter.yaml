@@ -1,0 +1,22 @@
+# Hosted System One decision model via the OpenRouter Decisions API.
+# Used by eval/experiments/run-hosted.sh; the model id comes from the
+# environment so one file serves every model.
+mode: shadow
+server:
+  bind: "127.0.0.1:8080"
+  public_base_url: "http://127.0.0.1:8080"
+storage:
+  sqlite:
+    path: "target/1triage-hosted.db"
+providers:
+  adapters:
+    openrouter-main:
+      type: openrouter
+      enabled: true
+      base_url: "https://openrouter.ai"
+      api_key: "${OPENROUTER_API_KEY}"
+      model: "${OPENROUTER_MODEL}"
+      timeout: "20s"
+  routing:
+    default: openrouter-main
+    fallback_chain: []
