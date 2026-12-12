@@ -35,8 +35,20 @@ sudo env \
   ONETRIAGE_BASE_URL="https://1triage.example.com" \
   ONETRIAGE_TENANT_TOKEN="<tenant ingestion token>" \
   ONETRIAGE_INSTALLATION_ID="wazuh-prod-01" \
-  ./install.sh --non-interactive
+  ./install.sh --non-interactive --level 7
 ```
+
+Installer options:
+
+| Option | Effect |
+| --- | --- |
+| `--wazuh-home DIR` | Wazuh installation root (default `/var/ossec`) |
+| `--non-interactive` | Never prompt; read `ONETRIAGE_*` from the environment |
+| `--level N` | Emit an active `<level>N</level>` filter in the generated snippet (env `ONETRIAGE_ALERT_LEVEL`) |
+| `--allow-insecure-http` | **Isolated labs only.** Accept a plain-HTTP endpoint on a non-loopback host and record `allow_insecure_http: true` in the sidecar so the script honours it (env `ONETRIAGE_ALLOW_INSECURE_HTTP=1`) |
+| `--restart` | Restart the manager (`systemctl` when systemd is PID 1, else `service`, else `wazuh-control restart`) |
+
+If you copy the plugin from a Windows checkout, the directory's `.gitattributes` keeps LF line endings; the installer additionally strips carriage returns from the script it installs, because a `python3\r` shebang fails under integratord with exit status 127.
 
 The installer:
 
@@ -50,20 +62,26 @@ Merge the generated snippet into the active manager `ossec.conf`, validate confi
 
 ## Configuration contract
 
-Wazuh invokes the script using the documented argv shape:
+Wazuh 4.x integratord invokes the script as (see `src/os_integrator/integrator.c`):
 
 ```text
-custom-1triage <alert-file> <api-key> <hook-url> [debug]
+custom-1triage <alert-file> <api-key> <hook-url> <debug|""> <options-file|""> <timeout> <retries>
 ```
 
 The script interprets those arguments as:
 
 | Argument | Meaning |
 | --- | --- |
-| `<alert-file>` | JSON alert file written by Wazuh |
+| `<alert-file>` | JSON alert file written by Wazuh (`/tmp/custom-1triage-<ts>-<rand>.alert`) |
 | `<api-key>` | 1triage tenant ingestion token |
 | `<hook-url>` | Hosted 1triage base URL or full `/v1/ingest/wazuh` URL |
-| `[debug]` | Optional truthy value such as `1`, `true`, or `--debug` |
+| `<debug>` | `debug` when integratord runs with `integrator.debug>=1`; any truthy value such as `1`, `true`, or `--debug` also works |
+| `<options-file>` | JSON rendered from the integration's `<options>` tag, if set |
+| `<timeout>`, `<retries>` | integratord's `<timeout>`/`<retries>` values. **Ignored**: integratord runs integrations one at a time, so the script uses its own bounded settings (below) |
+
+`<options>` may contain `installation_id`, `tenant_id`, `timeout_seconds` (1-30), `retries` (0-2), and `allow_insecure_http` (lab only). Malformed options are ignored.
+
+Wazuh runs the script as the `wazuh` user with the interpreter named in its shebang (`#!/usr/bin/env python3`). The manager host therefore needs `python3` (3.8+) on the integratord `PATH`; the Wazuh-bundled interpreter under `/var/ossec/framework/python` is not used.
 
 A minimal `ossec.conf` block is in `ossec.conf.example`:
 
@@ -93,7 +111,9 @@ The primary configuration source is the Wazuh integration stanza. For tests or u
 | `ONETRIAGE_WAZUH_CONFIG` | Sidecar config path, default `/var/ossec/etc/1triage-integration.json` |
 | `ONETRIAGE_ALLOW_INSECURE_HTTP` | Set to `1` only for non-localhost test endpoints; HTTPS is otherwise required |
 
-The sidecar is JSON and may contain `endpoint`, `installation_id`, `tenant_id`, and optionally `tenant_token` for local testing. If a token is placed there, it must remain root-readable only. The generated sidecar does not include the token because Wazuh already passes it as `<api_key>`.
+integratord does not pass operator-chosen environment variables to integration scripts, so on a real manager these variables only matter for manual runs and tests; use `<options>` or the sidecar instead. Precedence is environment, then `<options>`, then sidecar, then defaults.
+
+The sidecar is JSON and may contain `endpoint`, `installation_id`, `tenant_id`, `timeout_seconds`, `retries`, `allow_insecure_http`, and optionally `tenant_token` for local testing. The script runs as the `wazuh` user, so the sidecar must be readable by it; keep it `640 root:wazuh` (as the installer writes it) and never world-readable. The generated sidecar does not include the token because Wazuh already passes it as `<api_key>`.
 
 ## Payload sent to 1triage
 
@@ -137,7 +157,9 @@ The script catches expected operational failures instead of emitting tracebacks:
 | `3` | Alert file missing or unreadable |
 | `4` | Network, timeout, or non-2xx delivery failure after the small retry budget |
 
-HTTP 429 and 5xx responses or transient network errors are retried once by default. The token is never printed, even in debug mode. URLs are logged without query strings.
+HTTP 429 and 5xx responses or transient network errors are retried once by default. The token is never printed, even in debug mode. URLs are logged without query strings. In debug mode a successful delivery logs `custom-1triage: delivered alert <wazuh alert id> envelope to <url> with HTTP <status>`, which integratord copies into `ossec.log` at `integrator.debug=2`.
+
+On a non-zero exit integratord logs `Unable to run integration for custom-1triage`, followed by the script's last stderr line and `Exit status was: N`. Exit status `127` means the script could not be executed at all (missing `python3`, CRLF shebang, or wrong permissions).
 
 ## Test without Wazuh
 
@@ -148,6 +170,8 @@ python3 plugins/wazuh/test_custom_1triage.py
 ```
 
 The tests use a fake `urlopen` implementation and do not contact the network.
+
+An end-to-end lab with a real Wazuh 4.14 manager container lives in `deploy/wazuh-lab/`; see `docs/wazuh.md`.
 
 A manual local smoke test can use any localhost HTTP receiver:
 

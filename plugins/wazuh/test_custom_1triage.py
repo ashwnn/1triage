@@ -200,6 +200,146 @@ class CustomOneTriageTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(calls), 2)
 
+    def temp_json(self, obj):
+        fd, path = tempfile.mkstemp(prefix="wazuh-options-", suffix=".json")
+        self._temp_paths.append(path)
+        with os.fdopen(fd, "w") as handle:
+            json.dump(obj, handle)
+        return path
+
+    def test_integratord_full_argv_shape_is_accepted(self):
+        # Wazuh 4.x integratord passes: alert, api_key, hook_url, debug-or-"",
+        # options-file-or-"", timeout, retries, plus a trailing redirect token
+        # when debug logging is off (see src/os_integrator/integrator.c).
+        path = self.temp_alert('{"id":"1700000000.1","rule":{"id":"5710"}}')
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append((request, timeout))
+            return FakeResponse(202)
+
+        rc, err = self.run_with_fake_urlopen(
+            [
+                "/var/ossec/integrations",
+                path,
+                "secret-token",
+                "https://triage.example.test",
+                "",
+                "",
+                "10",
+                "3",
+                "> /dev/null 2>&1",
+            ],
+            fake_urlopen,
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(calls), 1)
+        # integratord's <timeout> slot is ignored; the bounded default applies.
+        self.assertEqual(calls[0][1], self.mod.DEFAULT_TIMEOUT_SECONDS)
+        body = json.loads(calls[0][0].data.decode("utf-8"))
+        self.assertEqual(body["payload"]["alert"]["id"], "1700000000.1")
+
+    def test_plain_http_to_non_loopback_host_is_rejected_by_default(self):
+        path = self.temp_alert('{"rule":{"id":"1002"}}')
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append(request)
+            return FakeResponse(200)
+
+        rc, err = self.run_with_fake_urlopen(
+            ["custom-1triage", path, "secret-token", "http://host.docker.internal:18080"],
+            fake_urlopen,
+        )
+        self.assertEqual(rc, self.mod.EXIT_USAGE)
+        self.assertEqual(calls, [])
+        self.assertIn("allow_insecure_http", err)
+
+    def test_options_file_can_allow_lab_http_and_set_bounded_timeouts(self):
+        path = self.temp_alert('{"rule":{"id":"1002"}}')
+        options = self.temp_json(
+            {
+                "allow_insecure_http": True,
+                "timeout_seconds": 99,
+                "retries": 0,
+                "installation_id": "wazuh-lab-01",
+            }
+        )
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append((request, timeout))
+            raise urllib.error.URLError("connection refused")
+
+        rc, err = self.run_with_fake_urlopen(
+            [
+                "custom-1triage",
+                path,
+                "secret-token",
+                "http://host.docker.internal:18080",
+                "",
+                options,
+            ],
+            fake_urlopen,
+        )
+        self.assertEqual(rc, self.mod.EXIT_NETWORK)
+        self.assertEqual(len(calls), 1, "options retries=0 disables the retry")
+        self.assertEqual(calls[0][1], 30.0, "timeout is clamped to 30 seconds")
+        body = json.loads(calls[0][0].data.decode("utf-8"))
+        self.assertEqual(body["installation_id"], "wazuh-lab-01")
+        self.assertEqual(
+            calls[0][0].full_url, "http://host.docker.internal:18080/v1/ingest/wazuh"
+        )
+
+    def test_sidecar_can_allow_lab_http(self):
+        path = self.temp_alert('{"rule":{"id":"1002"}}')
+        sidecar = self.temp_json({"allow_insecure_http": True})
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append(request)
+            return FakeResponse(202)
+
+        original = os.environ.get("ONETRIAGE_WAZUH_CONFIG")
+        os.environ["ONETRIAGE_WAZUH_CONFIG"] = sidecar
+        try:
+            rc, err = self.run_with_fake_urlopen(
+                ["custom-1triage", path, "secret-token", "http://10.0.0.5:8080"],
+                fake_urlopen,
+            )
+        finally:
+            if original is None:
+                os.environ.pop("ONETRIAGE_WAZUH_CONFIG", None)
+            else:
+                os.environ["ONETRIAGE_WAZUH_CONFIG"] = original
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(calls), 1)
+
+    def test_malformed_options_file_is_ignored(self):
+        path = self.temp_alert('{"rule":{"id":"1002"}}')
+        options = self.temp_alert("not json")
+        calls = []
+
+        def fake_urlopen(request, timeout):
+            calls.append(request)
+            return FakeResponse(200)
+
+        rc, err = self.run_with_fake_urlopen(
+            ["custom-1triage", path, "secret-token", "https://triage.example.test", "", options],
+            fake_urlopen,
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(calls), 1)
+
+    def test_sent_at_is_utc_without_deprecation_warning(self):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            value = self.mod.utc_now()
+        self.assertTrue(value.endswith("Z"))
+        self.assertNotIn("+", value)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,11 +8,23 @@ set -eu
 usage() {
     cat >&2 <<'EOF'
 Usage: install.sh [--wazuh-home /var/ossec] [--non-interactive] [--restart]
+                  [--level N] [--allow-insecure-http]
+
+Options:
+  --level N               Emit an active <level>N</level> filter in the snippet
+                          (default: commented out, i.e. every logged alert)
+  --allow-insecure-http   LAB ONLY: accept a plain-HTTP endpoint on a
+                          non-loopback host and record the opt-in in the
+                          sidecar config so the script honours it at runtime
+  --restart               Restart the manager after installing (does not
+                          merge the snippet; only useful once it is merged)
 
 Environment for non-interactive use:
   ONETRIAGE_BASE_URL          Hosted 1triage base URL or full /v1/ingest/wazuh URL
   ONETRIAGE_TENANT_TOKEN      Tenant ingestion token (required; never echoed)
   ONETRIAGE_INSTALLATION_ID   Optional stable installation identifier
+  ONETRIAGE_ALERT_LEVEL       Same as --level
+  ONETRIAGE_ALLOW_INSECURE_HTTP=1  Same as --allow-insecure-http
   WAZUH_HOME                  Wazuh home (default /var/ossec)
 
 The installer copies bin/custom-1triage and writes:
@@ -28,6 +40,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WAZUH_HOME=${WAZUH_HOME:-/var/ossec}
 NON_INTERACTIVE=0
 RESTART=0
+ALERT_LEVEL=${ONETRIAGE_ALERT_LEVEL-}
+ALLOW_INSECURE_HTTP=0
+if [ "${ONETRIAGE_ALLOW_INSECURE_HTTP-}" = "1" ]; then
+    ALLOW_INSECURE_HTTP=1
+fi
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -44,6 +61,15 @@ while [ "$#" -gt 0 ]; do
             RESTART=1
             shift
             ;;
+        --level)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            ALERT_LEVEL=$2
+            shift 2
+            ;;
+        --allow-insecure-http)
+            ALLOW_INSECURE_HTTP=1
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -55,6 +81,20 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+case "$ALERT_LEVEL" in
+    "") ;;
+    *[!0-9]*)
+        echo "--level must be an integer between 0 and 16." >&2
+        exit 2
+        ;;
+    *)
+        if [ "$ALERT_LEVEL" -gt 16 ]; then
+            echo "--level must be an integer between 0 and 16." >&2
+            exit 2
+        fi
+        ;;
+esac
 
 if [ "$(id -u)" != "0" ]; then
     echo "This installer must run as root because it writes under $WAZUH_HOME." >&2
@@ -109,17 +149,29 @@ case "$trimmed_base" in
         ;;
 esac
 
-python3 - "$ENDPOINT" <<'PY'
+python3 - "$ENDPOINT" "$ALLOW_INSECURE_HTTP" <<'PY'
 import sys
 import urllib.parse
 
 url = sys.argv[1]
+allow_insecure = sys.argv[2] == "1"
 parsed = urllib.parse.urlsplit(url)
 if parsed.scheme not in ("https", "http") or not parsed.netloc:
     raise SystemExit("invalid ingestion endpoint URL")
-if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
-    raise SystemExit("plain HTTP is only accepted for localhost test endpoints")
+if (
+    parsed.scheme == "http"
+    and parsed.hostname not in ("localhost", "127.0.0.1", "::1")
+    and not allow_insecure
+):
+    raise SystemExit(
+        "plain HTTP is only accepted for localhost test endpoints "
+        "(use --allow-insecure-http for an isolated lab only)"
+    )
 PY
+
+if [ "$ALLOW_INSECURE_HTTP" -eq 1 ]; then
+    echo "WARNING: --allow-insecure-http set; the tenant token will cross the network in clear text. Lab use only." >&2
+fi
 
 if [ -z "$ONETRIAGE_INSTALLATION_ID" ]; then
     ONETRIAGE_INSTALLATION_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
@@ -142,14 +194,21 @@ fi
 [ -d "$WAZUH_HOME/etc" ] || mkdir -p "$WAZUH_HOME/etc"
 [ -d "$WAZUH_HOME/integrations" ] || mkdir -p "$WAZUH_HOME/integrations"
 
+# Strip carriage returns defensively: a Windows checkout without the
+# repository's .gitattributes would otherwise install a script whose
+# `#!/usr/bin/env python3\r` shebang fails with exit 127 under integratord.
+STAGED_SCRIPT=$(mktemp)
+trap 'rm -f "$STAGED_SCRIPT"' EXIT
+tr -d '\r' <"$SCRIPT_DIR/bin/custom-1triage" >"$STAGED_SCRIPT"
 install -m 750 -o root -g "$WAZUH_GROUP" \
-    "$SCRIPT_DIR/bin/custom-1triage" \
+    "$STAGED_SCRIPT" \
     "$WAZUH_HOME/integrations/custom-1triage"
 
 umask 077
 ONETRIAGE_ENDPOINT="$ENDPOINT" \
 ONETRIAGE_INSTALLATION_ID="$ONETRIAGE_INSTALLATION_ID" \
 ONETRIAGE_CONFIG_PATH="$WAZUH_HOME/etc/1triage-integration.json" \
+ONETRIAGE_INSECURE="$ALLOW_INSECURE_HTTP" \
 python3 <<'PY'
 import json
 import os
@@ -161,6 +220,8 @@ config = {
     "installation_id": os.environ["ONETRIAGE_INSTALLATION_ID"],
     "token_source": "wazuh-ossec-conf-api-key",
 }
+if os.environ.get("ONETRIAGE_INSECURE") == "1":
+    config["allow_insecure_http"] = True
 with open(path, "w", encoding="utf-8") as handle:
     json.dump(config, handle, indent=2, sort_keys=True)
     handle.write("\n")
@@ -170,12 +231,15 @@ PY
 ONETRIAGE_ENDPOINT="$ENDPOINT" \
 ONETRIAGE_TENANT_TOKEN="$ONETRIAGE_TENANT_TOKEN" \
 ONETRIAGE_SNIPPET_PATH="$WAZUH_HOME/etc/1triage-integration.snippet.xml" \
+ONETRIAGE_ALERT_LEVEL="$ALERT_LEVEL" \
 python3 <<'PY'
 import os
 from xml.sax.saxutils import escape
 
 endpoint = escape(os.environ["ONETRIAGE_ENDPOINT"])
 token = escape(os.environ["ONETRIAGE_TENANT_TOKEN"])
+level = os.environ.get("ONETRIAGE_ALERT_LEVEL", "")
+level_line = f"  <level>{level}</level>" if level else "  <!-- <level>7</level> -->"
 snippet = f"""<!-- Merge this block into the <ossec_config> section of ossec.conf. -->
 <integration>
   <name>custom-1triage</name>
@@ -183,7 +247,7 @@ snippet = f"""<!-- Merge this block into the <ossec_config> section of ossec.con
   <api_key>{token}</api_key>
   <alert_format>json</alert_format>
   <!-- Optional filters may further narrow which alerts invoke the script: -->
-  <!-- <level>7</level> -->
+{level_line}
   <!-- <rule_id>5710,5712</rule_id> -->
   <!-- <group>authentication_failed</group> -->
 </integration>
@@ -202,10 +266,15 @@ chmod 640 "$WAZUH_HOME/etc/1triage-integration.json" \
     "$WAZUH_HOME/etc/1triage-integration.snippet.xml"
 
 if [ "$RESTART" -eq 1 ]; then
-    if command -v systemctl >/dev/null 2>&1; then
+    # systemctl exists in many containers without systemd running as PID 1
+    # (including the official wazuh/wazuh-manager image); fall back to the
+    # Wazuh control script in that case.
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         systemctl restart wazuh-manager
-    else
+    elif command -v service >/dev/null 2>&1 && [ -x /etc/init.d/wazuh-manager ]; then
         service wazuh-manager restart
+    else
+        "$WAZUH_HOME/bin/wazuh-control" restart
     fi
 fi
 

@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Forward Wazuh JSON alerts to a hosted 1triage ingestion endpoint.
 
-Wazuh invokes custom integrations as:
-    custom-1triage <alert-file> <api-key> <hook-url> [debug]
+Wazuh 4.x integratord invokes custom integrations as:
+    custom-1triage <alert-file> <api-key> <hook-url> [debug] [options-file] [timeout] [retries]
+
+Only the first three arguments are required. ``debug`` is the literal string
+"debug" when integratord runs with debug logging, ``options-file`` is a JSON
+file rendered from the ``<options>`` tag of the ``<integration>`` block, and
+integratord's own ``<timeout>``/``<retries>`` values are ignored in favour of
+the bounded settings below (integratord runs integrations synchronously, so a
+slow endpoint must not stall it).
 
 The script intentionally uses only the Python standard library. It never prints
 or logs the API key/tenant token.
@@ -16,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
 PLUGIN_NAME = "1triage-wazuh"
 PLUGIN_VERSION = "0.1.0"
@@ -35,7 +42,10 @@ EXIT_NETWORK = 4
 
 
 def utc_now():
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    # timezone-aware: datetime.utcnow() emits a DeprecationWarning on stderr
+    # under Python 3.12+, which integratord would capture as script output.
+    now = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
+    return now.isoformat() + "Z"
 
 
 def debug_enabled(value):
@@ -44,26 +54,45 @@ def debug_enabled(value):
     return str(value).strip().lower() in ("1", "true", "yes", "on", "debug", "--debug", "-v")
 
 
+def bounded_float(candidates, default, minimum, maximum):
+    """First parseable candidate, clamped; ``default`` when none parse."""
+    for raw in candidates:
+        if raw is None or isinstance(raw, bool) or str(raw).strip() == "":
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        return max(minimum, min(maximum, value))
+    return default
+
+
+def bounded_int(candidates, default, minimum, maximum):
+    for raw in candidates:
+        if raw is None or isinstance(raw, bool) or str(raw).strip() == "":
+            continue
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            continue
+        return max(minimum, min(maximum, value))
+    return default
+
+
 def env_float(name, default, minimum, maximum):
-    raw = os.environ.get(name)
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        return default
-    return max(minimum, min(maximum, value))
+    return bounded_float([os.environ.get(name)], default, minimum, maximum)
 
 
 def env_int(name, default, minimum, maximum):
-    raw = os.environ.get(name)
-    if not raw:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        return default
-    return max(minimum, min(maximum, value))
+    return bounded_int([os.environ.get(name)], default, minimum, maximum)
+
+
+def truthy(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 def stderr(message):
@@ -82,7 +111,13 @@ def redacted_url(url):
 
 
 def read_sidecar_config(path):
-    if not path:
+    """Read a JSON object from ``path``; anything else yields ``{}``.
+
+    Used for both the installer-written sidecar and integratord's rendered
+    ``<options>`` file. Unreadable or malformed files are ignored rather than
+    failing delivery.
+    """
+    if not path or not os.path.isfile(path):
         return {}
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -252,7 +287,7 @@ def post_json(endpoint, token, envelope, timeout, retries, urlopen_func=None):
     raise RuntimeError(last_error)
 
 
-def validate_endpoint(endpoint):
+def validate_endpoint(endpoint, allow_insecure_http=False):
     try:
         parsed = urllib.parse.urlsplit(endpoint)
     except ValueError:
@@ -261,7 +296,7 @@ def validate_endpoint(endpoint):
         return False
     if not parsed.netloc:
         return False
-    if parsed.scheme == "http" and os.environ.get("ONETRIAGE_ALLOW_INSECURE_HTTP") != "1":
+    if parsed.scheme == "http" and not allow_insecure_http:
         host = parsed.hostname or ""
         if host not in ("localhost", "127.0.0.1", "::1"):
             return False
@@ -277,6 +312,9 @@ def parse_args(argv):
         "api_key": argv[2],
         "hook_url": argv[3],
         "debug": argv[4] if len(argv) > 4 else None,
+        # integratord always passes a positional slot here; it is an empty
+        # string unless <options> is configured.
+        "options_file": argv[5] if len(argv) > 5 and argv[5] else None,
     }
 
 
@@ -290,6 +328,7 @@ def main(argv):
     debug = debug_enabled(args["debug"]) or debug_enabled(os.environ.get("ONETRIAGE_DEBUG"))
     config_path = os.environ.get("ONETRIAGE_WAZUH_CONFIG", DEFAULT_CONFIG_PATH)
     config = read_sidecar_config(config_path)
+    options = read_sidecar_config(args["options_file"])
 
     token = first_configured(
         args["api_key"],
@@ -304,18 +343,31 @@ def main(argv):
     ))
     installation_id = first_configured(
         os.environ.get("ONETRIAGE_INSTALLATION_ID"),
+        options.get("installation_id"),
         config.get("installation_id"),
     )
     tenant_id = first_configured(
         os.environ.get("ONETRIAGE_TENANT_ID"),
+        options.get("tenant_id"),
         config.get("tenant_id"),
+    )
+    # integratord does not let operators set environment variables for the
+    # scripts it launches, so the opt-in for plain HTTP to a non-loopback
+    # host (lab use only) is also accepted from <options> or the sidecar.
+    allow_insecure_http = (
+        os.environ.get("ONETRIAGE_ALLOW_INSECURE_HTTP") == "1"
+        or truthy(options.get("allow_insecure_http"))
+        or truthy(config.get("allow_insecure_http"))
     )
 
     if not token:
         stderr("missing tenant ingestion token (Wazuh api_key or ONETRIAGE_TENANT_TOKEN)")
         return EXIT_USAGE
-    if not endpoint or not validate_endpoint(endpoint):
-        stderr("missing or invalid HTTPS ingestion endpoint")
+    if not endpoint or not validate_endpoint(endpoint, allow_insecure_http):
+        stderr(
+            "missing or invalid HTTPS ingestion endpoint"
+            " (plain HTTP to a non-loopback host requires allow_insecure_http)"
+        )
         return EXIT_USAGE
 
     if not os.path.isfile(args["alert_file"]):
@@ -328,8 +380,26 @@ def main(argv):
         return EXIT_INPUT
 
     envelope = build_envelope(alert, diagnostics, installation_id, tenant_id)
-    timeout = env_float("ONETRIAGE_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS, 1.0, 30.0)
-    retries = env_int("ONETRIAGE_RETRIES", DEFAULT_RETRIES, 0, 2)
+    timeout = bounded_float(
+        [
+            os.environ.get("ONETRIAGE_TIMEOUT_SECONDS"),
+            options.get("timeout_seconds"),
+            config.get("timeout_seconds"),
+        ],
+        DEFAULT_TIMEOUT_SECONDS,
+        1.0,
+        30.0,
+    )
+    retries = bounded_int(
+        [
+            os.environ.get("ONETRIAGE_RETRIES"),
+            options.get("retries"),
+            config.get("retries"),
+        ],
+        DEFAULT_RETRIES,
+        0,
+        2,
+    )
 
     try:
         status = post_json(endpoint, token, envelope, timeout, retries)
@@ -341,7 +411,11 @@ def main(argv):
         return EXIT_NETWORK
 
     if debug:
-        stderr("delivered alert envelope to " + redacted_url(endpoint) + " with HTTP " + str(status))
+        # The Wazuh alert id (epoch.offset into alerts.json) is not sensitive
+        # and lets operators correlate integratord logs with 1triage cases.
+        alert_id = alert.get("id") if isinstance(alert, dict) else None
+        label = "alert " + str(alert_id) + " " if alert_id else "alert "
+        stderr("delivered " + label + "envelope to " + redacted_url(endpoint) + " with HTTP " + str(status))
     return EXIT_OK
 
 

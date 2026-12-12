@@ -3,7 +3,7 @@
   Example Wazuh manager configuration for the 1triage custom integration.
 
   Copy only the <integration> block into the active manager ossec.conf. Replace
-  REPLACE_WITH_HOSTED_1TRIA_BASE_URL and REPLACE_WITH_TENANT_INGESTION_TOKEN at
+  REPLACE_WITH_HOSTED_1TRIAGE_BASE_URL and REPLACE_WITH_TENANT_INGESTION_TOKEN at
   install time. Do not commit the rendered file.
 -->
 <ossec_config>
@@ -11,7 +11,7 @@
     <name>custom-1triage</name>
     <!-- Either the hosted base URL or the full endpoint may be used. The script
          normalises the base URL to /v1/ingest/wazuh. -->
-    <hook_url>https://REPLACE_WITH_HOSTED_1TRIA_BASE_URL/v1/ingest/wazuh</hook_url>
+    <hook_url>https://REPLACE_WITH_HOSTED_1TRIAGE_BASE_URL/v1/ingest/wazuh</hook_url>
     <api_key>REPLACE_WITH_TENANT_INGESTION_TOKEN</api_key>
     <alert_format>json</alert_format>
 
@@ -21,5 +21,10 @@
     <!-- <level>7</level> -->
     <!-- <rule_id>5710,5712</rule_id> -->
     <!-- <group>authentication_failed</group> -->
+
+    <!-- Optional JSON options passed to the script as a file (argv[5]).
+         Recognised keys: installation_id, tenant_id, timeout_seconds (1-30),
+         retries (0-2), allow_insecure_http (isolated labs only). -->
+    <!-- <options>{"installation_id": "wazuh-prod-01", "timeout_seconds": 5}</options> -->
   </integration>
 </ossec_config>
