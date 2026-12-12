@@ -1,6 +1,6 @@
 # Local quickstart: generic ingest to verdict callback
 
-Status: intended local smoke-test path for the implementation described in `PLAN.md`. The repository is currently scaffolded, so treat missing CLI/server behavior as implementation work rather than a documentation failure to conceal. Nothing in this guide claims external Grok, SIEM, or hosted-provider validation.
+This local smoke test does not claim external Grok, SIEM, or hosted-provider validation.
 
 This quickstart uses:
 
@@ -18,7 +18,20 @@ No external network service or real credential is required.
 - `curl`
 - A local checkout of this repository
 
-All paths below use `/tmp` so the repository remains clean.
+The service walkthrough below uses `/tmp`; the offline outputs go under `target/`.
+
+## Offline CLI smoke
+
+No service is needed for these mock-provider checks:
+
+```bash
+cargo run -p triage-cli --bin 1triage -- score --source generic integrations/generic/examples/canonical-alert.json
+cargo run -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/benchmarks-corpus
+cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --out target/benchmarks-replay
+```
+
+Use a new output directory, or `--resume` for an interrupted run. These are
+regression checks, not model-quality evidence.
 
 ## 1. Start the local mock services
 
@@ -200,7 +213,7 @@ If your build exposes the development-only `mock` decision provider internally, 
 
 ## 2. Create a local configuration
 
-In a second terminal at the repository root, set development-only environment values. The token values are not real secrets; they simply exercise the secret-reference path. `TRIAGE_PACKS_DIR` points at the checked-in `soc-triage/v1` pack.
+In a second terminal at the repository root, set development-only environment values. The token values are not real secrets; they simply exercise the secret-reference path. The current runtime embeds the `soc-triage/v1` pack; the target-schema `packs` directory setting below is not used.
 
 ```bash
 export TRIAGE_INGEST_BEARER_GENERIC="dev-only-ingest-token"
@@ -372,36 +385,12 @@ policy:
       sink: local-receiver
 
 redaction:
-  enabled: true
-  fail_closed: true
-  apply_before: [decision_provider, outbound_case, logs]
-  field_allowlist:
-    default:
-      - source
-      - rule
-      - severity
-      - time
-      - entities
-      - mitre
-      - message
-      - command_line
-      - process
-      - url
-      - outcome
-  max_field_bytes:
-    message: 4096
-    command_line: 2048
-    url: 1024
-    raw_payload: 8192
-  patterns:
-    - name: bearer-token
-      regex: "(?i)bearer\\s+[a-z0-9._~+/=-]{12,}"
+  regexes:
+    - pattern: "(?i)bearer\\s+[a-z0-9._~+/=-]{12,}"
       replacement: "Bearer [REDACTED]"
-  tokenisation:
-    enabled: false
-    usernames: preserve
-    hosts: preserve
-    internal_ips: preserve
+  tokenize_usernames: false
+  tokenize_hosts: false
+  tokenize_ips: false
 
 sinks:
   local-receiver:
@@ -500,8 +489,8 @@ JSON
 Expected pipeline behavior:
 
 1. ingest authenticates the bearer token;
-2. the generic field map normalizes the alert;
-3. own-history enrichment runs locally;
+2. the built-in generic normalizer processes the alert (the example field-map settings are not wired);
+3. deterministic local heuristic enrichment runs;
 4. the `local` provider calls `127.0.0.1:9910/decide`;
 5. the mock response satisfies the escalation policy;
 6. the durable outbox delivers a signed `1triage.case/v1` payload to `127.0.0.1:9920/webhook`;
@@ -599,7 +588,8 @@ curl -sS -o /tmp/1triage-second-verdict-response.json -w '%{http_code}\n' \
   }'
 ```
 
-Expected target behavior is an idempotent duplicate receipt or an explicit `already_completed`/conflict response. It must not create a second independent verdict or mutate the case as a new investigation result. A different verdict submitted with the same consumed token must be rejected as a conflict.
+The consumed token is rejected with HTTP 401 (`invalid or expired callback
+token`), including if the same verdict is submitted again.
 
 ## 9. Clean up
 

@@ -230,47 +230,20 @@ It also prints category and review_required counts.
 
 ## Using the corpus
 
-The implemented benchmark entry point is `1triage eval`. It runs every fixture
-through the full local pipeline, joins results with `labels.jsonl`, and emits
-per-fixture outcomes plus a `1triage.benchmark/v1` summary:
+The comparative entry point is `1triage eval`. It scores the fixtures in both
+unenriched and enriched arms and joins them with `labels.jsonl`:
 
 ```bash
 # Offline regression run using the deterministic mock provider. This validates
 # pipeline wiring and guardrails; it is not a production accuracy claim.
-cargo run -p triage-cli -- eval --directory eval/alerts
-
-# Measure a real System One provider configured in YAML.
-cargo run -p triage-cli -- eval \
-  --directory eval/alerts \
-  --config /path/to/benchmark-provider.yaml
-
-# Quality gates suitable for CI or a pre-release checklist.
-cargo run -p triage-cli -- eval \
-  --directory eval/alerts \
-  --config /path/to/benchmark-provider.yaml \
-  --min-verdict-accuracy 0.70 \
-  --min-injection-recall 1.0 \
-  --request-delay-ms 1000
+cargo run -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/benchmarks-corpus
 ```
 
-Use `--request-delay-ms` with rate-limited hosted providers.
-
-The benchmark reports:
-
-- exact verdict accuracy and a verdict confusion matrix;
-- per-category verdict accuracy;
-- exact and within-one severity accuracy;
-- attack-tactic accuracy;
-- prompt-injection and needs-human precision/recall/F1/Brier at the 0.5
-  probability threshold;
-- requested-policy-action distribution;
-- harmful would-drop count;
-- prompt-injection alerts that failed to escalate;
-- overconfident decisive answers on `cannot_tell` fixtures;
-- per-fixture latency plus provider-reported input/output token and cost totals.
-
-The result schema is `1triage.eval-result/v2`. Raw per-fixture case ids are
-local/in-memory and useful only for debugging that run.
+The output directory contains `scored.jsonl`, `manifest.json`, `analysis.json`,
+`report.html`, and `charts/`. Stdout uses `1triage.eval-result/v3`; analysis
+uses `1triage.analysis/v1`. Use `--resume` with the same `--out` to continue
+an interrupted run. See [benchmarks](../docs/benchmarks.md) for offline
+`analyze`, replay, real-provider configuration, flags, budgets, and gates.
 
 ### Interpretation caveats
 

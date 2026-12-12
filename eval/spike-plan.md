@@ -1,5 +1,9 @@
 # Phase-0 spike plan — System One decision models on labelled alerts
 
+**Status:** The synthetic corpus now has 100 fixtures. The comparative harness
+and [research protocol](../docs/research/protocol.md) supersede portions of
+this historical plan.
+
 How to execute the PLAN.md phase-0 spike once API keys exist:
 
 > Score ~200 public sample alerts with 3–4 System One decision models (hosted and one

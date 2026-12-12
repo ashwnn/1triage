@@ -2,7 +2,22 @@
 
 Status: target `v1` configuration schema for the scaffolded implementation. Configuration is one YAML file plus environment/secret-store references. Values shown as `${NAME}` are environment variable references, not literal values. Comments containing `secret-ref` mark values that must come from a secret manager or protected environment variable. No real secret belongs in this file.
 
-If an enabled component references a missing environment variable, startup must fail closed. Empty strings are not valid secrets.
+The runtime interpolates environment references throughout the YAML, including
+disabled sections. An unset `${NAME}` without `:-default` fails startup; an
+explicitly empty value remains empty unless a default is supplied.
+
+## Runtime subset versus target schema
+
+The complete example below describes a target schema, not a promise that every
+field is implemented. Unknown keys are generally ignored, except under
+`redaction`, where unknown settings fail startup.
+
+| Status | Current behavior and examples |
+| --- | --- |
+| Implemented | `mode`, `server.bind`/`public_base_url`, `storage.sqlite.path`, default tenant and bootstrap bearer keys, provider adapters and fallback routing, inline policies, supported webhook sinks, outbox `worker_count`/`poll_interval`, provider-state `redaction`, and fail-closed environment interpolation. |
+| Implemented (logprob) | `base_url`, `model`, `api_key`, `timeout`, `top_logprobs`, and `extra_body` for an enabled `type: logprob` adapter. |
+| Parsed but ignored | Most unknown YAML keys, including target-only `server.read_timeout`, `ingest.*.field_map`, provider `retries`/`concurrency`, and `outbox.backoff`. They do not configure those behaviors. |
+| Not implemented | The target `redaction.patterns`/`apply_before`/`tokenisation` schema, configurable enrichment-source ablation, and the target schema's general allowlists/retention controls. Unknown redaction keys are rejected rather than ignored. |
 
 ## Implemented provider-state redaction
 

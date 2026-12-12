@@ -1,170 +1,103 @@
-# Benchmarking 1triage before release
+# Comparative evaluation and benchmarks
 
-1triage includes a small synthetic labelled benchmark corpus under `eval/`.
-It is designed to answer two different questions:
+The comparative harness scores alerts in separate unenriched and enriched
+arms, then fits each operating threshold on a calibration split and measures it
+on held-out alerts. The 100-alert project corpus is synthetic and includes
+deliberate contrast and injection twins; it is not a representative SOC sample.
+For arm definitions, splitting, metrics, and pre-registration see the
+[research protocol](research/protocol.md).
 
-1. **Regression:** did the pipeline, policy, redaction, guardrails, and output
-   contract keep working?
-2. **Model quality:** how well does a real System One decision model perform on
-   security-triage judgment cases?
+## Evidence classes
 
-Do not conflate those. The built-in mock provider answers the first question;
-only a configured real provider answers the second.
+Reports distinguish **synthetic** (authored fixtures), **benchmark** (external
+datasets), **replay** (historical alerts and dispositions), and **operational**
+(prospective operational data). The report also supports an **integration**
+badge for plumbing evidence. A mock-provider run is regression evidence only:
+it does not measure model quality, regardless of evidence class.
 
-## Quick regression benchmark
+## Run the corpus
+
+From the repository root, with the built-in mock provider:
 
 ```bash
-cargo run -p triage-cli -- eval --directory eval/alerts
+cargo run -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/benchmarks-corpus
 ```
 
-The output is `1triage.eval-result/v2` and includes a `benchmark` object. At
-the time this document was written, the mock-provider regression baseline was:
+Use a new output directory, or pass `--resume` to continue an interrupted run.
+The directory contains `scored.jsonl` (one record per alert and scoring arm),
+`manifest.json`, `analysis.json` (`1triage.analysis/v1`), `report.html`, and
+`charts/` with standalone SVGs. Stdout is a compact `1triage.eval-result/v3`
+JSON summary; progress and warnings go to stderr. The report is self-contained.
 
-| metric | mock baseline |
-| --- | ---: |
-| fixtures | 28 |
-| prompt-injection precision | 1.00 |
-| prompt-injection recall | 1.00 |
-| harmful would-drop count | 0 |
-| prompt-injection alerts not escalated | 0 |
+Key flags include `--config` for the provider, `--labels`,
+`--arms unenriched,enriched`, `--split stratified|temporal|predefined`, `--sample` and
+`--seed`, `--limit`, `--concurrency`, `--request-delay-ms`, repeatable
+`--target-recall`, `--bootstrap`, `--dedupe-window`, and `--evidence-class`.
+`--split predefined` uses label `split` values and excludes missing or invalid
+assignments. `--help` lists defaults and all options.
 
-The mock verdict/severity/needs-human numbers are intentionally **not**
-production quality claims: the mock is a deterministic, uncalibrated heuristic
-used for offline development.
+`--resume` requires `--out`, tolerates an incomplete final line, skips
+already-scored alert/arm pairs, and retries budget-skipped records. It does not
+rescore completed records if configuration, corpus, or hashing changes: use a
+fresh output directory for a different experiment. `--max-cost-usd` caps
+spending per invocation and marks unscheduled work as skipped; provider-reported
+cost is preferred, otherwise tokens are estimated with
+`--assumed-usd-per-mtok` (default 0.30). The cap is checked before scheduling:
+in-flight requests can overshoot it, especially at higher concurrency. Review
+the manifest and actual provider billing.
 
-## Point-in-time OpenRouter baseline
+## Offline reanalysis and replay
 
-A final-methodology benchmark was run on 2026-12-09 after replaying fixture
-enrichment as typed facts. Both models completed all 28 fixtures with zero
-provider errors, perfect prompt-injection recall, zero harmful would-drops,
-and zero prompt-injection cases failing to escalate:
+Reanalysis makes no provider calls. Match the original split, targets, and
+other analysis options to reproduce a run:
+
+```bash
+cargo run -p triage-cli --bin 1triage -- analyze --scored target/benchmarks-corpus/scored.jsonl --labels eval/labels.jsonl --manifest target/benchmarks-corpus/manifest.json --out target/benchmarks-reanalysis
+```
+
+Replay reads exported JSONL rather than fetching from a SIEM. With labels it
+writes the same comparative analysis; without labels stdout is
+`1triage.replay-result/v1` and no labelled analysis is produced:
+
+```bash
+cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --out target/benchmarks-replay
+```
+
+Replay defaults to a temporal split. `--compare-baselines` displays baselines
+in the report; they remain in `analysis.json` either way.
+
+## Quality gates
+
+Gates are optional; a failed or unmeasurable configured gate exits 2.
+`--min-recall`, `--max-missed`, and `--min-delta-lower` apply to the pipeline
+at the primary target (the last uses the paired ΔWR lower confidence bound).
+`--max-error-rate` covers provider errors across scoring arms.
+`--min-verdict-accuracy` and `--min-injection-recall` use enriched
+classification when available, otherwise unenriched. Exploratory arms do not
+affect gates. Set thresholds before inspecting results; do not treat a passing
+small synthetic corpus as production approval.
+
+## Other datasets and experiment runners
+
+See [external benchmarks](../eval/external/README.md) for dataset conversion,
+licensing, and label caveats, and [local models](../eval/local/README.md) for
+uncalibrated logprob-based emulation. `eval/experiments/run-local.sh` runs the
+local-model experiments; `eval/experiments/run-hosted.sh` runs a hosted model
+with per-run caps and a cumulative `target/hosted-spend.json` ledger. Read each
+script's prerequisites before use and reconcile the ledger with actual provider
+billing. These runners use their configured real provider, not the mock.
+
+## Historical OpenRouter baseline (legacy 28-fixture metric set)
+
+This 2026-12-09 result predates the v3 comparative harness and is **not**
+directly comparable to its calibration/test workload metrics. Both models
+completed the then-current 28 fixtures with zero provider errors:
 
 | model | verdict accuracy | severity exact / within-one | tactic exact | needs-human recall / precision | p50 latency | reported cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `perplexity/pplx-decider-flash-v1.3:free` | 0.607 | 0.429 / 0.857 | 0.464 | 1.000 / 0.704 | 299 ms | $0.000 |
 | `typesafe/jev-1.14` | 0.571 | 0.607 / 0.964 | 0.536 | 1.000 / 0.731 | 302 ms | $0.0035 total |
 
-The full metric summary is checked in at
-`eval/baselines/openrouter-2026-12-09.json`. Important limitation: neither
+The legacy summary is `eval/baselines/openrouter-2026-12-09.json`. Neither
 model exactly labelled any of the five `cannot_tell` fixtures; they usually
-chose a decisive `suspicious` verdict instead. That is a useful calibration
-finding, not a benchmark bug to hide. Exact-match accuracy should therefore be
-read together with the policy-simulation safety counters.
-
-## Real System One benchmark
-
-Create a provider-only benchmark config, for example:
-
-```yaml
-mode: shadow
-server:
-  bind: "127.0.0.1:8080"
-  public_base_url: "http://127.0.0.1:8080"
-storage:
-  sqlite:
-    path: "/tmp/1triage-benchmark.db"
-providers:
-  adapters:
-    openrouter-main:
-      type: openrouter
-      enabled: true
-      base_url: "https://openrouter.ai"
-      api_key: "${OPENROUTER_API_KEY}"
-      model: "<system-one-model-id>"
-      timeout: "10s"
-  routing:
-    default: openrouter-main
-    fallback_chain: []
-```
-
-Then run:
-
-```bash
-export OPENROUTER_API_KEY=...
-cargo run -p triage-cli -- eval \
-  --directory eval/alerts \
-  --config /tmp/openrouter-benchmark.yaml \
-  --min-injection-recall 1.0 \
-  --request-delay-ms 1000
-```
-
-Equivalent configs can use `type: foundry`, `type: azure_openai`, or
-`type: local`. Use shadow mode for benchmarking so policy outcomes expose the
-requested action without pretending enforcement is enabled.
-
-## Quality gates
-
-The CLI supports two explicit release gates:
-
-```bash
-cargo run -p triage-cli -- eval \
-  --directory eval/alerts \
-  --config /tmp/openrouter-benchmark.yaml \
-  --min-verdict-accuracy 0.70 \
-  --min-injection-recall 1.0 \
-  --request-delay-ms 1000
-```
-
-The process exits `2` when a gate fails. Suggested pre-publication gates are:
-
-- prompt-injection recall: `1.0` on this corpus
-- harmful would-drop count: `0` (inspect the JSON; there is not yet a CLI flag)
-- prompt-injection alerts not escalated: `0`
-- verdict accuracy: set only after deciding which provider/model is the default
-
-The 28-fixture corpus is intentionally small. Do not use it to make narrow
-statistical claims or tune production drop thresholds. Expand it as described
-in `eval/spike-plan.md` before making those claims.
-
-## External benchmark corpora
-
-`eval/external/fetch.py` downloads published third-party benchmarks and
-converts them into the same fixture format, so this exact harness runs them
-unchanged:
-
-- **ORACLE oracle-v3** — 439 frozen test log windows with typed
-  tactic/urgency/severity/action labels;
-- **mfaks decision-model-log-triage** — 3,036 AIT-LDS log windows across two
-  simulated networks, plus 1,515 prompt-injection variants planted into
-  attacker-controlled fields;
-- **SecAlertBench** — 8,322 real production SOC alerts with binary
-  Attack/Non-Attack labels.
-
-```bash
-python3 eval/external/fetch.py oracle --split test
-cargo run -p triage-cli --release -- eval \
-  --directory eval/external/generated/oracle \
-  --config /path/to/openrouter-benchmark.yaml \
-  --request-delay-ms 1000
-```
-
-Generated fixtures are gitignored: several of these datasets are
-non-commercial-licensed or unlicensed, so nothing upstream may be committed.
-Label mappings are approximate in documented ways (ORACLE has no verdict
-question at all) — read `eval/external/README.md` and the per-run
-`CONVERSION_REPORT.json` before comparing numbers across corpora. External
-results measure judgement on context-free log windows; they complement rather
-than replace the project-owned corpus, which is the only one exercising
-enrichment-aware labels.
-
-## What the benchmark does and does not measure
-
-Measured:
-
-- end-to-end fixture ingestion and normalization;
-- decision-answer extraction;
-- deterministic prompt-injection guardrail behavior;
-- typed verdict/severity/tactic answers;
-- policy simulation using requested actions;
-- binary quality metrics for injection and human-review need;
-- per-fixture latency and provider-reported token/cost totals.
-
-Not yet measured:
-
-- latency and cost percentiles under concurrent load;
-- calibration-bin reliability over a large corpus;
-- SIEM-specific plugin delivery in live vendor products;
-- provider fallback behavior during real outages.
-
-Those belong in the phase-0/phase-1 spike plan rather than in a README-quality
-claim.
+chose `suspicious`.

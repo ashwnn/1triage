@@ -93,30 +93,29 @@ Do not drop missing enrichment, provider errors, timeouts, or `cannot_tell` rows
 
 ## Replay workflow
 
-Replay pulls historical alerts and analyst dispositions from a SIEM, normalizes them, scores them offline, and evaluates candidate policies without sending agent webhooks.
-
-Target command shape:
-
-```bash
-1triage replay \
-  --config /etc/1triage/1triage.yaml \
-  --source sentinel-prod \
-  --since "30d" \
-  --labels-from siem-closures \
-  --out eval/replay/sentinel-prod-30d.jsonl
-```
-
-Then evaluate one or more frozen model/pack/policy combinations:
+Export historical alerts and analyst dispositions from the SIEM first. Replay
+reads those JSONL files, normalizes and scores them, and evaluates without
+sending agent webhooks. This example uses the checked-in Wazuh lab export and
+the built-in mock provider:
 
 ```bash
-1triage eval \
-  --input eval/replay/sentinel-prod-30d.jsonl \
-  --pack soc-triage/v1 \
-  --policy /etc/1triage/policy.yaml \
-  --out eval/results/sentinel-prod-30d/
+cargo run -p triage-cli --bin 1triage -- replay \
+  --source wazuh \
+  --input eval/operational/wazuh-lab/alerts.jsonl \
+  --labels eval/operational/wazuh-lab/dispositions.jsonl \
+  --compare-baselines --out target/benchmarks-replay
 ```
 
-Implementation may vary in flags, but the output contract should remain stable: row-level scores plus aggregate metrics, cost, latency, missingness, and artifact hashes.
+Evaluate the synthetic fixture corpus separately:
+
+```bash
+cargo run -p triage-cli --bin 1triage -- eval \
+  --directory eval/alerts --out target/benchmarks-corpus
+```
+
+`--config` selects a configured provider; direct SIEM export (`--since` and
+`--labels-from`) is not implemented. See [benchmarks](benchmarks.md) for
+outputs, splits, resume, and quality gates.
 
 ## Live shadow workflow
 
@@ -226,6 +225,10 @@ Cost should be reported alongside quality. A small recall gain at 10x cost may n
 
 ### Enrichment lift and ablation
 
+Automated enrichment-source leave-one-out and leave-one-in ablation are **not
+implemented**. The following is a recommended methodology for separately
+constructed runs, not a current CLI feature.
+
 Measure each enrichment source by comparing otherwise identical runs:
 
 - full enrichment baseline;
@@ -273,18 +276,19 @@ Small slices should be marked low confidence. Do not promote a rule-specific dro
 
 A canary set is a fixed, versioned, representative bundle of alerts with stored labels and, where possible, stored point-in-time enrichment facts.
 
-Target operation:
+`eval --canary` and automatic drift comparison are **not implemented**. The
+implemented `canary` command sends one synthetic payload to a running server;
+it requires an ingest key and is not a labelled drift evaluation. For a
+repeatable offline fixture check, use a fresh output directory:
 
 ```bash
-1triage eval \
-  --input eval/canary/soc-canary-v1.jsonl \
-  --pack soc-triage/v1 \
-  --policy /etc/1triage/policy.yaml \
-  --canary \
-  --out eval/canary/results/$(date -u +%Y%m%d)/
+cargo run -p triage-cli --bin 1triage -- eval \
+  --directory eval/alerts --out target/benchmarks-corpus
 ```
 
-Run it on a schedule (for example daily) and after any provider, model, pack, redaction, or enrichment change.
+For drift monitoring, run a fixed labelled corpus on a schedule and compare
+stored results separately after provider, model, pack, redaction, or enrichment
+changes; the harness does not automate that comparison.
 
 ### Canary metrics
 
