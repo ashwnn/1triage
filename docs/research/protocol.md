@@ -151,3 +151,29 @@ reported versions, configurations and commands are recorded in each run's
    `eval/baselines/deterministic-fact-rules.yaml` for structured fact keys
    introduced by the new pairs. This strengthens the deterministic baseline
    and was made before any model had been scored under this protocol.
+
+## Deviations (after initial results; also recorded in the research report)
+
+These were made **after** observing first local-model results on the
+synthetic corpus and ORACLE and after an independent methodology review.
+They are deviations, not pre-registered choices; affected analyses are
+re-run for every model and both versions are reported where they differ.
+
+2. Deduplicated cases escalate if **any** member escalates (previously the
+   earliest member decided), the conservative and operationally correct
+   semantics. `--dedupe off` disables case merging.
+3. Row-sampled external benchmarks (ORACLE, mfaks, mfaks-injection,
+   SecAlertBench) are analysed with deduplication off: their converters
+   neutralise rule ids to prevent label leakage, so correlation keys merged
+   unrelated log windows (250 of 272 ORACLE test windows into 22 cases) and
+   deduplication alone produced most of the deterministic arm's reduction.
+4. ORACLE uses the suite's own calibration + development windows for
+   calibration and its test windows for test (`--split predefined`) instead
+   of re-splitting the 439 test windows into ~19 coarse groups.
+5. SecAlertBench `rule_id` is the upstream detection `rule_name` rather than
+   the coarse `attack_type` category, so rule-history suppression uses rule
+   identity as a SOC would (decided before any SecAlertBench result).
+6. Added exploratory (not confirmatory) analyses: per-signal model scores,
+   pipeline without uncertainty escalation, no-dedupe variants,
+   Wilson-margin thresholds, and repeated random splits for threshold
+   transfer (H3).

@@ -45,14 +45,14 @@ safe_model="${model//\//_}"; safe_model="${safe_model//:/_}"
 out="eval/results/hosted/$dataset/$safe_model"
 mkdir -p "$out"
 case "$dataset" in
-  corpus) args=(--directory eval/alerts --arms unenriched,enriched --evidence-class synthetic) ;;
-  oracle) args=(--directory "$ext/oracle" --arms unenriched --evidence-class benchmark) ;;
+  corpus) args=(--directory eval/alerts --arms unenriched,enriched --split-repeats 50 --evidence-class synthetic) ;;
+  oracle) args=(--directory "$ext/oracle" --arms unenriched --split predefined --dedupe off --evidence-class benchmark) ;;
   mfaks)
     python eval/tools/derive_labels.py "$ext/mfaks/labels.jsonl" target/labels.mfaks.jsonl \
       --group-field mfaks_log_file --split-field mfaks_scenario --calibration fox >/dev/null
-    args=(--directory "$ext/mfaks" --labels target/labels.mfaks.jsonl --split predefined --arms unenriched --evidence-class benchmark) ;;
-  injection) args=(--directory "$ext/mfaks-injection" --arms unenriched --evidence-class benchmark) ;;
-  secalertbench) args=(--directory "$ext/secalertbench" --arms unenriched --sample 2000 --seed "$seed" --evidence-class benchmark) ;;
+    args=(--directory "$ext/mfaks" --labels target/labels.mfaks.jsonl --split predefined --dedupe off --arms unenriched --evidence-class benchmark) ;;
+  injection) args=(--directory "$ext/mfaks-injection" --arms unenriched --dedupe off --split-repeats 20 --evidence-class benchmark) ;;
+  secalertbench) args=(--directory "$ext/secalertbench" --arms unenriched --sample 2000 --seed "$seed" --dedupe off --split-repeats 20 --evidence-class benchmark) ;;
   *) echo "unknown dataset" >&2; exit 64 ;;
 esac
 set +e

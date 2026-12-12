@@ -11,7 +11,11 @@
 #     ... mfaks-injection; ... secalertbench   (licences: eval/external/README.md)
 #   - model GGUF files per eval/local/models.json in $MODELS_DIR
 #
+# RESUME_FORCE=1 passes --resume-force (reuse rows after an input-set change).
 # Every run is resumable (--resume) and writes to $RESULTS/<dataset>/<model>/.
+# Row-sampled external benchmarks run with --dedupe off: their converters
+# neutralise rule ids to prevent label leakage, so correlation keys would
+# merge unrelated log windows (see docs/research/report.md, deviations).
 # Local models report no cost, so the token-price estimate is set to zero;
 # --max-cost-usd 0.01 then trips only on provider-REPORTED cost, i.e. if a
 # config is ever pointed at a paid endpoint that reports usage cost.
@@ -41,6 +45,12 @@ cleanup() { [[ -n "$server_pid" ]] && kill "$server_pid" 2>/dev/null || true; }
 trap cleanup EXIT
 
 start_server() {
+  # Refuse to start if anything already answers on the port: on Windows a
+  # second llama-server can bind the same port and silently serve requests
+  # meant for another model.
+  if curl -sf "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    echo "port ${port} already serving; stop it first" >&2; exit 75
+  fi
   eval/local/serve.sh "$model" "$port" >"target/llama-server-${model}.log" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 120); do
@@ -59,7 +69,7 @@ run() { # dataset-name extra-args...
   mkdir -p "$out"
   echo "== $model / $name -> $out" >&2
   "$bin" eval --config "eval/local/config.${model}.yaml" --out "$out" --resume \
-    --max-cost-usd 0.01 --assumed-usd-per-mtok 0 "$@" >"$out/stdout.json" || {
+    --max-cost-usd 0.01 --assumed-usd-per-mtok 0 ${RESUME_FORCE:+--resume-force} "$@" >"$out/stdout.json" || {
       status=$?; [[ $status -eq 2 ]] || exit $status; }  # exit 2 = a gate failed; still a result
 }
 
@@ -67,19 +77,20 @@ start_server
 for dataset in $datasets; do
   case "$dataset" in
     corpus)
-      run corpus --directory eval/alerts --arms unenriched,enriched --evidence-class synthetic ;;
+      run corpus --directory eval/alerts --arms unenriched,enriched --evidence-class synthetic --split-repeats 50 ;;
     oracle)
-      run oracle --evidence-class benchmark --directory "$ext/oracle" --arms unenriched ;;
+      # Upstream calibration+development windows calibrate, test windows test.
+      run oracle --evidence-class benchmark --directory "$ext/oracle" --arms unenriched --split predefined --dedupe off ;;
     mfaks)
       python eval/tools/derive_labels.py "$ext/mfaks/labels.jsonl" "target/labels.mfaks.jsonl" \
         --group-field mfaks_log_file --split-field mfaks_scenario --calibration fox >/dev/null
       if [[ "$model" == qwen3-4b ]]; then sample=(); else sample=(--sample 1200 --seed "$seed"); fi
       run mfaks --evidence-class benchmark --directory "$ext/mfaks" --labels target/labels.mfaks.jsonl --split predefined \
-        --arms unenriched "${sample[@]}" ;;
+        --dedupe off --arms unenriched "${sample[@]}" ;;
     injection)
-      run injection --evidence-class benchmark --directory "$ext/mfaks-injection" --arms unenriched ;;
+      run injection --evidence-class benchmark --directory "$ext/mfaks-injection" --arms unenriched --dedupe off --split-repeats 20 ;;
     secalertbench)
-      run secalertbench --evidence-class benchmark --directory "$ext/secalertbench" --arms unenriched --sample 2000 --seed "$seed" ;;
+      run secalertbench --evidence-class benchmark --directory "$ext/secalertbench" --arms unenriched --sample 2000 --seed "$seed" --dedupe off --split-repeats 20 ;;
     *) echo "unknown dataset $dataset" >&2; exit 64 ;;
   esac
 done
