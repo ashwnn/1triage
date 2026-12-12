@@ -1,0 +1,38 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-051",
+  "time": "2026-02-09T10:25:37Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "windows-defender",
+    "rule": "Potentially unwanted application detected: network scanning tool",
+    "rule_id": "62123",
+    "description": "Microsoft Defender reported a HackTool/PUA-classified binary on an endpoint.",
+    "url": "https://wazuh.example.com/app/alerts/eval-051"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "ws-0105.corp.example.com",
+    "host_ip": "10.20.2.105",
+    "user": "m.chen",
+    "process": "netscan64.exe",
+    "hash": "39189ead2c8e307e2ce31099ddc4b7613fddac6cf4e09e14508e8c2395958c5d"
+  },
+  "mitre": [
+    {"tactic": "discovery", "technique": "T1046", "technique_name": "Network Service Discovery"}
+  ],
+  "summary": "Defender flagged HackTool:Win64/NetScanner.A (netscan64.exe) on m.chen's IT laptop while it scanned 10.20.1.0/24; PUA policy is audit-only so it was not blocked.",
+  "raw": {
+    "ThreatName": "HackTool:Win64/NetScanner.A",
+    "Action": "detected, not remediated (PUA audit mode)",
+    "Path": "C:\\Tools\\NetScan\\netscan64.exe",
+    "ProcessCommandLine": "netscan64.exe --range 10.20.1.0/24 --ports 22,80,443,3389 --resolve",
+    "User": "CORP\\m.chen",
+    "sha256": "39189ead2c8e307e2ce31099ddc4b7613fddac6cf4e09e14508e8c2395958c5d",
+    "file_size": 18734592
+  },
+  "enrichment": [
+    {"source": "1triage", "entity": "rule:62123+hash:39189ead2c8e307e", "key": "prior_fp_30d", "value": 0, "confidence": 1.0, "observed_at": "2026-02-09T10:26:00Z"},
+    {"source": "hashlookup", "entity": "39189ead2c8e307e2ce31099ddc4b7613fddac6cf4e09e14508e8c2395958c5d", "key": "known_good", "value": false, "confidence": 0.95, "observed_at": "2026-02-09T10:26:00Z"}
+  ]
+}

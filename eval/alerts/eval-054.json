@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-054",
+  "time": "2026-02-03T22:47:30Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "Shadow copies deleted using vssadmin",
+    "rule_id": "100234",
+    "description": "Detects deletion of volume shadow copies, a common ransomware anti-recovery step.",
+    "url": "https://wazuh.example.com/app/alerts/eval-054"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "srv-db02.corp.example.com",
+    "host_ip": "10.20.1.22",
+    "user": "m.chen.adm",
+    "process": "vssadmin.exe",
+    "parent_process": "cmd.exe",
+    "hash": "fd318e04bcc2d66988b583425c401140370e48c0ec5d8c96f4d8d870aba3202a"
+  },
+  "mitre": [
+    {"tactic": "impact", "technique": "T1490", "technique_name": "Inhibit System Recovery"}
+  ],
+  "summary": "vssadmin.exe deleted all shadow copies for volume E: on database server srv-db02, run interactively by m.chen.adm over RDP.",
+  "raw": {
+    "event_id": 1,
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "computer": "srv-db02.corp.example.com",
+    "UtcTime": "2026-02-03 22:47:09.512",
+    "Image": "C:\\Windows\\System32\\vssadmin.exe",
+    "CommandLine": "vssadmin.exe delete shadows /for=E: /all /quiet",
+    "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+    "ParentCommandLine": "\"C:\\Windows\\System32\\cmd.exe\"",
+    "User": "CORP\\m.chen.adm",
+    "LogonType": 10,
+    "SourceNetworkAddress": "10.20.3.14",
+    "Signed": true,
+    "Signature": "Microsoft Windows Publisher",
+    "Hashes": "SHA256=fd318e04bcc2d66988b583425c401140370e48c0ec5d8c96f4d8d870aba3202a"
+  },
+  "enrichment": [
+    {"source": "servicenow", "entity": "srv-db02.corp.example.com", "key": "change_records", "value": "No change records reference srv-db02 between 2026-02-01 and 2026-02-07. Most recent change on this host: CHG-20107 (monthly OS patching), closed 2026-01-14.", "confidence": 1.0, "observed_at": "2026-02-03T22:48:00Z"},
+    {"source": "cmdb", "entity": "srv-db02.corp.example.com", "key": "backup_method", "value": "Host-level VSS snapshots on D: and E: nightly at 01:00 UTC, retained 14 days. No storage migration is planned for this host in 2026-Q1.", "confidence": 1.0, "observed_at": "2026-02-01T00:00:00Z"},
+    {"source": "entra", "entity": "m.chen.adm", "key": "last_interactive_logon_before_session", "value": "2026-01-14T19:02:00Z", "confidence": 1.0, "observed_at": "2026-02-03T22:48:00Z"}
+  ]
+}

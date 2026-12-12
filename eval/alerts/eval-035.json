@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-035",
+  "time": "2026-02-04T01:19:47Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sshd",
+    "rule": "Multiple SSH authentication failures from single internal source",
+    "rule_id": "5712",
+    "description": "sshd reported many authentication failures from one source address within a short interval.",
+    "url": "https://wazuh.example.com/app/alerts/eval-035"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app03.corp.example.com",
+    "host_ip": "10.20.1.53",
+    "src_ip": "10.20.6.12",
+    "user": "root"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1110.001", "technique_name": "Brute Force: Password Guessing"}
+  ],
+  "summary": "146 failed SSH password attempts against srv-app03 from internal address 10.20.6.12 in 9 minutes across six common account names; no success.",
+  "raw": {
+    "failures": 146,
+    "window_seconds": 540,
+    "successes": 0,
+    "usernames_tried": [
+      "root",
+      "admin",
+      "oracle",
+      "postgres",
+      "ubuntu",
+      "test"
+    ],
+    "auth_method": "password",
+    "sample_lines": [
+      "Feb  4 01:10:02 srv-app03 sshd[22817]: Failed password for root from 10.20.6.12 port 51122 ssh2",
+      "Feb  4 01:13:40 srv-app03 sshd[22990]: Failed password for invalid user oracle from 10.20.6.12 port 52210 ssh2",
+      "Feb  4 01:18:59 srv-app03 sshd[23104]: Failed password for invalid user test from 10.20.6.12 port 53016 ssh2"
+    ]
+  },
+  "enrichment": [
+    {"source": "cmdb", "entity": "10.20.6.12", "key": "asset_role", "value": "vulnerability_scanner", "confidence": 1.0, "observed_at": "2026-02-04T01:20:10Z"},
+    {"source": "1triage", "entity": "rule:5712+src:10.20.6.12", "key": "prior_benign_90d", "value": 13, "confidence": 1.0, "observed_at": "2026-02-04T01:20:10Z"}
+  ]
+}

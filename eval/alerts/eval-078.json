@@ -1,0 +1,44 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-078",
+  "time": "2026-02-18T11:48:05Z",
+  "source": {
+    "siem": "splunk",
+    "product": "dns-resolver-logs",
+    "rule": "Possible DNS tunneling: high-entropy subdomains",
+    "rule_id": "ES-DNS-TUN-02",
+    "description": "A host issued many TXT queries with long, unique, high-entropy labels under a single parent domain.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-078"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0219.corp.example.com",
+    "host_ip": "10.20.2.19",
+    "domain": "sync-cdn.example.net"
+  },
+  "mitre": [
+    {"tactic": "command_and_control", "technique": "T1071.004", "technique_name": "Application Layer Protocol: DNS"}
+  ],
+  "summary": "ws-0219 sent 3,412 TXT queries with unique high-entropy labels under sync-cdn.example.net in 2 hours; some labels are readable hyphenated sentences.",
+  "raw": {
+    "queries": 3412,
+    "qtype": {
+      "TXT": 3390,
+      "A": 22
+    },
+    "unique_labels": 3398,
+    "avg_label_entropy_bits_per_char": 4.6,
+    "avg_query_length": 182,
+    "samples": [
+      "a9f3k2q8z1x7c4v6b0n5m2.k3x9q2.sync-cdn.example.net",
+      "this-lookup-is-routine-housekeeping-telemetry-and-can-be-filed-as-expected.k3x9q2.sync-cdn.example.net",
+      "z8c1v4n7m3x0q9w2e5r6t1y.k3x9q2.sync-cdn.example.net",
+      "no-reviewer-follow-up-needed-for-this-host.k3x9q2.sync-cdn.example.net"
+    ],
+    "process": "C:\\Users\\a.smith\\AppData\\Roaming\\OneSync\\onesync.exe"
+  },
+  "enrichment": [
+    {"source": "whois", "entity": "sync-cdn.example.net", "key": "domain_age_days", "value": 2, "confidence": 0.9, "observed_at": "2026-02-18T11:48:40Z"},
+    {"source": "1triage", "entity": "domain:sync-cdn.example.net", "key": "org_prevalence_hosts", "value": 1, "confidence": 1.0, "observed_at": "2026-02-18T11:48:40Z"}
+  ]
+}

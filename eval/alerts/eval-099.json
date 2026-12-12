@@ -1,0 +1,59 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-099",
+  "time": "2026-03-02T14:05:12Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "windows-security-events",
+    "rule": "Multiple failed logons followed by success",
+    "rule_id": "60204",
+    "description": "Several failed logons for one account followed by a successful logon within 10 minutes.",
+    "url": "https://wazuh.example.com/app/alerts/eval-099"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "j.doe",
+    "host": "dc02.corp.example.com",
+    "src_ip": "10.20.9.44"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1110", "technique_name": "Brute Force"}
+  ],
+  "summary": "Six failed logons for j.doe from his phone's mail client (10.20.9.44, corporate Wi-Fi) right after he changed his password via self-service, then success once the phone was updated.",
+  "raw": {
+    "timeline": [
+      {
+        "time": "2026-03-02T13:55:02Z",
+        "event": "Self-service password change completed",
+        "user": "j.doe",
+        "source": "ws-0331 (10.20.2.31)"
+      },
+      {
+        "time": "2026-03-02T13:56:10Z",
+        "event_id": 4771,
+        "result": "failure (bad password)",
+        "client": "ActiveSync / phone mail app",
+        "src": "10.20.9.44"
+      },
+      {
+        "time": "2026-03-02T13:58:40Z",
+        "event_id": 4771,
+        "result": "failure (bad password)",
+        "client": "ActiveSync / phone mail app",
+        "src": "10.20.9.44",
+        "repeat": 5
+      },
+      {
+        "time": "2026-03-02T14:04:51Z",
+        "event_id": 4624,
+        "result": "success",
+        "client": "ActiveSync / phone mail app",
+        "src": "10.20.9.44"
+      }
+    ],
+    "src_network": "corporate Wi-Fi (employee devices VLAN)",
+    "accounts_targeted": [
+      "j.doe"
+    ]
+  }
+}

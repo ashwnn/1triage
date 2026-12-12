@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-090",
+  "time": "2026-02-25T15:02:47Z",
+  "source": {
+    "siem": "elastic",
+    "product": "elastic-defend",
+    "rule": "Possible process hollowing",
+    "rule_id": "EDR-HOLLOW-01",
+    "description": "Heuristic: a process's in-memory image differs from its on-disk image after creation in a suspended state.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-090"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0331.corp.example.com",
+    "host_ip": "10.20.2.31",
+    "user": "j.doe",
+    "process": "devenv-host.exe",
+    "parent_process": "devenv.exe",
+    "hash": "aa06658394ea091d30b52de05d4d1e827b6c57e5db1c12113e3fe7578ff36607"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1055.012", "technique_name": "Process Injection: Process Hollowing"}
+  ],
+  "summary": "Heuristic process-hollowing detection on devenv-host.exe (child of the IDE) on j.doe's workstation; sensor was reconnecting and part of the telemetry is missing.",
+  "raw": {
+    "heuristic_confidence": "low",
+    "process": {
+      "name": "devenv-host.exe",
+      "signed": true,
+      "signer": "IDE vendor",
+      "created_suspended": true
+    },
+    "memory_region": {
+      "protection": "RWX",
+      "size_kb": 3072,
+      "image_mismatch": true
+    },
+    "telemetry_gaps": [
+      "network events 14:58-15:06 missing (sensor reconnect)",
+      "module loads not captured"
+    ],
+    "user_activity": "debugging session in IDE active per window-focus telemetry"
+  },
+  "enrichment": [
+    {"source": "hashlookup", "entity": "aa06658394ea091d30b52de05d4d1e827b6c57e5db1c12113e3fe7578ff36607", "key": "known_good", "value": true, "confidence": 0.95, "observed_at": "2026-02-25T15:03:20Z"},
+    {"source": "1triage", "entity": "rule:EDR-HOLLOW-01", "key": "org_fp_rate_90d", "value": 0.71, "confidence": 1.0, "observed_at": "2026-02-25T15:03:20Z"}
+  ]
+}

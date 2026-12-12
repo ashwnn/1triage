@@ -1,0 +1,50 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-039",
+  "time": "2026-02-05T03:00:19Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "Scheduled task created to run as SYSTEM via remote WMI",
+    "rule_id": "100612",
+    "description": "A scheduled task running as SYSTEM was created by a process spawned from WmiPrvSE.exe, a pattern used both by remote administration tooling and by lateral movement.",
+    "url": "https://wazuh.example.com/app/alerts/eval-039"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "srv-print01.corp.example.com",
+    "host_ip": "10.20.1.61",
+    "user": "svc_sccm",
+    "process": "schtasks.exe",
+    "parent_process": "cmd.exe",
+    "hash": "ad7735f186ae2075ecca55858fa60b6a73814e41d30aea773950f30250eea8db"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1053.005", "technique_name": "Scheduled Task/Job: Scheduled Task"},
+    {"tactic": "lateral_movement", "technique": "T1047", "technique_name": "Windows Management Instrumentation"}
+  ],
+  "summary": "svc_sccm created SYSTEM scheduled task 'AgentHealthCheck' on srv-print01 via a WMI-spawned cmd.exe, pointing at unsigned C:\\ProgramData\\AgentHealth\\healthcheck.exe.",
+  "raw": {
+    "event_id": 1,
+    "channel": "Microsoft-Windows-Sysmon/Operational",
+    "computer": "srv-print01.corp.example.com",
+    "Image": "C:\\Windows\\System32\\schtasks.exe",
+    "CommandLine": "schtasks.exe /create /tn \"AgentHealthCheck\" /tr \"C:\\ProgramData\\AgentHealth\\healthcheck.exe --report\" /sc daily /st 03:00 /ru SYSTEM /f",
+    "ParentImage": "C:\\Windows\\System32\\cmd.exe",
+    "ParentCommandLine": "cmd.exe /c schtasks.exe /create /tn \"AgentHealthCheck\" ...",
+    "GrandparentImage": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+    "User": "CORP\\svc_sccm",
+    "LogonType": 3,
+    "SourceNetworkAddress": "10.20.1.10",
+    "task_target": {
+      "path": "C:\\ProgramData\\AgentHealth\\healthcheck.exe",
+      "signed": false,
+      "sha256": "ad7735f186ae2075ecca55858fa60b6a73814e41d30aea773950f30250eea8db"
+    }
+  },
+  "enrichment": [
+    {"source": "1triage", "entity": "rule:100612+host:srv-print01.corp.example.com+task:AgentHealthCheck", "key": "prior_benign_90d", "value": 0, "confidence": 1.0, "observed_at": "2026-02-05T03:00:45Z"},
+    {"source": "hashlookup", "entity": "ad7735f186ae2075ecca55858fa60b6a73814e41d30aea773950f30250eea8db", "key": "known_good", "value": false, "confidence": 0.95, "observed_at": "2026-02-05T03:00:45Z"},
+    {"source": "cmdb", "entity": "10.20.1.10", "key": "asset_role", "value": "config_management_server", "confidence": 1.0, "observed_at": "2026-02-05T03:00:45Z"}
+  ]
+}

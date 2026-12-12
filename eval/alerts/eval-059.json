@@ -1,0 +1,51 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-059",
+  "time": "2026-02-02T09:00:41Z",
+  "source": {
+    "siem": "elastic",
+    "product": "elastic-defend",
+    "rule": "Hidden PowerShell with encoded command",
+    "rule_id": "EDR-PS-ENC-04",
+    "description": "PowerShell launched with a hidden window, execution-policy bypass and a Base64-encoded command.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-059"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0145.corp.example.com",
+    "host_ip": "10.20.2.145",
+    "user": "SYSTEM",
+    "process": "powershell.exe",
+    "parent_process": "cmd.exe",
+    "hash": "75fe2ed2e7a2e5bdcd917e4dc429dafb8ab154f1cfa882067df07d7691572696"
+  },
+  "mitre": [
+    {"tactic": "execution", "technique": "T1059.001", "technique_name": "Command and Scripting Interpreter: PowerShell"},
+    {"tactic": "defense_evasion", "technique": "T1027", "technique_name": "Obfuscated Files or Information"}
+  ],
+  "summary": "Scheduled task \\IT\\CertInventory on ws-0145 ran hidden, policy-bypassed PowerShell as SYSTEM with an encoded command that POSTs the machine certificate list to the URL in machine variable CERT_ENDPOINT.",
+  "raw": {
+    "process": {
+      "command_line": "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand JABwACAAPQAgAEcAZQB0AC0AQwBoAGkAbABkAEkAdABlAG0AIABDAGUAcgB0ADoAXABMAG8AYwBhAGwATQBhAGMAaABpAG4AZQBcAE0AeQAgAHwAIABTAGUAbABlAGMAdAAtAE8AYgBqAGUAYwB0ACAAUwB1AGIAagBlAGMAdAAsAFQAaAB1AG0AYgBwAHIAaQBuAHQALABOAG8AdABBAGYAdABlAHIAIAB8ACAAQwBvAG4AdgBlAHIAdABUAG8ALQBKAHMAbwBuADsAIABJAG4AdgBvAGsAZQAtAFcAZQBiAFIAZQBxAHUAZQBzAHQAIAAtAFUAcgBpACAAJABlAG4AdgA6AEMARQBSAFQAXwBFAE4ARABQAE8ASQBOAFQAIAAtAE0AZQB0AGgAbwBkACAAUABvAHMAdAAgAC0AQgBvAGQAeQAgACQAcAAgAC0AVQBzAGUAQgBhAHMAaQBjAFAAYQByAHMAaQBuAGcA",
+      "user": "NT AUTHORITY\\SYSTEM",
+      "parent": "cmd.exe /c powershell.exe ...",
+      "grandparent": "svchost.exe -k netsvcs -p -s Schedule"
+    },
+    "scheduled_task": "\\IT\\CertInventory",
+    "network": [
+      {
+        "dst_ip": "10.20.1.90",
+        "dst_port": 443,
+        "bytes_out": 2214
+      }
+    ],
+    "environment": {
+      "CERT_ENDPOINT": "https://10.20.1.90/upload"
+    }
+  },
+  "enrichment": [
+    {"source": "intune", "entity": "ws-0145.corp.example.com", "key": "script_assignments", "value": "Proactive remediation 'CertInventory' (owner: endpoint team, m.chen) is assigned to device group Finance-Laptops, which contains ws-0145. Schedule: first Monday of each month, 09:00 local, via scheduled task \\IT\\CertInventory. Posts the machine certificate inventory to the URL in machine variable CERT_ENDPOINT.", "confidence": 1.0, "observed_at": "2026-02-02T09:01:00Z"},
+    {"source": "edr", "entity": "ws-0145.corp.example.com", "key": "task_history", "value": "Scheduled task \\IT\\CertInventory registered on ws-0145 on 2025-09-01 by the Intune management extension; unchanged since.", "confidence": 1.0, "observed_at": "2026-02-02T09:01:00Z"},
+    {"source": "cmdb", "entity": "10.20.1.90", "key": "asset_note", "value": "10.20.1.90 is certinv01, the endpoint team's certificate inventory collector (owner: m.chen); CERT_ENDPOINT is set by Intune configuration profile CP-44.", "confidence": 1.0, "observed_at": "2026-02-02T09:01:00Z"}
+  ]
+}

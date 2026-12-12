@@ -1,0 +1,36 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-067",
+  "time": "2026-02-11T10:16:22Z",
+  "source": {
+    "siem": "splunk",
+    "product": "database-activity-monitoring",
+    "rule": "Bulk read of sensitive HR table",
+    "rule_id": "DAM-HR-BULK-02",
+    "description": "More than 1,000 rows read from a table tagged HR-confidential in a single query.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-067"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "p.ivanova",
+    "host": "srv-hrdb01.corp.example.com",
+    "host_ip": "10.20.1.71",
+    "src_ip": "10.20.2.77"
+  },
+  "mitre": [
+    {"tactic": "collection", "technique": "T1213", "technique_name": "Data from Information Repositories"}
+  ],
+  "summary": "p.ivanova read 4,218 rows of salary and bonus data from payroll.compensation on srv-hrdb01 using DBeaver from ws-0277.",
+  "raw": {
+    "query": "SELECT employee_id, grade, base_salary, bonus_target FROM payroll.compensation",
+    "rows_returned": 4218,
+    "client": "DBeaver 23.3.0",
+    "client_host": "ws-0277 (10.20.2.77)",
+    "db_role_used": "hr_analytics_reader",
+    "time": "2026-02-11T10:14:03Z"
+  },
+  "enrichment": [
+    {"source": "hr", "entity": "p.ivanova", "key": "role_note", "value": "p.ivanova: data engineer, Product Analytics, since 2024-03. Listed duties: product telemetry pipelines. No HR or People Analytics duties recorded.", "confidence": 1.0, "observed_at": "2026-02-11T10:16:50Z"},
+    {"source": "it_requests", "entity": "p.ivanova", "key": "access_note", "value": "No access request on file for hr_analytics_reader. Role membership was added on 2026-01-26 directly in the database by account d.reyes.adm.", "confidence": 1.0, "observed_at": "2026-02-11T10:16:50Z"}
+  ]
+}

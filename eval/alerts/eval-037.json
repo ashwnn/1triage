@@ -1,0 +1,72 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-037",
+  "time": "2026-02-04T15:02:55Z",
+  "source": {
+    "siem": "splunk",
+    "product": "netflow",
+    "rule": "New outbound destination from server segment",
+    "rule_id": "ES-NET-NEWDST-03",
+    "description": "A server in a restricted segment connected to an external IP address it has not contacted in the previous 30 days.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-037"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-db01.corp.example.com",
+    "host_ip": "10.20.1.21",
+    "dst_ip": "192.0.2.201"
+  },
+  "mitre": [
+    {"tactic": "command_and_control", "technique": "T1071.001", "technique_name": "Application Layer Protocol: Web Protocols"}
+  ],
+  "summary": "Database server srv-db01 made six HTTPS connections to 192.0.2.201 over one hour, a destination not contacted from the server segment in 30 days.",
+  "raw": {
+    "flows": [
+      {
+        "start": "2026-02-04T14:01:40Z",
+        "dst_port": 443,
+        "bytes_out": 3104,
+        "bytes_in": 1220
+      },
+      {
+        "start": "2026-02-04T14:05:52Z",
+        "dst_port": 443,
+        "bytes_out": 3098,
+        "bytes_in": 1198
+      },
+      {
+        "start": "2026-02-04T14:22:31Z",
+        "dst_port": 443,
+        "bytes_out": 3121,
+        "bytes_in": 1240
+      },
+      {
+        "start": "2026-02-04T14:31:07Z",
+        "dst_port": 443,
+        "bytes_out": 3087,
+        "bytes_in": 1205
+      },
+      {
+        "start": "2026-02-04T14:48:19Z",
+        "dst_port": 443,
+        "bytes_out": 3110,
+        "bytes_in": 1231
+      },
+      {
+        "start": "2026-02-04T14:59:58Z",
+        "dst_port": 443,
+        "bytes_out": 3095,
+        "bytes_in": 1212
+      }
+    ],
+    "tls_sni": "telemetry.dbvendor-cloud.example",
+    "process": "not available (flow telemetry only)",
+    "segment_policy": "server segment egress allowed to 443 via firewall object 'vendor-cloud-any'"
+  },
+  "enrichment": [
+    {"source": "abuseipdb", "entity": "192.0.2.201", "key": "abuse_confidence", "value": 0, "confidence": 1.0, "observed_at": "2026-02-04T15:03:20Z"},
+    {"source": "greynoise", "entity": "192.0.2.201", "key": "classification", "value": "benign", "confidence": 0.9, "observed_at": "2026-02-04T15:03:20Z"},
+    {"source": "greynoise", "entity": "192.0.2.201", "key": "riot", "value": true, "confidence": 0.9, "observed_at": "2026-02-04T15:03:20Z"},
+    {"source": "1triage", "entity": "rule:ES-NET-NEWDST-03+dst:192.0.2.201", "key": "prior_fp_30d", "value": 9, "confidence": 1.0, "observed_at": "2026-02-04T15:03:20Z"}
+  ]
+}

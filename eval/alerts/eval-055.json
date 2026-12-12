@@ -1,0 +1,55 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-055",
+  "time": "2026-02-05T14:03:12Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "windows-security-events",
+    "rule": "Member added to Domain Admins",
+    "rule_id": "AD-PRIVGRP-01",
+    "description": "A security principal was added to the Domain Admins group.",
+    "url": "https://portal.azure.com/#blade/incident/eval-055"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "m.chen.adm",
+    "host": "dc01.corp.example.com",
+    "host_ip": "10.20.1.5"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1136.002", "technique_name": "Create Account: Domain Account"},
+    {"tactic": "privilege_escalation", "technique": "T1098", "technique_name": "Account Manipulation"}
+  ],
+  "summary": "m.chen.adm created account svc_sqlmigr on dc01 and added it to Domain Admins 29 seconds later.",
+  "raw": {
+    "events": [
+      {
+        "time": "2026-02-05T14:02:11Z",
+        "event_id": 4720,
+        "subject": "CORP\\m.chen.adm",
+        "target": "CORP\\svc_sqlmigr",
+        "attributes": {
+          "description": "",
+          "password_never_expires": false,
+          "account_expires": "never"
+        }
+      },
+      {
+        "time": "2026-02-05T14:02:40Z",
+        "event_id": 4728,
+        "subject": "CORP\\m.chen.adm",
+        "member": "CORP\\svc_sqlmigr",
+        "group": "Domain Admins"
+      }
+    ],
+    "subject_logon": {
+      "workstation": "ws-0105",
+      "source_ip": "10.20.2.105",
+      "logon_type": 3
+    }
+  },
+  "enrichment": [
+    {"source": "servicenow", "entity": "svc_sqlmigr", "key": "change_records", "value": "No change records mention svc_sqlmigr, SQLCL-02 or Domain Admins membership in January-February 2026.", "confidence": 1.0, "observed_at": "2026-02-05T14:03:40Z"},
+    {"source": "ad_runbook", "entity": "Domain Admins", "key": "membership_process", "value": "Tier-0 group changes are made through the PAM workflow (request prefix PAM-) and executed by the PAM service account. No PAM request exists for svc_sqlmigr.", "confidence": 1.0, "observed_at": "2026-02-05T14:03:40Z"}
+  ]
+}

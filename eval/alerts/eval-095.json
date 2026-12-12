@@ -1,0 +1,39 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-095",
+  "time": "2026-02-28T05:40:00Z",
+  "source": {
+    "siem": "generic",
+    "product": "perimeter-firewall",
+    "rule": "Telnet probes against public edge",
+    "rule_id": "FW-TELNET-01",
+    "description": "Inbound TCP/23 and TCP/2323 connection attempts against the public edge.",
+    "url": "https://siem.example.com/alerts/eval-095"
+  },
+  "severity_original": "low",
+  "entities": {
+    "dst_ip": "203.0.113.10",
+    "host": "edge-fw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1133", "technique_name": "External Remote Services"}
+  ],
+  "summary": "1,904 TCP/23 and TCP/2323 SYNs from 611 distinct internet sources against the public edge in one hour; all dropped by default deny; no telnet service exists on the edge.",
+  "raw": {
+    "action": "drop",
+    "sources_distinct": 611,
+    "connection_attempts": 1904,
+    "dst_ports": {
+      "23": 1622,
+      "2323": 282
+    },
+    "window_seconds": 3600,
+    "established_sessions": 0,
+    "edge_services_exposed": [
+      "443/tcp",
+      "500/udp",
+      "4500/udp"
+    ],
+    "pattern": "single SYN per source, IoT-botnet style spread"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-100",
+  "time": "2026-03-03T08:30:45Z",
+  "source": {
+    "siem": "splunk",
+    "product": "dns-resolver-logs",
+    "rule": "Queries to random-looking domains (possible DGA)",
+    "rule_id": "ES-DNS-DGA-01",
+    "description": "A host queried several high-entropy domain names that resolved NXDOMAIN.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-100"
+  },
+  "severity_original": "low",
+  "entities": {
+    "host": "ws-0207.corp.example.com",
+    "host_ip": "10.20.2.7",
+    "process": "chrome.exe"
+  },
+  "mitre": [
+    {"tactic": "command_and_control", "technique": "T1568.002", "technique_name": "Dynamic Resolution: Domain Generation Algorithms"}
+  ],
+  "summary": "chrome.exe on ws-0207 issued three single-label random-letter lookups at browser start, all NXDOMAIN, matching Chromium's intranet redirect detector probes.",
+  "raw": {
+    "queries": [
+      {
+        "name": "qvbtzkemrl",
+        "type": "A",
+        "rcode": "NXDOMAIN"
+      },
+      {
+        "name": "xhwopadfj",
+        "type": "A",
+        "rcode": "NXDOMAIN"
+      },
+      {
+        "name": "mzjrkcuyeqtb",
+        "type": "A",
+        "rcode": "NXDOMAIN"
+      }
+    ],
+    "labels": "single label, no TLD, 7-15 lowercase letters",
+    "process": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe (signed)",
+    "timing": "within 1 second of browser launch",
+    "follow_up_connections": 0
+  }
+}

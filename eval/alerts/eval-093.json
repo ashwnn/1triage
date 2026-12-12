@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-093",
+  "time": "2026-02-27T06:05:33Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "wazuh-fim",
+    "rule": "New SUID binary not owned by any package",
+    "rule_id": "550-SUID",
+    "description": "File integrity monitoring found a setuid-root binary that no installed package owns.",
+    "url": "https://wazuh.example.com/app/alerts/eval-093"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app03.corp.example.com",
+    "host_ip": "10.20.1.53",
+    "process": ".cache-helper",
+    "hash": "f96c35231a1d7cf92a74c9173cf66b1e16a4c1f94aad89d24c9fbd452452c30e"
+  },
+  "mitre": [
+    {"tactic": "privilege_escalation", "technique": "T1548.001", "technique_name": "Abuse Elevation Control Mechanism: Setuid and Setgid"}
+  ],
+  "summary": "FIM baseline rebuild found setuid-root /usr/local/bin/.cache-helper on srv-app03, created six weeks ago; no package owns it and no execution has been logged.",
+  "raw": {
+    "path": "/usr/local/bin/.cache-helper",
+    "mode": "-rwsr-xr-x root root",
+    "size": 16840,
+    "mtime": "2026-01-14T02:11:09Z",
+    "package_owner": null,
+    "exec_events_in_retention": 0,
+    "log_retention_days": 30,
+    "strings_excerpt": [
+      "setuid",
+      "setgid",
+      "/bin/sh",
+      "cache rotate",
+      "--prune"
+    ]
+  },
+  "enrichment": [
+    {"source": "hashlookup", "entity": "f96c35231a1d7cf92a74c9173cf66b1e16a4c1f94aad89d24c9fbd452452c30e", "key": "known_good", "value": false, "confidence": 0.95, "observed_at": "2026-02-27T06:06:00Z"},
+    {"source": "virustotal", "entity": "f96c35231a1d7cf92a74c9173cf66b1e16a4c1f94aad89d24c9fbd452452c30e", "key": "positives", "value": 0, "confidence": 0.9, "observed_at": "2026-02-27T06:06:00Z"},
+    {"source": "servicenow", "entity": "srv-app03.corp.example.com", "key": "change_records", "value": "CHG-20101 on 2026-01-14 01:00-03:00 UTC: application cache tuning by the app team (details not recorded).", "confidence": 1.0, "observed_at": "2026-02-27T06:06:00Z"}
+  ]
+}

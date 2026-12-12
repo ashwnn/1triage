@@ -1,0 +1,43 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-066",
+  "time": "2026-02-10T14:40:09Z",
+  "source": {
+    "siem": "generic",
+    "product": "internal-ids",
+    "rule": "Internal host scanning many destinations",
+    "rule_id": "NIDS-SCAN-INT-05",
+    "description": "One internal source attempted TCP connections to many internal hosts and ports in a short period.",
+    "url": "https://siem.example.com/alerts/eval-066"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "src_ip": "10.20.6.44"
+  },
+  "mitre": [
+    {"tactic": "discovery", "technique": "T1046", "technique_name": "Network Service Discovery"}
+  ],
+  "summary": "10.20.6.44 SYN-scanned 4,096 internal addresses on eight admin and file-sharing ports in 38 minutes; 312 hosts responded.",
+  "raw": {
+    "targets": "10.20.0.0/20",
+    "hosts_probed": 4096,
+    "ports": [
+      22,
+      80,
+      135,
+      139,
+      443,
+      445,
+      3389,
+      5985
+    ],
+    "responsive_hosts": 312,
+    "duration_seconds": 2280,
+    "fingerprint": "TCP SYN scan, nmap-style option ordering, window 1024",
+    "exploit_signatures": 0,
+    "dhcp_hostname": "not available (static address)"
+  },
+  "enrichment": [
+    {"source": "cmdb", "entity": "10.20.6.44", "key": "asset_note", "value": "10.20.6.44: ws-0412, Windows 11 laptop assigned to t.alvarez (marketing coordinator). Last inventory check-in 2026-02-10 08:12 UTC.", "confidence": 1.0, "observed_at": "2026-02-10T14:40:40Z"}
+  ]
+}

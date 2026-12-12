@@ -1,0 +1,52 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-033",
+  "time": "2026-02-03T09:56:12Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-id-protection",
+    "rule": "Atypical travel",
+    "rule_id": "AAD-ATYP-02",
+    "description": "Two successful sign-ins from geographically distant locations within less time than travel between them would take.",
+    "url": "https://portal.azure.com/#blade/incident/eval-033"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "r.patel@example.com",
+    "ip": "198.51.100.77"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "Sign-in for r.patel from 198.51.100.77 (geo: SG) 40 minutes after a sign-in from the London office network.",
+  "raw": {
+    "signin_logs": [
+      {
+        "time": "2026-02-03T09:12:05Z",
+        "user": "r.patel@example.com",
+        "ip": "10.20.2.45",
+        "location": "corp office egress (London)",
+        "app": "Office 365 Exchange Online",
+        "status": "success",
+        "mfa": "satisfied"
+      },
+      {
+        "time": "2026-02-03T09:52:30Z",
+        "user": "r.patel@example.com",
+        "ip": "198.51.100.77",
+        "geo": "SG",
+        "asn": "AS65541 Cloudlink Hosting",
+        "app": "Office 365 Exchange Online",
+        "status": "success",
+        "mfa": "satisfied (authenticator push)",
+        "client": "Browser (Chrome 121, Windows 10)",
+        "device": "not reported"
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "custom_csv", "entity": "198.51.100.77", "key": "corporate_egress", "value": true, "confidence": 1.0, "observed_at": "2026-02-03T09:56:30Z"},
+    {"source": "abuseipdb", "entity": "198.51.100.77", "key": "abuse_confidence", "value": 0, "confidence": 1.0, "observed_at": "2026-02-03T09:56:30Z"},
+    {"source": "1triage", "entity": "rule:AAD-ATYP-02+ip:198.51.100.77", "key": "prior_benign_90d", "value": 23, "confidence": 1.0, "observed_at": "2026-02-03T09:56:30Z"}
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-072",
+  "time": "2026-02-12T10:05:20Z",
+  "source": {
+    "siem": "elastic",
+    "product": "aws-cloudtrail",
+    "rule": "Access key created for CI service user via console",
+    "rule_id": "CT-IAM-KEY-03",
+    "description": "An IAM access key was created for a non-human IAM user from an interactive console session.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-072"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "o.bauer",
+    "ip": "203.0.113.5"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1098.001", "technique_name": "Account Manipulation: Additional Cloud Credentials"}
+  ],
+  "summary": "o.bauer created a second access key for IAM user ci-deployer from a console session; the previous key remains active.",
+  "raw": {
+    "eventTime": "2026-02-12T10:04:51Z",
+    "eventName": "CreateAccessKey",
+    "userIdentity": {
+      "type": "IAMUser",
+      "arn": "arn:aws:iam::482100931157:user/o.bauer",
+      "sessionContext": {
+        "mfaAuthenticated": true
+      }
+    },
+    "sourceIPAddress": "203.0.113.5",
+    "userAgent": "console.amazonaws.example",
+    "requestParameters": {
+      "userName": "ci-deployer"
+    },
+    "responseElements": {
+      "accessKey": {
+        "accessKeyId": "AKIAEXAMPLE7Q3XKD2",
+        "status": "Active"
+      }
+    },
+    "ci_deployer_keys_after": [
+      {
+        "id": "AKIAEXAMPLE2M8PLW0",
+        "status": "Active",
+        "created": "2025-11-13"
+      },
+      {
+        "id": "AKIAEXAMPLE7Q3XKD2",
+        "status": "Active",
+        "created": "2026-02-12"
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "cmdb", "entity": "ci-deployer", "key": "credential_process", "value": "ci-deployer keys are rotated by the platform team from the console under a change record every 90 days; the old key is deactivated after the pipeline secret is updated.", "confidence": 1.0, "observed_at": "2026-02-12T10:05:40Z"},
+    {"source": "servicenow", "entity": "ci-deployer", "key": "change_records", "value": "CHG-20462: rotate ci-deployer access key (90-day rotation; previous 2025-11-13). Implementer: o.bauer. Window 2026-02-12 10:00-11:00 UTC. Step 3: deactivate the old key after updating the pipeline secret.", "confidence": 1.0, "observed_at": "2026-02-12T10:05:40Z"}
+  ]
+}

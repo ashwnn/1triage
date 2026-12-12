@@ -1,0 +1,42 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-073",
+  "time": "2026-02-13T16:24:12Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "exchange-online",
+    "rule": "Mailbox forwarding to external domain",
+    "rule_id": "EXO-FWD-EXT-02",
+    "description": "An inbox rule or forwarding setting sends mail from an organisation mailbox to an external domain.",
+    "url": "https://portal.azure.com/#blade/incident/eval-073"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "a.smith@example.com",
+    "domain": "northwind-accounting.example",
+    "ip": "10.20.2.11"
+  },
+  "mitre": [
+    {"tactic": "collection", "technique": "T1114.003", "technique_name": "Email Collection: Email Forwarding Rule"}
+  ],
+  "summary": "a.smith created inbox rule 'cover' on shared mailbox invoices@example.com forwarding all messages to ap-team@northwind-accounting.example.",
+  "raw": {
+    "operation": "New-InboxRule",
+    "mailbox": "invoices@example.com",
+    "actor": "a.smith@example.com",
+    "parameters": {
+      "Name": "cover",
+      "Conditions": "all messages",
+      "ForwardTo": "ap-team@northwind-accounting.example",
+      "StopProcessingRules": false
+    },
+    "client": "OWA",
+    "client_ip": "10.20.2.11",
+    "session_mfa": "satisfied",
+    "time": "2026-02-13T16:20:33Z"
+  },
+  "enrichment": [
+    {"source": "hr", "entity": "a.smith@example.com", "key": "leave_note", "value": "HD-88213: a.smith on parental leave 2026-02-16 to 2026-05-15. invoices@ items to be forwarded to the outsourced accounts-payable team at northwind-accounting.example for the leave period; requested by the finance director.", "confidence": 1.0, "observed_at": "2026-02-13T16:24:40Z"},
+    {"source": "vendor_register", "entity": "northwind-accounting.example", "key": "vendor_note", "value": "Northwind Accounting LLP: outsourced accounts payable under contract SC-311, active until 2026-12-31; mail domain northwind-accounting.example.", "confidence": 1.0, "observed_at": "2026-02-13T16:24:40Z"}
+  ]
+}

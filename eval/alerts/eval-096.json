@@ -1,0 +1,37 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-096",
+  "time": "2026-02-28T12:15:30Z",
+  "source": {
+    "siem": "generic",
+    "product": "perimeter-firewall",
+    "rule": "SIP REGISTER flood against public edge",
+    "rule_id": "FW-SIP-02",
+    "description": "High rate of inbound UDP/5060 SIP REGISTER messages.",
+    "url": "https://siem.example.com/alerts/eval-096"
+  },
+  "severity_original": "low",
+  "entities": {
+    "src_ip": "192.0.2.199",
+    "dst_ip": "203.0.113.11",
+    "host": "edge-fw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1110", "technique_name": "Brute Force"}
+  ],
+  "summary": "192.0.2.199 sent 12,400 SIP REGISTER attempts for extensions 100-999 to 203.0.113.11:5060 in 20 minutes; all dropped; the org has no SIP service on the internet edge.",
+  "raw": {
+    "action": "drop",
+    "packets": 12400,
+    "dst_port": 5060,
+    "protocol": "udp",
+    "user_agent_in_payload": "friendly-scanner",
+    "extensions_tried": "100-999 sequential",
+    "responses": 0,
+    "edge_services_exposed": [
+      "443/tcp",
+      "500/udp",
+      "4500/udp"
+    ]
+  }
+}

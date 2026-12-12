@@ -1,0 +1,60 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-032",
+  "time": "2026-02-03T04:44:02Z",
+  "source": {
+    "siem": "generic",
+    "product": "edge-waf",
+    "rule": "Path traversal exploit attempt against SSL VPN portal",
+    "rule_id": "WAF-VPN-TRAV-11",
+    "description": "Request pattern matching a published path-traversal exploit for the SSL VPN appliance family deployed at the edge.",
+    "url": "https://siem.example.com/alerts/eval-032"
+  },
+  "severity_original": "high",
+  "entities": {
+    "src_ip": "192.0.2.143",
+    "dst_ip": "203.0.113.20",
+    "host": "vpn.example.com"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1190", "technique_name": "Exploit Public-Facing Application"}
+  ],
+  "summary": "192.0.2.143 sent three path-traversal requests for the SSL VPN session file to vpn.example.com; all were blocked by the WAF with HTTP 403.",
+  "raw": {
+    "requests": [
+      {
+        "time": "2026-02-03T04:41:02Z",
+        "method": "GET",
+        "uri": "/remote/fgt_lang?lang=/../../../..//////////dev/cmdb/sslvpn_websession",
+        "status": 403,
+        "waf_action": "block"
+      },
+      {
+        "time": "2026-02-03T04:41:03Z",
+        "method": "GET",
+        "uri": "/remote/fgt_lang?lang=/../../../..//////////dev/cmdb/sslvpn_websession",
+        "status": 403,
+        "waf_action": "block"
+      },
+      {
+        "time": "2026-02-03T04:41:04Z",
+        "method": "GET",
+        "uri": "/remote/login?lang=en",
+        "status": 200,
+        "waf_action": "allow"
+      }
+    ],
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "appliance": {
+      "product_family": "ssl-vpn",
+      "firmware": "7.2.8",
+      "advisory_fixed_in": "7.2.5"
+    },
+    "other_activity_from_src_30d": "none recorded at the edge"
+  },
+  "enrichment": [
+    {"source": "greynoise", "entity": "192.0.2.143", "key": "mass_scanner", "value": true, "confidence": 0.95, "observed_at": "2026-02-03T04:44:30Z"},
+    {"source": "greynoise", "entity": "192.0.2.143", "key": "classification", "value": "benign", "confidence": 0.95, "observed_at": "2026-02-03T04:44:30Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.143", "key": "abuse_confidence", "value": 0, "confidence": 1.0, "observed_at": "2026-02-03T04:44:30Z"}
+  ]
+}

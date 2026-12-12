@@ -1,0 +1,39 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-097",
+  "time": "2026-03-01T03:22:18Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "sysmon",
+    "rule": "PowerShell spawned by system servicing process",
+    "rule_id": "100377",
+    "description": "powershell.exe started by a Windows servicing or installer process.",
+    "url": "https://wazuh.example.com/app/alerts/eval-097"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-print01.corp.example.com",
+    "host_ip": "10.20.1.61",
+    "user": "SYSTEM",
+    "process": "powershell.exe",
+    "parent_process": "TiWorker.exe",
+    "hash": "4acbe45dae1920e575fe9faae3a15a851be8f0c177d1e5ec1feb8e0129123305"
+  },
+  "mitre": [
+    {"tactic": "execution", "technique": "T1059.001", "technique_name": "Command and Scripting Interpreter: PowerShell"}
+  ],
+  "summary": "TiWorker.exe (Windows Modules Installer) launched Microsoft-signed powershell.exe running a script from C:\\Windows\\WinSxS during cumulative update installation.",
+  "raw": {
+    "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "CommandLine": "powershell.exe -ExecutionPolicy Restricted -Command \"& 'C:\\Windows\\WinSxS\\amd64_microsoft-windows-servicingstack_31bf3856ad364e35_10.0.20348.2700_none_7c1e\\CleanupStaleUpdates.ps1'\"",
+    "ParentImage": "C:\\Windows\\WinSxS\\amd64_microsoft-windows-servicingstack_31bf3856ad364e35_10.0.20348.2700_none_7c1e\\TiWorker.exe",
+    "User": "NT AUTHORITY\\SYSTEM",
+    "Signed": true,
+    "Signature": "Microsoft Windows",
+    "concurrent_events": [
+      "Windows Update: Installing KB5049981 (cumulative update)",
+      "TrustedInstaller service running"
+    ],
+    "network_connections": 0
+  }
+}

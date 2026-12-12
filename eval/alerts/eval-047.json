@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-047",
+  "time": "2026-02-06T19:48:01Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-pim",
+    "rule": "Privileged role activated from unfamiliar IP",
+    "rule_id": "AAD-PIM-UNFAM-01",
+    "description": "A Privileged Identity Management role activation was performed from an IP address not previously used by the activating user.",
+    "url": "https://portal.azure.com/#blade/incident/eval-047"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "m.chen@example.com",
+    "ip": "192.0.2.188"
+  },
+  "mitre": [
+    {"tactic": "privilege_escalation", "technique": "T1078.004", "technique_name": "Valid Accounts: Cloud Accounts"}
+  ],
+  "summary": "m.chen activated Global Administrator for 2 hours from 192.0.2.188 and then reset a helpdesk user's password.",
+  "raw": {
+    "activation": {
+      "time": "2026-02-06T19:44:58Z",
+      "role": "Global Administrator",
+      "duration": "PT2H",
+      "justification": "maintenance",
+      "mfa": "satisfied",
+      "ip": "192.0.2.188"
+    },
+    "subsequent_operations": [
+      {
+        "time": "2026-02-06T19:46:10Z",
+        "operation": "Get users (read)"
+      },
+      {
+        "time": "2026-02-06T19:51:42Z",
+        "operation": "Reset user password",
+        "target": "d.reyes@example.com"
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "custom_csv", "entity": "192.0.2.188", "key": "corporate_egress", "value": true, "confidence": 1.0, "observed_at": "2026-02-06T19:48:20Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.188", "key": "abuse_confidence", "value": 0, "confidence": 1.0, "observed_at": "2026-02-06T19:48:20Z"},
+    {"source": "maxmind", "entity": "192.0.2.188", "key": "asn_type", "value": "hosting", "confidence": 0.9, "observed_at": "2026-02-06T19:48:20Z"},
+    {"source": "1triage", "entity": "rule:AAD-PIM-UNFAM-01+user:m.chen@example.com+ip:192.0.2.188", "key": "prior_benign_90d", "value": 17, "confidence": 1.0, "observed_at": "2026-02-06T19:48:20Z"}
+  ]
+}

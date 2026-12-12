@@ -1,0 +1,53 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-069",
+  "time": "2026-02-11T14:04:12Z",
+  "source": {
+    "siem": "generic",
+    "product": "edge-firewall-audit",
+    "rule": "Inbound RDP permitted from internet",
+    "rule_id": "FW-CHG-RDP-01",
+    "description": "A firewall policy change permits inbound TCP/3389 from an internet address to an internal host.",
+    "url": "https://siem.example.com/alerts/eval-069"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "m.chen.adm",
+    "src_ip": "192.0.2.77",
+    "dst_ip": "10.20.8.15",
+    "host": "edge-fw01.corp.example.com"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1562.004", "technique_name": "Impair Defenses: Disable or Modify System Firewall"},
+    {"tactic": "initial_access", "technique": "T1133", "technique_name": "External Remote Services"}
+  ],
+  "summary": "m.chen.adm added firewall rule 'tmp-vendor-hvac' allowing 192.0.2.77 to RDP to 10.20.8.15; an RDP session from that address was established 11 minutes later.",
+  "raw": {
+    "change": {
+      "time": "2026-02-11T13:52:30Z",
+      "admin": "m.chen.adm",
+      "admin_source": "10.20.3.14",
+      "rule_name": "tmp-vendor-hvac",
+      "action": "allow",
+      "src": "192.0.2.77",
+      "dst": "10.20.8.15",
+      "service": "tcp/3389",
+      "position": 3,
+      "expiry": "none"
+    },
+    "sessions": [
+      {
+        "time": "2026-02-11T14:03:41Z",
+        "src": "192.0.2.77",
+        "dst": "10.20.8.15",
+        "dst_port": 3389,
+        "state": "established",
+        "duration_seconds": 2460
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "servicenow", "entity": "edge-fw01.corp.example.com", "key": "change_records", "value": "No change records reference edge-fw01 or 10.20.8.15 in February 2026.", "confidence": 1.0, "observed_at": "2026-02-11T14:04:40Z"},
+    {"source": "vendor_register", "entity": "192.0.2.77", "key": "vendor_note", "value": "Facilities vendor Coolair Systems (contract FAC-22) delivers support through its cloud portal. No inbound remote-access arrangement or source addresses are listed in FAC-22.", "confidence": 1.0, "observed_at": "2026-02-11T14:04:40Z"}
+  ]
+}

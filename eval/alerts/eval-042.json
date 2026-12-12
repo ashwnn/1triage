@@ -1,0 +1,48 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-042",
+  "time": "2026-02-05T11:40:02Z",
+  "source": {
+    "siem": "elastic",
+    "product": "elastic-defend",
+    "rule": "Process accessed LSASS memory",
+    "rule_id": "EDR-LSASS-02",
+    "description": "A non-system process opened a handle to lsass.exe with memory-read access rights.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-042"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "ws-0219.corp.example.com",
+    "host_ip": "10.20.2.19",
+    "user": "SYSTEM",
+    "process": "scanhelper.exe",
+    "parent_process": "services.exe",
+    "hash": "18f302a861aee26a75f732f06e916c27c233e9b5c35d63cfe15c77719a7b8b15"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1003.001", "technique_name": "OS Credential Dumping: LSASS Memory"}
+  ],
+  "summary": "scanhelper.exe (service ScanHelperSvc, running as SYSTEM) opened lsass.exe with PROCESS_VM_READ on ws-0219; no dump file observed.",
+  "raw": {
+    "SourceImage": "C:\\ProgramData\\ScanHelper\\scanhelper.exe",
+    "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+    "GrantedAccess": "0x1010",
+    "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9d4c4|C:\\Windows\\System32\\KERNELBASE.dll+2c13e|C:\\ProgramData\\ScanHelper\\scanhelper.exe+2a1f",
+    "SourceUser": "NT AUTHORITY\\SYSTEM",
+    "service": {
+      "name": "ScanHelperSvc",
+      "installed": "2025-11-03T09:12:40Z",
+      "start_type": "auto"
+    },
+    "code_signature": {
+      "exists": false
+    },
+    "sha256": "18f302a861aee26a75f732f06e916c27c233e9b5c35d63cfe15c77719a7b8b15",
+    "dump_files_written": [],
+    "logged_on_user": "a.smith"
+  },
+  "enrichment": [
+    {"source": "hashlookup", "entity": "18f302a861aee26a75f732f06e916c27c233e9b5c35d63cfe15c77719a7b8b15", "key": "known_good", "value": false, "confidence": 0.95, "observed_at": "2026-02-05T11:40:30Z"},
+    {"source": "1triage", "entity": "rule:EDR-LSASS-02+hash:18f302a861aee26a", "key": "prior_benign_90d", "value": 0, "confidence": 1.0, "observed_at": "2026-02-05T11:40:30Z"}
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-091",
+  "time": "2026-02-26T03:10:21Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-audit",
+    "rule": "MFA method changed outside business hours",
+    "rule_id": "AAD-MFA-CHG-03",
+    "description": "A user's authentication methods were modified between 22:00 and 06:00 local time.",
+    "url": "https://portal.azure.com/#blade/incident/eval-091"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "r.patel@example.com",
+    "ip": "198.51.100.58"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1556.006", "technique_name": "Modify Authentication Process: Multi-Factor Authentication"}
+  ],
+  "summary": "r.patel registered a new authenticator app and removed her old one at 03:10 from 198.51.100.58 (her usual home ISP) on her compliant laptop.",
+  "raw": {
+    "operations": [
+      {
+        "time": "2026-02-26T03:09:12Z",
+        "operation": "User registered security info",
+        "method": "Authenticator app (new device 'Pixel 8')"
+      },
+      {
+        "time": "2026-02-26T03:10:02Z",
+        "operation": "User deleted security info",
+        "method": "Authenticator app ('iPhone 12')"
+      }
+    ],
+    "session": {
+      "ip": "198.51.100.58",
+      "device": "ws-0207 (compliant, registered)",
+      "mfa": "satisfied with old authenticator"
+    },
+    "subsequent_activity_24h": "none"
+  },
+  "enrichment": [
+    {"source": "custom_csv", "entity": "198.51.100.58", "key": "user_home_isp_match", "value": true, "confidence": 1.0, "observed_at": "2026-02-26T03:11:00Z"},
+    {"source": "hr", "entity": "r.patel@example.com", "key": "leave_note", "value": "On annual leave 2026-02-23 to 2026-03-06.", "confidence": 1.0, "observed_at": "2026-02-26T03:11:00Z"},
+    {"source": "entra", "entity": "r.patel@example.com", "key": "user_risk", "value": "none", "confidence": 0.8, "observed_at": "2026-02-26T03:11:00Z"}
+  ]
+}

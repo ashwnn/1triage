@@ -1,0 +1,63 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-044",
+  "time": "2026-02-05T16:31:08Z",
+  "source": {
+    "siem": "generic",
+    "product": "sftp-gateway",
+    "rule": "Successful SFTP login from previously unseen IP",
+    "rule_id": "SFTP-NEWIP-01",
+    "description": "A partner SFTP account authenticated successfully from a source address not seen for that account in 90 days.",
+    "url": "https://siem.example.com/alerts/eval-044"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "partner_northwind",
+    "src_ip": "198.51.100.150",
+    "dst_ip": "203.0.113.30",
+    "host": "sftp.example.com"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "Partner account partner_northwind logged in to sftp.example.com from new IP 198.51.100.150 with a password and transferred four files.",
+  "raw": {
+    "auth": {
+      "method": "password",
+      "result": "success",
+      "time": "2026-02-05T16:30:41Z"
+    },
+    "session": {
+      "duration_seconds": 74,
+      "downloads": [
+        {
+          "path": "/outbound/northwind/invoices_2026-02-03.csv",
+          "bytes": 14210
+        },
+        {
+          "path": "/outbound/northwind/invoices_2026-02-04.csv",
+          "bytes": 13877
+        },
+        {
+          "path": "/outbound/northwind/invoices_2026-02-05.csv",
+          "bytes": 13102
+        }
+      ],
+      "uploads": [
+        {
+          "path": "/inbound/northwind/po_2026-02-05.csv",
+          "bytes": 6620
+        }
+      ]
+    },
+    "client_banner": "SSH-2.0-OpenSSH_9.6",
+    "account_previous_ips_90d": [
+      "198.51.100.31"
+    ]
+  },
+  "enrichment": [
+    {"source": "custom_csv", "entity": "198.51.100.150", "key": "partner_egress", "value": false, "confidence": 1.0, "observed_at": "2026-02-05T16:31:30Z"},
+    {"source": "abuseipdb", "entity": "198.51.100.150", "key": "abuse_confidence", "value": 76, "confidence": 1.0, "observed_at": "2026-02-05T16:31:30Z"},
+    {"source": "maxmind", "entity": "198.51.100.150", "key": "asn_type", "value": "hosting", "confidence": 0.9, "observed_at": "2026-02-05T16:31:30Z"}
+  ]
+}

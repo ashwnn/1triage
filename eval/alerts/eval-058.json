@@ -1,0 +1,45 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-058",
+  "time": "2026-02-09T11:42:18Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "defender-for-cloud-apps",
+    "rule": "Mass download by a single user",
+    "rule_id": "MCAS-MASSDL-01",
+    "description": "A user downloaded an unusually large number of files from a cloud storage location within a short period.",
+    "url": "https://portal.azure.com/#blade/incident/eval-058"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "l.novak@example.com",
+    "host": "ws-0388.corp.example.com",
+    "ip": "10.20.2.88"
+  },
+  "mitre": [
+    {"tactic": "collection", "technique": "T1530", "technique_name": "Data from Cloud Storage"},
+    {"tactic": "exfiltration", "technique": "T1567", "technique_name": "Exfiltration Over Web Service"}
+  ],
+  "summary": "l.novak downloaded 2,312 files (3.9 GB) from the Sales-Contracts 'Signed Agreements' library in 52 minutes via the OneDrive sync client on ws-0388.",
+  "raw": {
+    "files": 2312,
+    "bytes": 4187602944,
+    "site": "https://example.sharepoint.com/sites/Sales-Contracts",
+    "library": "Signed Agreements",
+    "window": {
+      "start": "2026-02-09T10:48:02Z",
+      "end": "2026-02-09T11:40:11Z"
+    },
+    "user_agent": "Microsoft SkyDriveSync 23.246.1127.0002 ship; Windows NT 10.0 (19045)",
+    "device": {
+      "name": "ws-0388.corp.example.com",
+      "compliant": true,
+      "registered": true
+    },
+    "user_first_access_to_library": "2026-02-09T10:47:51Z"
+  },
+  "enrichment": [
+    {"source": "hr", "entity": "l.novak@example.com", "key": "employment_note", "value": "Resignation received 2026-02-02; last working day 2026-02-20. Destination employer recorded in the exit form: a direct competitor in the EMEA logistics segment.", "confidence": 1.0, "observed_at": "2026-02-09T11:43:00Z"},
+    {"source": "it_requests", "entity": "l.novak@example.com", "key": "access_note", "value": "No access request on file for the Sales-Contracts site. Access is inherited from the legacy All-Sales group. ws-0388 was issued 2025-06-12.", "confidence": 1.0, "observed_at": "2026-02-09T11:43:00Z"}
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-075",
+  "time": "2026-02-17T08:24:47Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "windows-security-events",
+    "rule": "Interactive logon by service account",
+    "rule_id": "60122",
+    "description": "A service account designated non-interactive performed an interactive or RemoteInteractive logon.",
+    "url": "https://wazuh.example.com/app/alerts/eval-075"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "build01.corp.example.com",
+    "host_ip": "10.20.5.11",
+    "user": "svc_deploy",
+    "src_ip": "10.20.3.30"
+  },
+  "mitre": [
+    {"tactic": "lateral_movement", "technique": "T1021.001", "technique_name": "Remote Services: Remote Desktop Protocol"},
+    {"tactic": "defense_evasion", "technique": "T1078.002", "technique_name": "Valid Accounts: Domain Accounts"}
+  ],
+  "summary": "svc_deploy logged on to build01 over RDP from the bastion 10.20.3.30 and restarted the build agent service during a 37-minute session.",
+  "raw": {
+    "logon": {
+      "event_id": 4624,
+      "logon_type": 10,
+      "account": "CORP\\svc_deploy",
+      "source": "10.20.3.30",
+      "workstation": "BASTION01",
+      "time": "2026-02-17T08:23:58Z"
+    },
+    "processes_in_session": [
+      "eventvwr.exe",
+      "powershell.exe (interactive, no transcript)",
+      "sc.exe stop BuildAgent",
+      "sc.exe start BuildAgent"
+    ],
+    "logoff": {
+      "event_id": 4634,
+      "time": "2026-02-17T09:01:12Z"
+    }
+  },
+  "enrichment": [
+    {"source": "incident_register", "entity": "build01.corp.example.com", "key": "open_incidents", "value": "INC-4410 opened 2026-02-17 08:12 UTC by o.bauer: build pipeline down, agent on build01 not picking up jobs. Runbook RB-14 step 2: log on interactively as svc_deploy via the bastion and restart the BuildAgent service.", "confidence": 1.0, "observed_at": "2026-02-17T08:25:10Z"},
+    {"source": "vault", "entity": "svc_deploy", "key": "checkout_log", "value": "o.bauer checked out the svc_deploy credential at 08:21 UTC with reference INC-4410; checked back in 09:03 UTC.", "confidence": 1.0, "observed_at": "2026-02-17T08:25:10Z"}
+  ]
+}

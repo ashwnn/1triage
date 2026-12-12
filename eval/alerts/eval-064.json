@@ -1,0 +1,43 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-064",
+  "time": "2026-02-07T01:14:51Z",
+  "source": {
+    "siem": "wazuh",
+    "product": "auditd",
+    "rule": "Endpoint security agent service stopped",
+    "rule_id": "100811",
+    "description": "The EDR sensor service was stopped on a Linux host.",
+    "url": "https://wazuh.example.com/app/alerts/eval-064"
+  },
+  "severity_original": "high",
+  "entities": {
+    "host": "web03.corp.example.com",
+    "host_ip": "10.20.7.13",
+    "user": "deploy",
+    "src_ip": "10.20.3.30",
+    "process": "systemctl"
+  },
+  "mitre": [
+    {"tactic": "defense_evasion", "technique": "T1562.001", "technique_name": "Impair Defenses: Disable or Modify Tools"}
+  ],
+  "summary": "deploy used sudo to stop edr-sensor on web03 at 01:14 UTC; the sensor was silent for 17 minutes before restarting.",
+  "raw": {
+    "lines": [
+      "Feb  7 01:09:12 web03 sshd[4410]: Accepted publickey for deploy from 10.20.3.30 port 40112 ssh2",
+      "Feb  7 01:14:22 web03 sudo:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/systemctl stop edr-sensor",
+      "Feb  7 01:14:22 web03 systemd[1]: edr-sensor.service: Deactivated successfully.",
+      "Feb  7 01:31:05 web03 systemd[1]: Started edr-sensor.service - Endpoint sensor.",
+      "Feb  7 01:33:40 web03 sshd[4410]: pam_unix(sshd:session): session closed for user deploy"
+    ],
+    "sensor_gap_seconds": 1003,
+    "sensor_version_before_after": [
+      "7.11.0",
+      "7.11.0"
+    ]
+  },
+  "enrichment": [
+    {"source": "it_announcements", "entity": "web03.corp.example.com", "key": "maintenance_notices", "value": "IT-ANN-0207: kernel live-patch on web01-web06, 2026-02-07 01:00-02:00 UTC. Per vendor note KB-EDR-118 the EDR sensor service is stopped during patching and restarted afterwards. Operator: deploy via bastion 10.20.3.30.", "confidence": 1.0, "observed_at": "2026-02-07T01:15:10Z"},
+    {"source": "cmdb", "entity": "deploy", "key": "account_note", "value": "deploy is used by the CI pipeline from build01 (10.20.5.11) for releases and by the web-tier on-call engineer via bastion 10.20.3.30 for maintenance tasks.", "confidence": 1.0, "observed_at": "2026-02-07T01:15:10Z"}
+  ]
+}

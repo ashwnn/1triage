@@ -1,0 +1,48 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-092",
+  "time": "2026-02-26T10:34:56Z",
+  "source": {
+    "siem": "elastic",
+    "product": "web-proxy",
+    "rule": "User visited domain flagged by threat intelligence",
+    "rule_id": "PRX-TI-HIT-02",
+    "description": "A proxied request matched a threat-intelligence indicator.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-092"
+  },
+  "severity_original": "low",
+  "entities": {
+    "user": "t.alvarez",
+    "host": "ws-0412.corp.example.com",
+    "domain": "go.campaign-tracker.example"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1566.002", "technique_name": "Phishing: Spearphishing Link"}
+  ],
+  "summary": "t.alvarez followed a link to go.campaign-tracker.example, which one intelligence feed lists as phishing and another as a marketing-automation service; two requests, no download.",
+  "raw": {
+    "requests": [
+      {
+        "time": "2026-02-26T10:34:20Z",
+        "url": "https://go.campaign-tracker.example/c/7Hq2x",
+        "status": 302,
+        "location": "https://go.campaign-tracker.example/l/7Hq2x"
+      },
+      {
+        "time": "2026-02-26T10:34:21Z",
+        "url": "https://go.campaign-tracker.example/l/7Hq2x",
+        "status": 200,
+        "content_type": "text/html",
+        "bytes": 18320
+      }
+    ],
+    "referrer": "email client (message not retained)",
+    "page_content": "not captured (TLS inspection bypassed for the marketing category)",
+    "downloads": []
+  },
+  "enrichment": [
+    {"source": "ti_feed_a", "entity": "go.campaign-tracker.example", "key": "category", "value": "phishing", "confidence": 0.6, "observed_at": "2026-02-26T10:35:10Z"},
+    {"source": "ti_feed_b", "entity": "go.campaign-tracker.example", "key": "category", "value": "marketing automation / link tracking", "confidence": 0.7, "observed_at": "2026-02-26T10:35:10Z"},
+    {"source": "1triage", "entity": "domain:go.campaign-tracker.example", "key": "org_prevalence_hosts_30d", "value": 14, "confidence": 1.0, "observed_at": "2026-02-26T10:35:10Z"}
+  ]
+}

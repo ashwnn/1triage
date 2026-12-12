@@ -1,0 +1,70 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-030",
+  "time": "2026-02-02T10:14:09Z",
+  "source": {
+    "siem": "elastic",
+    "product": "elastic-defend",
+    "rule": "Execution of rare unsigned binary from user profile",
+    "rule_id": "EDR-RARE-EXEC-07",
+    "description": "A binary with very low organisation-wide prevalence and no valid code signature executed from a user-writable directory.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-030"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "ws-0331.corp.example.com",
+    "host_ip": "10.20.2.31",
+    "user": "j.doe",
+    "process": "mdconvert.exe",
+    "parent_process": "explorer.exe",
+    "hash": "9d1caea7dea4983bd34f64c7c1a049b37fc18ee501dde40a4657c02501b08114"
+  },
+  "mitre": [
+    {"tactic": "execution", "technique": "T1204.002", "technique_name": "User Execution: Malicious File"}
+  ],
+  "summary": "Unsigned mdconvert.exe executed from j.doe's AppData on ws-0331; first execution of this hash anywhere in the organisation.",
+  "raw": {
+    "event": {
+      "action": "start",
+      "category": "process"
+    },
+    "process": {
+      "name": "mdconvert.exe",
+      "executable": "C:\\Users\\j.doe\\AppData\\Local\\Programs\\mdconvert\\mdconvert.exe",
+      "command_line": "mdconvert.exe --input design-notes.md --output design-notes.pdf --theme default",
+      "code_signature": {
+        "exists": false
+      },
+      "hash": {
+        "sha256": "9d1caea7dea4983bd34f64c7c1a049b37fc18ee501dde40a4657c02501b08114"
+      },
+      "parent": {
+        "name": "explorer.exe"
+      },
+      "user": "CORP\\j.doe"
+    },
+    "org_prevalence": {
+      "hosts_with_hash": 1,
+      "first_seen_org": "2026-02-02T10:13:58Z"
+    },
+    "file_writes": [
+      "C:\\Users\\j.doe\\Documents\\design-notes.pdf"
+    ],
+    "network": [
+      {
+        "dst_ip": "198.51.100.40",
+        "dst_port": 443,
+        "tls_sni": "dl.mdconvert-project.example",
+        "bytes_out": 912,
+        "bytes_in": 4380
+      }
+    ],
+    "child_processes": []
+  },
+  "enrichment": [
+    {"source": "hashlookup", "entity": "9d1caea7dea4983bd34f64c7c1a049b37fc18ee501dde40a4657c02501b08114", "key": "known_good", "value": true, "confidence": 0.95, "observed_at": "2026-02-02T10:14:30Z"},
+    {"source": "virustotal", "entity": "9d1caea7dea4983bd34f64c7c1a049b37fc18ee501dde40a4657c02501b08114", "key": "positives", "value": 0, "confidence": 0.9, "observed_at": "2026-02-02T10:14:30Z"},
+    {"source": "virustotal", "entity": "9d1caea7dea4983bd34f64c7c1a049b37fc18ee501dde40a4657c02501b08114", "key": "first_seen_global", "value": "2025-11-20T08:02:11Z", "confidence": 0.9, "observed_at": "2026-02-02T10:14:30Z"},
+    {"source": "1triage", "entity": "rule:EDR-RARE-EXEC-07+hash:9d1caea7dea4983b", "key": "prior_benign_90d", "value": 4, "confidence": 1.0, "observed_at": "2026-02-02T10:14:30Z"}
+  ]
+}

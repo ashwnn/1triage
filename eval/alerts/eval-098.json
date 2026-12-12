@@ -1,0 +1,44 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-098",
+  "time": "2026-03-02T09:47:51Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "entra-id-protection",
+    "rule": "Impossible travel",
+    "rule_id": "AAD-IMPTRAV-01",
+    "description": "Successful sign-ins from two countries within a time window that makes travel impossible.",
+    "url": "https://portal.azure.com/#blade/incident/eval-098"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "k.wu@example.com",
+    "ip": "198.51.100.12"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "k.wu sign-ins 6 minutes apart geolocated to GB and DE; both came from the same IP 198.51.100.12 and the same device session.",
+  "raw": {
+    "signins": [
+      {
+        "time": "2026-03-02T09:41:10Z",
+        "ip": "198.51.100.12",
+        "geo": "GB",
+        "geo_db_version": "2026-02-24",
+        "device_id": "dev-7e21",
+        "session_id": "s-55a1",
+        "app": "Azure Portal"
+      },
+      {
+        "time": "2026-03-02T09:47:22Z",
+        "ip": "198.51.100.12",
+        "geo": "DE",
+        "geo_db_version": "2026-03-02",
+        "device_id": "dev-7e21",
+        "session_id": "s-55a1",
+        "app": "Azure Portal"
+      }
+    ]
+  }
+}

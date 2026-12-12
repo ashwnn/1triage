@@ -1,0 +1,42 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-089",
+  "time": "2026-02-25T04:18:02Z",
+  "source": {
+    "siem": "splunk",
+    "product": "netflow",
+    "rule": "Outbound SMB to internet",
+    "rule_id": "ES-NET-SMB-OUT-01",
+    "description": "TCP/445 connection from an internal host to an internet address.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-089"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "host": "srv-app05.corp.example.com",
+    "host_ip": "10.20.1.55",
+    "dst_ip": "198.51.100.177"
+  },
+  "mitre": [
+    {"tactic": "credential_access", "technique": "T1187", "technique_name": "Forced Authentication"}
+  ],
+  "summary": "srv-app05 opened a single TCP/445 session to 198.51.100.177 (4.1 KB out, 1.9 KB in); the egress firewall allowed it through a legacy rule.",
+  "raw": {
+    "flows": [
+      {
+        "start": "2026-02-25T04:17:40Z",
+        "dst_port": 445,
+        "bytes_out": 4196,
+        "bytes_in": 1944,
+        "duration_seconds": 2
+      }
+    ],
+    "firewall_rule": "legacy-any-out-2019 (allow)",
+    "process": "not available (flow telemetry only; host has no EDR sensor)",
+    "edr_coverage": false
+  },
+  "enrichment": [
+    {"source": "abuseipdb", "entity": "198.51.100.177", "key": "abuse_confidence", "value": 0, "confidence": 1.0, "observed_at": "2026-02-25T04:18:30Z"},
+    {"source": "greynoise", "entity": "198.51.100.177", "key": "classification", "value": "unknown", "confidence": 0.8, "observed_at": "2026-02-25T04:18:30Z"},
+    {"source": "1triage", "entity": "host:srv-app05.corp.example.com", "key": "prior_alerts_90d", "value": 0, "confidence": 1.0, "observed_at": "2026-02-25T04:18:30Z"}
+  ]
+}

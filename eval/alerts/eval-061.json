@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-061",
+  "time": "2026-02-10T06:21:44Z",
+  "source": {
+    "siem": "splunk",
+    "product": "okta",
+    "rule": "Okta sign-in velocity anomaly",
+    "rule_id": "OKTA-VEL-02",
+    "description": "Consecutive successful sign-ins whose implied travel speed exceeds 800 km/h.",
+    "url": "https://splunk.example.com/en-US/app/SplunkEnterpriseSecuritySuite/incident_review?event=eval-061"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "e.morgan@example.com",
+    "ip": "198.51.100.91"
+  },
+  "mitre": [
+    {"tactic": "initial_access", "technique": "T1078", "technique_name": "Valid Accounts"}
+  ],
+  "summary": "e.morgan signed in to Salesforce from Singapore (198.51.100.91) 12 h 23 min after a sign-in through the London corporate VPN; implied speed 876 km/h.",
+  "raw": {
+    "sessions": [
+      {
+        "time": "2026-02-09T17:58:02Z",
+        "ip": "203.0.113.5",
+        "geo": "GB, London (corporate VPN egress)",
+        "app": "Okta Dashboard",
+        "factor": "Okta Verify push",
+        "device": "MacBook (managed)"
+      },
+      {
+        "time": "2026-02-10T06:20:58Z",
+        "ip": "198.51.100.91",
+        "geo": "SG, Singapore",
+        "asn": "AS65550 Example Broadband SG",
+        "app": "Salesforce",
+        "factor": "Okta Verify push",
+        "device": "iPhone (Okta Verify registered)"
+      }
+    ],
+    "distance_km": 10850,
+    "implied_speed_kmh": 876
+  },
+  "enrichment": [
+    {"source": "travel_desk", "entity": "e.morgan@example.com", "key": "bookings", "value": "No travel bookings for e.morgan in February 2026.", "confidence": 1.0, "observed_at": "2026-02-10T06:22:10Z"},
+    {"source": "calendar", "entity": "e.morgan@example.com", "key": "schedule_note", "value": "In-person meetings at the London office on 2026-02-10 from 09:00 to 16:00 GMT (accepted). No out-of-office set.", "confidence": 1.0, "observed_at": "2026-02-10T06:22:10Z"}
+  ]
+}

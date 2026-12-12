@@ -1,0 +1,60 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-071",
+  "time": "2026-02-12T10:06:58Z",
+  "source": {
+    "siem": "elastic",
+    "product": "aws-cloudtrail",
+    "rule": "Access key created for CI service user via console",
+    "rule_id": "CT-IAM-KEY-03",
+    "description": "An IAM access key was created for a non-human IAM user from an interactive console session.",
+    "url": "https://elastic.example.com/app/security/alerts/eval-071"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "user": "o.bauer",
+    "ip": "203.0.113.5"
+  },
+  "mitre": [
+    {"tactic": "persistence", "technique": "T1098.001", "technique_name": "Account Manipulation: Additional Cloud Credentials"}
+  ],
+  "summary": "o.bauer created a second access key for IAM user ci-deployer from a console session; the previous key remains active.",
+  "raw": {
+    "eventTime": "2026-02-12T10:04:51Z",
+    "eventName": "CreateAccessKey",
+    "userIdentity": {
+      "type": "IAMUser",
+      "arn": "arn:aws:iam::482100931157:user/o.bauer",
+      "sessionContext": {
+        "mfaAuthenticated": true
+      }
+    },
+    "sourceIPAddress": "203.0.113.5",
+    "userAgent": "console.amazonaws.example",
+    "requestParameters": {
+      "userName": "ci-deployer"
+    },
+    "responseElements": {
+      "accessKey": {
+        "accessKeyId": "AKIAEXAMPLE7Q3XKD2",
+        "status": "Active"
+      }
+    },
+    "ci_deployer_keys_after": [
+      {
+        "id": "AKIAEXAMPLE2M8PLW0",
+        "status": "Active",
+        "created": "2025-11-13"
+      },
+      {
+        "id": "AKIAEXAMPLE7Q3XKD2",
+        "status": "Active",
+        "created": "2026-02-12"
+      }
+    ]
+  },
+  "enrichment": [
+    {"source": "cmdb", "entity": "ci-deployer", "key": "credential_process", "value": "ci-deployer keys are rotated only by the secrets-manager rotation function (last run 2026-01-15). Keys created from the console are outside the documented process.", "confidence": 1.0, "observed_at": "2026-02-12T10:07:20Z"},
+    {"source": "servicenow", "entity": "ci-deployer", "key": "change_records", "value": "No change records reference ci-deployer in February 2026.", "confidence": 1.0, "observed_at": "2026-02-12T10:07:20Z"}
+  ]
+}

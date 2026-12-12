@@ -1,0 +1,49 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-045",
+  "time": "2026-02-06T13:10:04Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "purview-dlp",
+    "rule": "Payment card numbers in outbound email",
+    "rule_id": "DLP-PCI-04",
+    "description": "Outbound email contains five or more strings matching payment card number patterns with valid Luhn checksums.",
+    "url": "https://portal.azure.com/#blade/incident/eval-045"
+  },
+  "severity_original": "high",
+  "entities": {
+    "user": "a.smith@example.com",
+    "domain": "psp-integration.example"
+  },
+  "mitre": [
+    {"tactic": "exfiltration", "technique": "T1048", "technique_name": "Exfiltration Over Alternative Protocol"}
+  ],
+  "summary": "a.smith emailed an attachment containing 14 Luhn-valid card-number patterns to integration-support@psp-integration.example.",
+  "raw": {
+    "message": {
+      "sender": "a.smith@example.com",
+      "recipients": [
+        "integration-support@psp-integration.example"
+      ],
+      "subject": "Settlement file reconciliation - Feb batch",
+      "attachments": [
+        {
+          "name": "settlement_recon_feb.xlsx",
+          "bytes": 88214
+        }
+      ]
+    },
+    "dlp": {
+      "pattern": "credit_card_number",
+      "matches": 14,
+      "luhn_valid": 14,
+      "matched_values": "redacted by DLP policy"
+    },
+    "action": "audit (policy in notify-only mode)"
+  },
+  "enrichment": [
+    {"source": "1triage", "entity": "rule:DLP-PCI-04+sender:a.smith@example.com+domain:psp-integration.example", "key": "prior_fp_30d", "value": 11, "confidence": 1.0, "observed_at": "2026-02-06T13:10:30Z"},
+    {"source": "custom_csv", "entity": "psp-integration.example", "key": "vendor_domain_registered", "value": true, "confidence": 1.0, "observed_at": "2026-02-06T13:10:30Z"},
+    {"source": "whois", "entity": "psp-integration.example", "key": "domain_age_days", "value": 2210, "confidence": 0.9, "observed_at": "2026-02-06T13:10:30Z"}
+  ]
+}

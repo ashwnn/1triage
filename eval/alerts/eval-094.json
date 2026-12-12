@@ -1,0 +1,55 @@
+{
+  "schema": "1triage.eval-alert/v1",
+  "id": "eval-094",
+  "time": "2026-02-27T18:22:10Z",
+  "source": {
+    "siem": "sentinel",
+    "product": "defender-for-storage",
+    "rule": "Blob access with SAS token from anonymizing network",
+    "rule_id": "DFS-SAS-ANON-02",
+    "description": "A storage account was accessed using a SAS token from an IP associated with anonymizing services.",
+    "url": "https://portal.azure.com/#blade/incident/eval-094"
+  },
+  "severity_original": "medium",
+  "entities": {
+    "ip": "192.0.2.230",
+    "host": "stpartnerexchange01"
+  },
+  "mitre": [
+    {"tactic": "collection", "technique": "T1530", "technique_name": "Data from Cloud Storage"}
+  ],
+  "summary": "Partner SAS token for container 'northwind-drop' read three files from 192.0.2.230, an address previously listed as a Tor exit; file names match the partner's normal weekly pickup.",
+  "raw": {
+    "operations": [
+      {
+        "time": "2026-02-27T18:20:02Z",
+        "op": "GetBlob",
+        "blob": "northwind-drop/weekly/stock_2026-W09.csv",
+        "bytes": 88210
+      },
+      {
+        "time": "2026-02-27T18:20:04Z",
+        "op": "GetBlob",
+        "blob": "northwind-drop/weekly/orders_2026-W09.csv",
+        "bytes": 121044
+      },
+      {
+        "time": "2026-02-27T18:20:05Z",
+        "op": "GetBlob",
+        "blob": "northwind-drop/weekly/returns_2026-W09.csv",
+        "bytes": 9120
+      }
+    ],
+    "sas": {
+      "issued_to": "partner_northwind",
+      "permissions": "r",
+      "expiry": "2026-03-31"
+    },
+    "usual_pickup": "Fridays 18:00-19:00 UTC from 198.51.100.31"
+  },
+  "enrichment": [
+    {"source": "tor_list", "entity": "192.0.2.230", "key": "status", "value": "listed as exit node until 2026-01-28; not currently listed", "confidence": 0.7, "observed_at": "2026-02-27T18:22:40Z"},
+    {"source": "abuseipdb", "entity": "192.0.2.230", "key": "abuse_confidence", "value": 22, "confidence": 1.0, "observed_at": "2026-02-27T18:22:40Z"},
+    {"source": "partner_contacts", "entity": "partner_northwind", "key": "contact_attempt", "value": "Partner security contact emailed 18:25 UTC; out-of-office reply until 2026-03-02.", "confidence": 1.0, "observed_at": "2026-02-27T18:30:00Z"}
+  ]
+}
