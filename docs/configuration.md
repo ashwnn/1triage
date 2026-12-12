@@ -16,8 +16,14 @@ field is implemented. Unknown keys are generally ignored, except under
 | --- | --- |
 | Implemented | `mode`, `server.bind`/`public_base_url`, `storage.sqlite.path`, default tenant and bootstrap bearer keys, provider adapters and fallback routing, inline policies, supported webhook sinks, outbox `worker_count`/`poll_interval`, provider-state `redaction`, and fail-closed environment interpolation. |
 | Implemented (logprob) | `base_url`, `model`, `api_key`, `timeout`, `top_logprobs`, and `extra_body` for an enabled `type: logprob` adapter. |
-| Parsed but ignored | Most unknown YAML keys, including target-only `server.read_timeout`, `ingest.*.field_map`, provider `retries`/`concurrency`, and `outbox.backoff`. They do not configure those behaviors. |
+| Parsed but ignored | Target-only settings outside provider adapters, such as `server.read_timeout`, `ingest.*.field_map`, and `outbox.backoff`. Unknown top-level sections generate a warning. |
 | Not implemented | The target `redaction.patterns`/`apply_before`/`tokenisation` schema, configurable enrichment-source ablation, and the target schema's general allowlists/retention controls. Unknown redaction keys are rejected rather than ignored. |
+
+Each provider adapter requires an explicit `type`; unknown adapter settings,
+including target-only provider `retries` and `concurrency`, are rejected.
+Invalid durations, unknown modes, and empty hosted-provider API keys also
+prevent startup. Mock-provider runs are marked as such even when configured
+explicitly or selected by fallback routing.
 
 ## Implemented provider-state redaction
 
