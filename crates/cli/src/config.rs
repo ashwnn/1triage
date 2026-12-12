@@ -3,9 +3,7 @@
 //! The supported schema is the implemented subset documented in
 //! `docs/configuration.md`: server/storage/auth, decision-provider adapters
 //! and fallback routing, sinks, outbox workers, policy selection, and shadow
-//! mode. Unknown keys are ignored so deployments can share a forward-compatible
-//! configuration file, but enabled adapters/sinks with unsupported types are
-/// startup errors rather than silent no-ops.
+//! mode. Unknown top-level sections are warned about; adapter keys are strict.
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value as JsonValue;
 use serde_yaml::Value;
@@ -79,6 +77,38 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
     let mut yaml: Value =
         serde_yaml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
     interpolate_env(&mut yaml)?;
+    if let Some(map) = yaml.as_mapping() {
+        let ignored: Vec<String> = map
+            .keys()
+            .filter(|key| {
+                !matches!(
+                    key.as_str(),
+                    Some(
+                        "version"
+                            | "server"
+                            | "service"
+                            | "storage"
+                            | "database"
+                            | "tenancy"
+                            | "mode"
+                            | "policy"
+                            | "auth"
+                            | "providers"
+                            | "sinks"
+                            | "outbox"
+                            | "redaction"
+                    )
+                )
+            })
+            .map(yaml_key)
+            .collect();
+        if !ignored.is_empty() {
+            eprintln!(
+                "[1triage] warning: ignored unknown top-level configuration keys: {}",
+                ignored.join(", ")
+            );
+        }
+    }
     let redaction = parse_redaction(&yaml)?;
 
     let server = yaml.get("server").cloned().unwrap_or(Value::Null);
@@ -105,9 +135,7 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
 
     let default_tenant =
         string_path(&yaml, &["tenancy", "default_tenant"]).unwrap_or_else(|| "default".into());
-    let mode = string_path(&yaml, &["mode"])
-        .or_else(|| string_path(&yaml, &["policy", "mode"]))
-        .unwrap_or_else(|| "shadow".into());
+    let mode = parse_mode(&yaml)?;
     let enforce = matches!(mode.as_str(), "enforce" | "enforced" | "live");
     let require_auth = bool_path(&yaml, &["auth", "required"]).unwrap_or(true);
 
@@ -169,7 +197,7 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
         .unwrap_or(1)
         .max(1);
     let poll_interval =
-        duration_path(&yaml, &["outbox", "poll_interval"]).unwrap_or(Duration::from_millis(500));
+        duration_path(&yaml, &["outbox", "poll_interval"])?.unwrap_or(Duration::from_millis(500));
 
     let inline_policy_yaml = yaml.get("policy").and_then(|policy| {
         let mut engine = serde_yaml::Mapping::new();
@@ -205,6 +233,25 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
     })
 }
 
+fn parse_mode(root: &Value) -> Result<String> {
+    for path in [&["mode"][..], &["policy", "mode"][..]] {
+        if let Some(value) = get_path(root, path) {
+            if !matches!(
+                value.as_str(),
+                Some("shadow" | "enforce" | "enforced" | "live")
+            ) {
+                bail!(
+                    "invalid mode at `{}` (expected shadow or enforce)",
+                    path.join(".")
+                );
+            }
+        }
+    }
+    Ok(string_path(root, &["mode"])
+        .or_else(|| string_path(root, &["policy", "mode"]))
+        .unwrap_or_else(|| "shadow".into()))
+}
+
 fn parse_redaction(root: &Value) -> Result<Option<RedactionConfig>> {
     let Some(mut value) = root.get("redaction").cloned().filter(|v| !v.is_null()) else {
         return Ok(None);
@@ -238,10 +285,11 @@ fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
         .ok_or_else(|| anyhow!("configuration missing providers.adapters"))?;
     let mut adapters = BTreeMap::new();
     for (name, config) in adapters_value {
+        let name = yaml_key(name);
+        validate_adapter_keys(config).with_context(|| format!("provider adapter {name}"))?;
         if !bool_at(config, "enabled").unwrap_or(true) {
             continue;
         }
-        let name = yaml_key(name);
         let provider =
             build_adapter(&name, config).with_context(|| format!("provider adapter {name}"))?;
         adapters.insert(name, provider);
@@ -280,9 +328,101 @@ fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
     }))
 }
 
+fn validate_adapter_keys(config: &Value) -> Result<()> {
+    let kind = required_string(config, "type")?;
+    let map = config
+        .as_mapping()
+        .ok_or_else(|| anyhow!("adapter must be a mapping"))?;
+    let common = ["type", "enabled", "model"];
+    let specific: &[&str] = match kind.as_str() {
+        "mock" => &[],
+        "local" => &[
+            "endpoint",
+            "timeout",
+            "calibrated",
+            "wire_format",
+            "auth",
+            "token",
+            "bearer_token",
+        ],
+        "openrouter" => &[
+            "base_url",
+            "timeout",
+            "api_key",
+            "auth",
+            "token",
+            "bearer_token",
+        ],
+        "foundry" | "azure" | "azure_openai" => &[
+            "endpoint",
+            "timeout",
+            "api_key",
+            "auth",
+            "token",
+            "bearer_token",
+        ],
+        "logprob" => &[
+            "base_url",
+            "timeout",
+            "top_logprobs",
+            "api_key",
+            "auth",
+            "token",
+            "bearer_token",
+            "extra_body",
+        ],
+        _ => return Ok(()),
+    };
+    for key in map.keys() {
+        let Some(key) = key.as_str() else {
+            bail!("adapter setting keys must be strings")
+        };
+        if !common.contains(&key) && !specific.contains(&key) {
+            bail!("unknown adapter setting `{key}`");
+        }
+    }
+    if config
+        .get("enabled")
+        .is_some_and(|value| value.as_bool().is_none())
+    {
+        bail!("`enabled` must be a boolean");
+    }
+    duration_at(config, "timeout")?;
+    if let Some(auth) = config.get("auth") {
+        let map = auth
+            .as_mapping()
+            .ok_or_else(|| anyhow!("adapter `auth` must be a mapping"))?;
+        for key in map.keys() {
+            if !matches!(
+                key.as_str(),
+                Some("type" | "api_key" | "token" | "bearer_token")
+            ) {
+                bail!("unknown adapter auth setting `{}`", yaml_key(key));
+            }
+        }
+    }
+    if matches!(
+        kind.as_str(),
+        "openrouter" | "foundry" | "azure" | "azure_openai"
+    ) {
+        for key in [
+            config.get("api_key"),
+            get_path(config, &["auth", "api_key"]),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if key.as_str().is_none_or(|key| key.trim().is_empty()) {
+                bail!("`api_key` must not be empty");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>> {
-    let kind = string_at(config, "type").unwrap_or_else(|| "mock".into());
-    let timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(4));
+    let kind = required_string(config, "type")?;
+    let timeout = duration_at(config, "timeout")?.unwrap_or(Duration::from_secs(4));
     match kind.as_str() {
         "mock" => {
             let model = string_at(config, "model").unwrap_or_else(|| format!("{name}-model"));
@@ -296,7 +436,8 @@ fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>
             local.calibrated = bool_at(config, "calibrated").unwrap_or(false);
             local.wire_format = match string_at(config, "wire_format").as_deref() {
                 Some("systemone") => LocalWireFormat::SystemOne,
-                _ => LocalWireFormat::Canonical,
+                None | Some("canonical") => LocalWireFormat::Canonical,
+                Some(other) => bail!("unsupported local wire_format `{other}`"),
             };
             local.auth_token = auth_token(config).map(triage_providers::SecretString::new);
             Ok(Arc::new(LocalProvider::new(local)?))
@@ -334,7 +475,7 @@ fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>
             let mut logprob = LogprobConfig::new(base_url, model);
             // One request per question against a possibly local model:
             // a longer default than the hosted decision adapters.
-            logprob.timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(60));
+            logprob.timeout = duration_at(config, "timeout")?.unwrap_or(Duration::from_secs(60));
             if let Some(top) = config.get("top_logprobs") {
                 let top = top
                     .as_u64()
@@ -408,12 +549,12 @@ fn build_sinks(root: &Value) -> Result<BTreeMap<String, Arc<dyn Sink>>> {
         return Ok(sinks);
     };
     for (name, config) in mapping {
+        let timeout = duration_at(config, "timeout")?.unwrap_or(Duration::from_secs(10));
         if !bool_at(config, "enabled").unwrap_or(true) {
             continue;
         }
         let name = yaml_key(name);
         let kind = string_at(config, "type").ok_or_else(|| anyhow!("sink {name} missing type"))?;
-        let timeout = duration_at(config, "timeout").unwrap_or(Duration::from_secs(10));
         match kind.as_str() {
             "grok" => {
                 let url = string_at(config, "webhook_url")
@@ -575,7 +716,7 @@ fn usize_at(value: &Value, key: &str) -> Option<usize> {
 }
 fn required_string(value: &Value, key: &str) -> Result<String> {
     string_at(value, key)
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| anyhow!("missing required `{key}`"))
 }
 fn auth_token(value: &Value) -> Option<String> {
@@ -586,11 +727,18 @@ fn auth_token(value: &Value) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn duration_at(value: &Value, key: &str) -> Option<Duration> {
-    value.get(key).and_then(duration_value)
+fn duration_at(value: &Value, key: &str) -> Result<Option<Duration>> {
+    value
+        .get(key)
+        .map(|value| duration_value(value).ok_or_else(|| anyhow!("invalid duration `{key}`")))
+        .transpose()
 }
-fn duration_path(value: &Value, path: &[&str]) -> Option<Duration> {
-    get_path(value, path).and_then(duration_value)
+fn duration_path(value: &Value, path: &[&str]) -> Result<Option<Duration>> {
+    get_path(value, path)
+        .map(|value| {
+            duration_value(value).ok_or_else(|| anyhow!("invalid duration `{}`", path.join(".")))
+        })
+        .transpose()
 }
 fn duration_value(value: &Value) -> Option<Duration> {
     if let Some(ms) = value.as_u64() {
@@ -604,8 +752,8 @@ fn duration_value(value: &Value) -> Option<Duration> {
     match text[split..].trim() {
         "ms" => Some(Duration::from_millis(number)),
         "s" => Some(Duration::from_secs(number)),
-        "m" => Some(Duration::from_secs(number * 60)),
-        "h" => Some(Duration::from_secs(number * 3600)),
+        "m" => number.checked_mul(60).map(Duration::from_secs),
+        "h" => number.checked_mul(3600).map(Duration::from_secs),
         _ => None,
     }
 }
@@ -630,6 +778,53 @@ mod tests {
         let mut value: Value = serde_yaml::from_str(yaml).unwrap();
         interpolate_env(&mut value).unwrap();
         value
+    }
+
+    #[test]
+    fn adapters_reject_missing_type_unknown_keys_bad_durations_and_empty_hosted_keys() {
+        for (config, expected) in [
+            ("typ: openrouter\nmodel: m", "type"),
+            ("type: mock\ntyp: openrouter", "typ"),
+            (
+                "type: logprob\nbase_url: http://x\nmodel: m\ntimeout: '20 sec'",
+                "timeout",
+            ),
+            ("type: local\nenabled: false\ntimeout: '20 sec'", "timeout"),
+            ("type: openrouter\nmodel: m\napi_key: ''", "api_key"),
+            (
+                "type: foundry\nendpoint: http://x\nmodel: m\nauth:\n  api_key: ' '",
+                "api_key",
+            ),
+            (
+                "type: azure\nendpoint: http://x\nmodel: m\napi_key: ''",
+                "api_key",
+            ),
+            (
+                "type: local\nendpoint: http://x\nmodel: m\nauth:\n  tokn: abc",
+                "tokn",
+            ),
+        ] {
+            let yaml = parse(&format!(
+                "providers:\n  adapters:\n    named-adapter:\n      {}\n",
+                config.replace('\n', "\n      ")
+            ));
+            let error = format!("{:#}", build_provider(&yaml).err().unwrap());
+            assert!(
+                error.contains("named-adapter") && error.contains(expected),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn durations_and_modes_fail_closed() {
+        assert!(duration_at(&parse("timeout: '20 sec'"), "timeout").is_err());
+        assert!(duration_at(&parse("timeout: 2s"), "timeout")
+            .unwrap()
+            .is_some());
+        assert!(parse_mode(&parse("mode: shdow")).is_err());
+        assert!(parse_mode(&parse("mode: enforce\npolicy:\n  mode: shdow")).is_err());
+        assert!(parse_mode(&parse("mode: shadow")).is_ok());
     }
 
     #[test]

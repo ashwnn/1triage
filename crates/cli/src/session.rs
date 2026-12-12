@@ -27,6 +27,10 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
     match config {
         Some(path) => {
             let runtime = crate::config::load(path)?;
+            let mock = runtime.provider.capabilities().provider == "mock";
+            if mock {
+                eprintln!("{MOCK_BANNER}");
+            }
             let mut pipeline = crate::memory_pipeline_with_provider(
                 runtime.public_base_url(),
                 runtime.provider.clone(),
@@ -39,7 +43,7 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
             Ok(PipelineUnderTest {
                 pipeline: Arc::new(pipeline),
                 inline_policy: runtime.inline_policy_yaml.clone(),
-                mock: false,
+                mock,
             })
         }
         None => {
@@ -114,6 +118,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
         },
         evidence_class: input.evidence_class,
     })?;
+    manifest.provider = if put.mock { "mock" } else { "configured" }.into();
     manifest.input = input.input;
 
     if args.resume {
@@ -222,6 +227,15 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     let mut all = prior.records;
     all.extend(outcome.written.iter().cloned());
     let records = scoring::effective_records(all);
+    let mock = put.mock
+        || records
+            .iter()
+            .filter_map(|record| record.model.as_deref())
+            .any(|model| model.starts_with("mock/"));
+    if mock && !put.mock {
+        eprintln!("{MOCK_BANNER}");
+    }
+    manifest.provider = if mock { "mock" } else { "configured" }.into();
     manifest.status = "completed".into();
     manifest.finished_at = Some(chrono::Utc::now());
     manifest.records = RecordCounts::of(&records);
@@ -235,7 +249,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     Ok(Session {
         manifest,
         records,
-        mock: put.mock,
+        mock,
     })
 }
 

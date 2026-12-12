@@ -6,6 +6,54 @@ use common::*;
 use serde_json::Value;
 
 #[test]
+fn configured_mock_is_reported_and_unknown_sections_warn() {
+    let root = temp_dir("configured-mock");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("config.yaml");
+    std::fs::write(
+        &config,
+        "providers:\n  adapters:\n    named:\n      type: mock\nunknown_section: {}\n",
+    )
+    .unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &["--config", config.to_str().unwrap()],
+    );
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("mock provider: pipeline regression evidence only"));
+    assert!(stderr.contains("unknown_section"));
+    assert_eq!(read_json(&out.join("manifest.json"))["provider"], "mock");
+    let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+    assert!(html.contains("Mock provider: pipeline regression evidence only"));
+}
+
+#[test]
+fn fallback_to_mock_is_reported_even_when_default_is_real() {
+    let root = temp_dir("fallback-mock");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("config.yaml");
+    std::fs::write(&config, "providers:\n  adapters:\n    local:\n      type: local\n      endpoint: http://127.0.0.1:1/decide\n      model: real\n      timeout: 100ms\n    fallback:\n      type: mock\n  routing:\n    default: local\n    fallback_chain: [fallback]\n").unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &["--config", config.to_str().unwrap()],
+    );
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("mock provider: pipeline regression evidence only"));
+    assert_eq!(read_json(&out.join("manifest.json"))["provider"], "mock");
+    assert!(std::fs::read_to_string(out.join("report.html"))
+        .unwrap()
+        .contains("Mock provider: pipeline regression evidence only"));
+}
+
+#[test]
 fn eval_writes_records_for_both_arms_and_a_clean_manifest() {
     let root = temp_dir("eval");
     let corpus = corpus(&root);

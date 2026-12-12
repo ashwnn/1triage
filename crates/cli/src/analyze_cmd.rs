@@ -75,13 +75,11 @@ pub fn run(args: AnalyzeArgs) -> Result<i32> {
         .as_ref()
         .and_then(|m| m.get("provider"))
         .and_then(Value::as_str)
-        .map(|p| p == "mock")
-        .unwrap_or_else(|| {
-            records
-                .iter()
-                .filter_map(|r| r.model.as_deref())
-                .any(|m| m.starts_with("mock/"))
-        });
+        .is_some_and(|p| p == "mock")
+        || records
+            .iter()
+            .filter_map(|r| r.model.as_deref())
+            .any(|m| m.starts_with("mock/"));
     if mock_provider {
         eprintln!("{}", args::MOCK_BANNER);
     }
