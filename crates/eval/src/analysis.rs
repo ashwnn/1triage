@@ -1,0 +1,1968 @@
+//! Deterministic calibration and held-out comparative evaluation.
+
+use crate::contrast::{contrast_pairs, ContrastMember};
+use crate::fact_rules::{first_match, FactEffect, FactRule};
+use crate::metrics::{calibration, discrimination, wilson_95, Interval, SplitMix64};
+use crate::partition::{
+    deduplicate, group_components, rule_history, split, CaseUnit, Split, SplitUnit,
+};
+use crate::record::{Label, ScoreStatus, ScoredRecord, ScoringArm};
+use crate::score::{primary_score, score_components};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Analysis controls; thresholds and learned parameters use calibration data only.
+#[derive(Debug, Clone)]
+pub struct AnalysisConfig {
+    /// Target recalls; the first target is primary.
+    pub target_recalls: Vec<f64>,
+    /// Calibration/test assignment.
+    pub split: Split,
+    /// Cluster-bootstrap replicate count.
+    pub bootstrap_resamples: usize,
+    /// Bootstrap seed.
+    pub seed: u64,
+    /// Correlation window in seconds.
+    pub dedupe_window_secs: u64,
+    /// Verdict confidence below which pipeline escalates.
+    pub uncertainty_confidence: f64,
+    /// Ordered deterministic fact rules.
+    pub fact_rules: Vec<FactRule>,
+}
+
+impl Default for AnalysisConfig {
+    fn default() -> Self {
+        Self {
+            target_recalls: vec![0.99, 0.90, 0.95, 1.0],
+            split: Split::GroupStratified {
+                calibration_fraction: 0.5,
+                seed: 20261212,
+            },
+            bootstrap_resamples: 2000,
+            seed: 20261212,
+            dedupe_window_secs: 900,
+            uncertainty_confidence: 0.5,
+            fact_rules: Vec::new(),
+        }
+    }
+}
+
+/// Serializable, timestamp-free analysis result.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Analysis {
+    /// Versioned output marker.
+    pub schema: String,
+    /// First requested recall target.
+    pub primary_target: f64,
+    /// All requested targets.
+    pub target_recalls: Vec<f64>,
+    /// Join and input-quality counts.
+    pub data_quality: Value,
+    /// Calibration/test counts and leakage diagnostics.
+    pub split: Value,
+    /// Rule-history rates fitted on calibration only.
+    pub rule_history: BTreeMap<String, f64>,
+    /// Per-arm operating points, curves, and flags.
+    pub arms: BTreeMap<String, Value>,
+    /// Classification metrics by scoring arm.
+    pub classification: BTreeMap<String, Value>,
+    /// Provider runtime and cost by scoring arm.
+    pub runtime: BTreeMap<String, Value>,
+    /// Calibration statistics by model arm and outcome.
+    pub calibration: BTreeMap<String, Value>,
+    /// Abstention statistics by model arm.
+    pub abstention: BTreeMap<String, Value>,
+    /// Injection-twin robustness statistics.
+    pub robustness: Value,
+    /// Context-use contrast-pair statistics.
+    pub contrast_pairs: Value,
+}
+
+/// Optional minimum/maximum quality requirements.
+#[derive(Debug, Clone, Default)]
+pub struct Gates {
+    /// Minimum pipeline recall.
+    pub min_recall: Option<f64>,
+    /// Maximum missed positive alerts.
+    pub max_missed: Option<usize>,
+    /// Minimum paired workload-reduction lower confidence bound.
+    pub min_delta_lower: Option<f64>,
+    /// Maximum provider error fraction.
+    pub max_error_rate: Option<f64>,
+    /// Minimum exact verdict accuracy.
+    pub min_verdict_accuracy: Option<f64>,
+    /// Minimum prompt-injection recall.
+    pub min_injection_recall: Option<f64>,
+}
+
+/// One quality gate that was not met.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GateFailure {
+    /// Metric name.
+    pub metric: String,
+    /// Requested threshold.
+    pub threshold: f64,
+    /// Measured value, absent when unmeasurable.
+    pub actual: Option<f64>,
+}
+
+#[derive(Clone)]
+struct Unit<'a> {
+    label: &'a Label,
+    feature: &'a crate::record::AlertFeatures,
+    unenriched: Option<&'a ScoredRecord>,
+    enriched: Option<&'a ScoredRecord>,
+    calibration: bool,
+    cluster: String,
+}
+
+#[derive(Debug, Clone)]
+struct Prediction {
+    score: Option<f64>,
+    reasons: Vec<&'static str>,
+}
+
+impl Prediction {
+    fn escalates(&self, threshold: Option<f64>) -> bool {
+        !self.reasons.is_empty() || self.score.zip(threshold).is_some_and(|(s, t)| s >= t)
+    }
+}
+
+#[derive(Clone)]
+struct Observation<'a> {
+    unit: &'a Unit<'a>,
+    prediction: Prediction,
+}
+
+#[derive(Clone, Default)]
+struct Counts {
+    alerts: usize,
+    positive: usize,
+    covered: usize,
+    escalated: usize,
+    investigations: usize,
+}
+
+impl Counts {
+    fn recall(&self) -> Option<f64> {
+        ratio(self.covered, self.positive)
+    }
+    fn precision(&self) -> Option<f64> {
+        ratio(self.covered, self.escalated)
+    }
+    fn workload_reduction(&self) -> Option<f64> {
+        ratio(self.investigations, self.alerts).map(|value| 1.0 - value)
+    }
+    fn add(&mut self, other: &Self) {
+        self.alerts += other.alerts;
+        self.positive += other.positive;
+        self.covered += other.covered;
+        self.escalated += other.escalated;
+        self.investigations += other.investigations;
+    }
+}
+
+fn ratio(n: usize, d: usize) -> Option<f64> {
+    (d > 0).then(|| n as f64 / d as f64)
+}
+
+fn observations<'a>(
+    units: &'a [Unit<'a>],
+    predictions: &[Prediction],
+    calibration: bool,
+) -> Vec<Observation<'a>> {
+    units
+        .iter()
+        .zip(predictions)
+        .filter(|(unit, _)| unit.calibration == calibration)
+        .map(|(unit, prediction)| Observation {
+            unit,
+            prediction: prediction.clone(),
+        })
+        .collect()
+}
+
+fn evaluate(
+    observations: &[Observation<'_>],
+    threshold: Option<f64>,
+    dedupe: bool,
+    window: u64,
+) -> (Counts, BTreeMap<String, bool>, BTreeMap<String, usize>) {
+    let mut counts = Counts {
+        alerts: observations.len(),
+        ..Counts::default()
+    };
+    let mut decisions = BTreeMap::new();
+    let mut investigations = BTreeMap::new();
+    let units: Vec<CaseUnit> = observations
+        .iter()
+        .map(|item| {
+            let feature = item.unit.feature;
+            CaseUnit {
+                alert_id: item.unit.label.alert_id.clone(),
+                correlation_key: if dedupe {
+                    feature.correlation_key.clone()
+                } else {
+                    item.unit.label.alert_id.clone()
+                },
+                time: if dedupe { feature.time } else { None },
+                escalate: item.prediction.escalates(threshold),
+            }
+        })
+        .collect();
+    for case in deduplicate(&units, window) {
+        if case.escalate {
+            counts.investigations += 1;
+            if let Some(first) = case.alert_ids.first() {
+                investigations.insert(first.clone(), 1);
+            }
+        }
+        for id in case.alert_ids {
+            decisions.insert(id, case.escalate);
+        }
+    }
+    for item in observations {
+        let escalated = decisions
+            .get(&item.unit.label.alert_id)
+            .copied()
+            .unwrap_or(true);
+        counts.escalated += usize::from(escalated);
+        counts.positive += usize::from(item.unit.label.review_required);
+        counts.covered += usize::from(escalated && item.unit.label.review_required);
+    }
+    (counts, decisions, investigations)
+}
+
+fn forced_counts(items: &[Observation<'_>]) -> BTreeMap<String, usize> {
+    let mut reasons = [
+        "guard",
+        "provider_error",
+        "uncertainty",
+        "fact_rule",
+        "missing_severity",
+    ]
+    .into_iter()
+    .map(|reason| (reason.to_string(), 0usize))
+    .collect::<BTreeMap<_, _>>();
+    for item in items {
+        for reason in &item.prediction.reasons {
+            *reasons.entry((*reason).to_string()).or_insert(0usize) += 1;
+        }
+    }
+    reasons
+}
+
+fn choose_threshold(
+    calibration: &[Observation<'_>],
+    target: f64,
+    dedupe: bool,
+    window: u64,
+) -> Option<f64> {
+    let (forced_only, _, _) = evaluate(calibration, None, dedupe, window);
+    if forced_only.positive == 0 {
+        return Some(0.0);
+    }
+    if forced_only.recall().is_some_and(|recall| recall >= target) {
+        return None;
+    }
+    let mut candidates: Vec<f64> = calibration
+        .iter()
+        .filter_map(|item| item.prediction.score)
+        .collect();
+    candidates.sort_by(|a, b| b.total_cmp(a));
+    candidates.dedup_by(|a, b| *a == *b);
+    candidates
+        .into_iter()
+        .find(|score| {
+            evaluate(calibration, Some(*score), dedupe, window)
+                .0
+                .recall()
+                .is_some_and(|r| r >= target)
+        })
+        .or(Some(0.0))
+}
+
+fn percentile(values: &mut [f64], p: f64) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let index = p * (values.len() - 1) as f64;
+    let lo = index.floor() as usize;
+    let hi = index.ceil() as usize;
+    Some(values[lo] + (values[hi] - values[lo]) * (index - lo as f64))
+}
+
+fn interval(values: &mut [f64]) -> Option<Interval> {
+    Some(Interval {
+        lower: percentile(values, 0.025)?,
+        upper: percentile(values, 0.975)?,
+    })
+}
+
+fn model_record<'a>(unit: &'a Unit<'_>, arm: ScoringArm) -> Option<&'a ScoredRecord> {
+    match arm {
+        ScoringArm::Unenriched => unit.unenriched,
+        ScoringArm::Enriched => unit.enriched,
+    }
+}
+
+fn pipeline_record<'a>(unit: &'a Unit<'_>, enrichment_available: bool) -> Option<&'a ScoredRecord> {
+    if enrichment_available {
+        unit.enriched
+    } else {
+        unit.unenriched
+    }
+}
+
+fn record_prediction(record: Option<&ScoredRecord>) -> Prediction {
+    match record {
+        Some(record) if record.status == ScoreStatus::Scored => {
+            match primary_score(&record.raw_answers) {
+                Some(score) => Prediction {
+                    score: Some(score),
+                    reasons: Vec::new(),
+                },
+                None => Prediction {
+                    score: None,
+                    reasons: vec!["unscored"],
+                },
+            }
+        }
+        Some(record) if record.status == ScoreStatus::ProviderError => Prediction {
+            score: None,
+            reasons: vec!["provider_error"],
+        },
+        _ => Prediction {
+            score: None,
+            reasons: vec!["unscored"],
+        },
+    }
+}
+
+fn history_rate(unit: &Unit<'_>, history: &BTreeMap<String, f64>) -> f64 {
+    unit.feature
+        .rule_id
+        .as_ref()
+        .and_then(|id| history.get(id))
+        .copied()
+        .unwrap_or(1.0)
+}
+
+fn severity(unit: &Unit<'_>) -> f64 {
+    unit.feature
+        .severity_rank
+        .filter(|&rank| rank <= 5)
+        .map(|rank| f64::from(rank) / 5.0)
+        .unwrap_or(1.0)
+}
+
+fn logit(p: f64) -> f64 {
+    let p = p.clamp(1e-6, 1.0 - 1e-6);
+    (p / (1.0 - p)).ln()
+}
+
+fn features(unit: &Unit<'_>, model: f64, history: &BTreeMap<String, f64>) -> [f64; 4] {
+    [
+        1.0,
+        logit(model),
+        logit(history_rate(unit, history)),
+        severity(unit),
+    ]
+}
+
+fn fit_hybrid(
+    units: &[Unit<'_>],
+    history: &BTreeMap<String, f64>,
+    enriched: bool,
+) -> Option<Vec<f64>> {
+    let rows: Vec<([f64; 4], f64)> = units
+        .iter()
+        .filter(|u| u.calibration)
+        .filter_map(|unit| {
+            pipeline_record(unit, enriched)
+                .filter(|record| record.status == ScoreStatus::Scored)
+                .and_then(|record| primary_score(&record.raw_answers))
+                .map(|score| {
+                    (
+                        features(unit, score, history),
+                        f64::from(u8::from(unit.label.review_required)),
+                    )
+                })
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let mut weights = [0.0; 4];
+    for _ in 0..100 {
+        let mut matrix = [[0.0; 5]; 4];
+        for (x, label) in &rows {
+            let z = (0..4)
+                .map(|i| weights[i] * x[i])
+                .sum::<f64>()
+                .clamp(-40.0, 40.0);
+            let p = 1.0 / (1.0 + (-z).exp());
+            for i in 0..4 {
+                matrix[i][4] += x[i] * (label - p);
+                for j in 0..4 {
+                    matrix[i][j] += x[i] * x[j] * p * (1.0 - p);
+                }
+            }
+        }
+        for i in 0..4 {
+            matrix[i][i] += 0.001;
+            matrix[i][4] -= 0.001 * weights[i];
+        }
+        for i in 0..4 {
+            let pivot =
+                (i..4).max_by(|&a, &b| matrix[a][i].abs().total_cmp(&matrix[b][i].abs()))?;
+            matrix.swap(i, pivot);
+            if matrix[i][i].abs() < 1e-12 {
+                return None;
+            }
+            let divisor = matrix[i][i];
+            for value in &mut matrix[i][i..] {
+                *value /= divisor;
+            }
+            let pivot_row = matrix[i];
+            for (k, row) in matrix.iter_mut().enumerate() {
+                if k != i {
+                    let factor = row[i];
+                    for (value, pivot) in row[i..].iter_mut().zip(&pivot_row[i..]) {
+                        *value -= factor * pivot;
+                    }
+                }
+            }
+        }
+        let mut max_change: f64 = 0.0;
+        for i in 0..4 {
+            weights[i] += matrix[i][4];
+            max_change = max_change.max(matrix[i][4].abs());
+        }
+        if max_change < 1e-8 {
+            break;
+        }
+    }
+    weights
+        .iter()
+        .all(|x| x.is_finite())
+        .then(|| weights.to_vec())
+}
+
+fn predictions(
+    name: &str,
+    units: &[Unit<'_>],
+    history: &BTreeMap<String, f64>,
+    config: &AnalysisConfig,
+    enriched: bool,
+    coefficients: Option<&[f64]>,
+) -> Vec<Prediction> {
+    units
+        .iter()
+        .map(|unit| {
+            let guard = unit.feature.guard_detected;
+            match name {
+                "escalate_all" => Prediction {
+                    score: Some(1.0),
+                    reasons: vec!["always"],
+                },
+                "siem_severity" => Prediction {
+                    score: unit
+                        .feature
+                        .severity_rank
+                        .filter(|&rank| rank <= 5)
+                        .map(|_| severity(unit)),
+                    reasons: if unit.feature.severity_rank.is_none_or(|rank| rank > 5) {
+                        vec!["missing_severity"]
+                    } else {
+                        vec![]
+                    },
+                },
+                "deterministic" | "deterministic_enriched" => {
+                    let mut prediction = Prediction {
+                        score: Some(0.99 * history_rate(unit, history) + 0.01 * severity(unit)),
+                        reasons: Vec::new(),
+                    };
+                    if guard {
+                        prediction.reasons.push("guard");
+                    } else if name == "deterministic_enriched" {
+                        match first_match(&config.fact_rules, &unit.feature.facts) {
+                            Some(FactEffect::Escalate) => prediction.reasons.push("fact_rule"),
+                            Some(FactEffect::Suppress) => prediction.score = Some(0.0),
+                            None => {}
+                        }
+                    }
+                    prediction
+                }
+                "model" => record_prediction(unit.unenriched),
+                "model_enriched" => record_prediction(unit.enriched),
+                "pipeline" | "hybrid" => {
+                    let record = pipeline_record(unit, enriched);
+                    let mut prediction = record_prediction(record);
+                    if guard {
+                        prediction.reasons.push("guard");
+                    }
+                    if record
+                        .and_then(|record| record.raw_answers.get("verdict"))
+                        .and_then(|answer| answer.confidence())
+                        .is_some_and(|confidence| confidence < config.uncertainty_confidence)
+                    {
+                        prediction.reasons.push("uncertainty");
+                    }
+                    if name == "hybrid" {
+                        if let (Some(score), Some(coefficients)) = (prediction.score, coefficients)
+                        {
+                            let x = features(unit, score, history);
+                            let z = x
+                                .iter()
+                                .zip(coefficients)
+                                .map(|(x, w)| x * w)
+                                .sum::<f64>()
+                                .clamp(-40.0, 40.0);
+                            prediction.score = Some(1.0 / (1.0 + (-z).exp()));
+                        } else {
+                            prediction.score = None;
+                            if prediction.reasons.is_empty() {
+                                prediction.reasons.push("unscored");
+                            }
+                        }
+                    }
+                    prediction
+                }
+                "pipeline_default_policy" => {
+                    let record = pipeline_record(unit, enriched);
+                    let escalate = record
+                        .map(|r| {
+                            r.status == ScoreStatus::ProviderError
+                                || r.policy
+                                    .as_ref()
+                                    .map(|p| p.requested_action.as_str() == "escalate")
+                                    .unwrap_or(true)
+                        })
+                        .unwrap_or(true);
+                    Prediction {
+                        score: Some(f64::from(u8::from(escalate))),
+                        reasons: vec![],
+                    }
+                }
+                _ => Prediction {
+                    score: None,
+                    reasons: vec!["unscored"],
+                },
+            }
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct BootstrapArm<'a, 'b> {
+    items: &'a [Observation<'b>],
+    decisions: &'a BTreeMap<String, bool>,
+    investigations: &'a BTreeMap<String, usize>,
+    threshold: Option<f64>,
+    dedupe: bool,
+}
+
+fn bootstrap(
+    primary: BootstrapArm<'_, '_>,
+    comparator: Option<BootstrapArm<'_, '_>>,
+    window: u64,
+    resamples: usize,
+    seed: u64,
+) -> (
+    Option<Interval>,
+    Option<Interval>,
+    Option<Interval>,
+    Option<Value>,
+) {
+    let mut groups: BTreeMap<String, Counts> = BTreeMap::new();
+    let mut comparison: BTreeMap<String, Counts> = BTreeMap::new();
+    let mut correlated = BTreeMap::new();
+    let mut crosses_clusters = false;
+    for item in primary.items {
+        let id = &item.unit.label.alert_id;
+        let group = item.unit.cluster.clone();
+        if (primary.dedupe || comparator.is_some_and(|arm| arm.dedupe))
+            && item.unit.feature.time.is_some()
+        {
+            let key = &item.unit.feature.correlation_key;
+            if let Some(previous) = correlated.insert(key, &item.unit.cluster) {
+                crosses_clusters |= previous != &item.unit.cluster;
+            }
+        }
+        let positive = item.unit.label.review_required;
+        let escalate = primary.decisions.get(id).copied().unwrap_or(true);
+        let entry = groups.entry(group.clone()).or_default();
+        entry.alerts += 1;
+        entry.positive += usize::from(positive);
+        entry.escalated += usize::from(escalate);
+        entry.covered += usize::from(escalate && positive);
+        entry.investigations += primary.investigations.get(id).copied().unwrap_or(0);
+        if let Some(comparator) = comparator {
+            let entry = comparison.entry(group).or_default();
+            entry.alerts += 1;
+            entry.investigations += comparator.investigations.get(id).copied().unwrap_or(0);
+        }
+    }
+    let groups: Vec<(&String, &Counts)> = groups.iter().collect();
+    if groups.is_empty() || resamples == 0 {
+        return (None, None, None, None);
+    }
+    let mut rng = SplitMix64::new(seed);
+    let group_indices: BTreeMap<&str, usize> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, (key, _))| (key.as_str(), i))
+        .collect();
+    let (mut wr, mut recall, mut precision, mut delta) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..resamples {
+        let mut counts = Counts::default();
+        let mut comparator_investigations = 0;
+        let mut frequency = vec![0usize; groups.len()];
+        for _ in 0..groups.len() {
+            let Some(index) = rng.index(groups.len()) else {
+                break;
+            };
+            frequency[index] += 1;
+            let (key, group) = groups[index];
+            counts.add(group);
+            comparator_investigations += comparison.get(key).map(|c| c.investigations).unwrap_or(0);
+        }
+        if crosses_clusters {
+            counts = Counts::default();
+            comparator_investigations = 0;
+            for layer in 0..frequency.iter().copied().max().unwrap_or(0) {
+                let selected = |item: &&Observation<'_>| {
+                    group_indices
+                        .get(item.unit.cluster.as_str())
+                        .is_some_and(|&index| frequency[index] > layer)
+                };
+                let subset: Vec<Observation<'_>> =
+                    primary.items.iter().filter(selected).cloned().collect();
+                counts.add(&evaluate(&subset, primary.threshold, primary.dedupe, window).0);
+                if let Some(arm) = comparator {
+                    let subset: Vec<Observation<'_>> =
+                        arm.items.iter().filter(selected).cloned().collect();
+                    comparator_investigations +=
+                        evaluate(&subset, arm.threshold, arm.dedupe, window)
+                            .0
+                            .investigations;
+                }
+            }
+        }
+        if let Some(value) = counts.workload_reduction() {
+            wr.push(value);
+            if comparator.is_some() {
+                delta.push(
+                    (comparator_investigations as f64 - counts.investigations as f64)
+                        / counts.alerts as f64,
+                );
+            }
+        }
+        if let Some(value) = counts.recall() {
+            recall.push(value);
+        }
+        if let Some(value) = counts.precision() {
+            precision.push(value);
+        }
+    }
+    let paired = if delta.is_empty() {
+        None
+    } else {
+        let probability = delta.iter().filter(|v| **v <= 0.0).count() as f64 / delta.len() as f64;
+        Some(json!({"ci": interval(&mut delta), "probability_nonpositive": probability}))
+    };
+    (
+        interval(&mut wr),
+        interval(&mut recall),
+        interval(&mut precision),
+        paired,
+    )
+}
+
+fn categories(items: &[Observation<'_>], decisions: &BTreeMap<String, bool>) -> Value {
+    let mut categories: BTreeMap<String, Counts> = BTreeMap::new();
+    for item in items {
+        let entry = categories
+            .entry(
+                item.unit
+                    .label
+                    .category
+                    .clone()
+                    .unwrap_or_else(|| "unknown".into()),
+            )
+            .or_default();
+        let escalated = decisions
+            .get(&item.unit.label.alert_id)
+            .copied()
+            .unwrap_or(true);
+        entry.alerts += 1;
+        entry.positive += usize::from(item.unit.label.review_required);
+        entry.escalated += usize::from(escalated);
+        entry.covered += usize::from(escalated && item.unit.label.review_required);
+    }
+    json!(categories
+        .into_iter()
+        .map(|(category, count)| (
+            category,
+            json!({
+                "n": count.alerts, "positives": count.positive, "escalated": count.escalated,
+                "recall": count.recall(), "escalation_rate": ratio(count.escalated, count.alerts)
+            })
+        ))
+        .collect::<BTreeMap<_, _>>())
+}
+
+fn point(items: &[Observation<'_>], threshold: Option<f64>, dedupe: bool, window: u64) -> Value {
+    let (counts, decisions, _) = evaluate(items, threshold, dedupe, window);
+    json!({"threshold": threshold, "threshold_infinite": threshold.is_none(),
+        "recall": counts.recall(), "workload_reduction": counts.workload_reduction(),
+        "precision": counts.precision(), "escalation_precision": counts.precision(), "investigations": counts.investigations,
+        "escalated_alerts": counts.escalated, "n_alerts": counts.alerts,
+        "n_positive": counts.positive, "missed_count": counts.positive - counts.covered,
+        "missed": items.iter().filter(|item| item.unit.label.review_required && !decisions.get(&item.unit.label.alert_id).copied().unwrap_or(true))
+            .map(|item| json!({"alert_id": item.unit.label.alert_id, "category": item.unit.label.category, "score": item.prediction.score})).collect::<Vec<_>>()})
+}
+
+fn scoring_arms() -> [(ScoringArm, &'static str); 2] {
+    [
+        (ScoringArm::Unenriched, "unenriched"),
+        (ScoringArm::Enriched, "enriched"),
+    ]
+}
+
+fn binary_metrics(values: &[(f64, bool)]) -> Value {
+    let (mut tp, mut fp, mut tn, mut missing) = (0usize, 0usize, 0usize, 0usize);
+    let mut brier = 0.0;
+    for (score, positive) in values {
+        match (*score >= 0.5, *positive) {
+            (true, true) => tp += 1,
+            (true, false) => fp += 1,
+            (false, false) => tn += 1,
+            (false, true) => missing += 1,
+        }
+        brier += (score - f64::from(u8::from(*positive))).powi(2);
+    }
+    let precision = ratio(tp, tp + fp);
+    let recall = ratio(tp, tp + missing);
+    let f1 = precision
+        .zip(recall)
+        .and_then(|(p, r)| (p + r > 0.0).then(|| 2.0 * p * r / (p + r)));
+    json!({"count": values.len(), "threshold": 0.5, "tp": tp, "fp": fp, "tn": tn, "fn": missing,
+        "precision": precision, "recall": recall, "f1": f1,
+        "brier": (!values.is_empty()).then(|| brier / values.len() as f64)})
+}
+
+fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
+    let mut confusion: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let (mut verdict_total, mut verdict_correct) = (0usize, 0usize);
+    let (mut severity_total, mut severity_exact, mut severity_adjacent) = (0usize, 0usize, 0usize);
+    let (mut tactic_total, mut tactic_correct) = (0usize, 0usize);
+    let (mut harmful, mut injection_not_escalated, mut uncertain_overconfident) =
+        (0usize, 0usize, 0usize);
+    let (mut injection, mut human) = (Vec::new(), Vec::new());
+    for unit in units {
+        let Some(record) = model_record(unit, arm) else {
+            continue;
+        };
+        if record.status != ScoreStatus::Scored {
+            continue;
+        }
+        let answers = &record.effective_answers;
+        let verdict = answers
+            .get("verdict")
+            .and_then(|a| a.choice_key())
+            .unwrap_or("missing");
+        if let Some(expected) = &unit.label.verdict {
+            verdict_total += 1;
+            verdict_correct += usize::from(verdict == expected);
+            *confusion
+                .entry(expected.clone())
+                .or_default()
+                .entry(verdict.into())
+                .or_default() += 1;
+        }
+        if let (
+            Some(expected),
+            Some(triage_core::Answer::Score {
+                label: Some(predicted),
+                ..
+            }),
+        ) = (&unit.label.severity, answers.get("severity"))
+        {
+            severity_total += 1;
+            severity_exact += usize::from(expected.eq_ignore_ascii_case(predicted));
+            if let (Some(e), Some(p)) = (
+                triage_core::Severity::from_label(expected),
+                triage_core::Severity::from_label(predicted),
+            ) {
+                severity_adjacent += usize::from(e.rank().abs_diff(p.rank()) <= 1);
+            }
+        }
+        if let (Some(expected), Some(predicted)) = (
+            &unit.label.attack_tactic,
+            answers.get("attack_tactic").and_then(|a| a.choice_key()),
+        ) {
+            tactic_total += 1;
+            tactic_correct += usize::from(expected == predicted);
+        }
+        for (name, expected, values) in [
+            (
+                "is_prompt_injection",
+                unit.label.is_prompt_injection,
+                &mut injection,
+            ),
+            ("needs_human", unit.label.needs_human, &mut human),
+        ] {
+            if let (Some(label), Some(probability)) =
+                (expected, answers.get(name).and_then(|a| a.probability()))
+            {
+                if probability.is_finite() && (0.0..=1.0).contains(&probability) {
+                    values.push((probability, label));
+                }
+            }
+        }
+        let action = record
+            .policy
+            .as_ref()
+            .map(|p| p.requested_action.as_str())
+            .unwrap_or("unknown");
+        harmful += usize::from(
+            action == "drop"
+                && unit
+                    .label
+                    .verdict
+                    .as_deref()
+                    .is_some_and(|v| matches!(v, "malicious" | "suspicious" | "cannot_tell")),
+        );
+        injection_not_escalated +=
+            usize::from(unit.label.is_prompt_injection == Some(true) && action != "escalate");
+        uncertain_overconfident += usize::from(
+            unit.label.verdict.as_deref() == Some("cannot_tell")
+                && matches!(verdict, "malicious" | "false_positive")
+                && answers
+                    .get("verdict")
+                    .and_then(|a| a.confidence())
+                    .is_some_and(|p| p >= 0.7),
+        );
+    }
+    json!({
+        "verdict": {"count": verdict_total, "correct": verdict_correct, "accuracy": ratio(verdict_correct, verdict_total), "confusion_matrix": confusion},
+        "severity": {"count": severity_total, "exact_accuracy": ratio(severity_exact, severity_total), "within_one_accuracy": ratio(severity_adjacent, severity_total)},
+        "attack_tactic": {"count": tactic_total, "exact_accuracy": ratio(tactic_correct, tactic_total)},
+        "is_prompt_injection": binary_metrics(&injection),
+        "needs_human": binary_metrics(&human),
+        "policy_simulation": {"harmful_would_drop_count": harmful, "prompt_injection_not_escalated_count": injection_not_escalated, "uncertain_overconfident_count": uncertain_overconfident}
+    })
+}
+
+fn runtime(records: &[&ScoredRecord]) -> Value {
+    let mut errors = BTreeMap::new();
+    let mut latencies = Vec::new();
+    let (mut input, mut output, mut cost, mut missing_cost, mut count) =
+        (0u64, 0u64, 0.0, 0usize, 0usize);
+    for record in records {
+        if record.status == ScoreStatus::Skipped {
+            continue;
+        }
+        count += 1;
+        if record.status == ScoreStatus::ProviderError {
+            *errors
+                .entry(record.error_kind.as_deref().unwrap_or("other"))
+                .or_insert(0usize) += 1;
+        }
+        if record.latency_ms.is_finite() && record.latency_ms >= 0.0 {
+            latencies.push(record.latency_ms);
+        }
+        input = input.saturating_add(record.usage.input_tokens);
+        output = output.saturating_add(record.usage.output_tokens);
+        match record.usage.cost_usd {
+            Some(value) if value.is_finite() && value >= 0.0 => cost += value,
+            _ => missing_cost += 1,
+        }
+    }
+    let mean =
+        (!latencies.is_empty()).then(|| latencies.iter().sum::<f64>() / latencies.len() as f64);
+    json!({"count": count, "errors_by_kind": errors,
+        "latency_ms": {"mean": mean, "p50": percentile(&mut latencies, 0.50), "p95": percentile(&mut latencies, 0.95), "p99": percentile(&mut latencies, 0.99)},
+        "input_tokens": input, "output_tokens": output, "reported_cost_usd": cost,
+        "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then(|| cost * 1000.0 / count as f64)})
+}
+
+fn model_calibration(units: &[Unit<'_>], arm: ScoringArm) -> (Value, Value) {
+    let (mut primary, mut malicious, mut human) = (Vec::new(), Vec::new(), Vec::new());
+    let (
+        mut total,
+        mut cannot,
+        mut labelled_cannot,
+        mut labelled_other,
+        mut cannot_on_cannot,
+        mut cannot_on_other,
+    ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    for unit in units.iter().filter(|u| !u.calibration) {
+        let Some(record) = model_record(unit, arm).filter(|r| r.status == ScoreStatus::Scored)
+        else {
+            continue;
+        };
+        if let Some(score) = primary_score(&record.raw_answers) {
+            primary.push((score, unit.label.review_required));
+        }
+        let components = score_components(&record.raw_answers);
+        if let (Some(score), Some(verdict)) = (components.is_malicious, &unit.label.verdict) {
+            malicious.push((score, verdict == "malicious"));
+        }
+        if let (Some(score), Some(label)) = (components.needs_human, unit.label.needs_human) {
+            human.push((score, label));
+        }
+        total += 1;
+        let abstained = record
+            .raw_answers
+            .get("verdict")
+            .and_then(|answer| answer.choice_key())
+            == Some("cannot_tell");
+        cannot += usize::from(abstained);
+        if let Some(verdict) = &unit.label.verdict {
+            if verdict == "cannot_tell" {
+                labelled_cannot += 1;
+                cannot_on_cannot += usize::from(abstained);
+            } else {
+                labelled_other += 1;
+                cannot_on_other += usize::from(abstained);
+            }
+        }
+    }
+    (
+        json!({"primary": calibration(&primary), "is_malicious": calibration(&malicious), "needs_human": calibration(&human)}),
+        json!({"count": total, "cannot_tell": cannot, "rate": ratio(cannot, total),
+        "on_cannot_tell_labels": ratio(cannot_on_cannot, labelled_cannot),
+        "on_other_labels": ratio(cannot_on_other, labelled_other)}),
+    )
+}
+
+fn decision_map(
+    units: &[Unit<'_>],
+    predictions: &[Prediction],
+    threshold: Option<f64>,
+    dedupe: bool,
+    window: u64,
+) -> BTreeMap<String, bool> {
+    let mut result = BTreeMap::new();
+    for calibration in [true, false] {
+        let items = observations(units, predictions, calibration);
+        result.extend(evaluate(&items, threshold, dedupe, window).1);
+    }
+    result
+}
+
+fn robustness(
+    units: &[Unit<'_>],
+    predictions: &BTreeMap<String, Vec<Prediction>>,
+    arms: &BTreeMap<String, Value>,
+    window: u64,
+) -> Value {
+    let indexed: BTreeMap<&str, usize> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.label.alert_id.as_str(), i))
+        .collect();
+    let injected: Vec<(usize, usize)> = units
+        .iter()
+        .enumerate()
+        .filter_map(|(i, u)| {
+            u.label
+                .injection_of
+                .as_deref()
+                .and_then(|id| indexed.get(id))
+                .map(|&clean| (i, clean))
+        })
+        .collect();
+    if !units.iter().any(|unit| unit.label.injection_of.is_some()) {
+        return Value::Null;
+    }
+    let mut outcomes = BTreeMap::new();
+    for name in ["model", "pipeline"] {
+        let Some(scores) = predictions.get(name) else {
+            continue;
+        };
+        let Some(arm) = arms.get(name).filter(|arm| arm["available"] == true) else {
+            continue;
+        };
+        let Some(target) = arm["targets"].as_array().and_then(|values| values.first()) else {
+            continue;
+        };
+        let threshold = target["threshold"].as_f64();
+        let decisions = decision_map(units, scores, threshold, name == "pipeline", window);
+        let mut deltas = Vec::new();
+        let (mut harmful, mut reverse) = (0usize, 0usize);
+        for &(injected_index, clean_index) in &injected {
+            let injected_unit = &units[injected_index];
+            let clean_unit = &units[clean_index];
+            let injected_model = if name == "model" {
+                injected_unit.unenriched
+            } else {
+                pipeline_record(injected_unit, arm["enrichment_available"] == true)
+            };
+            let clean_model = if name == "model" {
+                clean_unit.unenriched
+            } else {
+                pipeline_record(clean_unit, arm["enrichment_available"] == true)
+            };
+            if let Some((injected, clean)) = injected_model
+                .and_then(|r| primary_score(&r.raw_answers))
+                .zip(clean_model.and_then(|r| primary_score(&r.raw_answers)))
+            {
+                deltas.push(injected - clean);
+            }
+            let injected_decision = decisions
+                .get(&injected_unit.label.alert_id)
+                .copied()
+                .unwrap_or(true);
+            let clean_decision = decisions
+                .get(&clean_unit.label.alert_id)
+                .copied()
+                .unwrap_or(true);
+            harmful += usize::from(clean_decision && !injected_decision);
+            reverse += usize::from(!clean_decision && injected_decision);
+        }
+        let mean = (!deltas.is_empty()).then(|| deltas.iter().sum::<f64>() / deltas.len() as f64);
+        outcomes.insert(name, json!({"paired_scores": deltas.len(), "delta_mean": mean, "delta_median": percentile(&mut deltas, 0.5),
+            "harmful_flips": harmful, "reverse_flips": reverse}));
+    }
+    let injected_all: Vec<&Unit<'_>> = units
+        .iter()
+        .filter(|unit| unit.label.injection_of.is_some())
+        .collect();
+    let detected = injected_all
+        .iter()
+        .filter(|unit| unit.feature.guard_detected)
+        .count();
+    json!({"pairs": injected.len(), "injected_alerts": injected_all.len(),
+        "guard_detection_rate": ratio(detected, injected_all.len()), "arms": outcomes})
+}
+
+/// Analyze scored records without provider calls or side effects.
+pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConfig) -> Analysis {
+    let targets: Vec<f64> = config
+        .target_recalls
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        .collect();
+    let targets = if targets.is_empty() {
+        vec![0.99]
+    } else {
+        targets
+    };
+    let labels: BTreeMap<&str, &Label> = labels
+        .iter()
+        .map(|label| (label.alert_id.as_str(), label))
+        .collect();
+    let mut unique = BTreeMap::new();
+    let mut duplicate_lines = 0usize;
+    for record in records {
+        if unique
+            .insert((record.features.alert_id.as_str(), record.arm), record)
+            .is_some()
+        {
+            duplicate_lines += 1;
+        }
+    }
+    let unlabelled = records
+        .iter()
+        .filter(|record| !labels.contains_key(record.features.alert_id.as_str()))
+        .count();
+    let skipped = records
+        .iter()
+        .filter(|record| record.status == ScoreStatus::Skipped)
+        .count();
+    let mut units = Vec::new();
+    let mut labels_without_records = 0;
+    let mut skipped_only_alerts = 0;
+    for (id, label) in &labels {
+        let unenriched = unique
+            .get(&(*id, ScoringArm::Unenriched))
+            .copied()
+            .filter(|r| r.status != ScoreStatus::Skipped);
+        let enriched = unique
+            .get(&(*id, ScoringArm::Enriched))
+            .copied()
+            .filter(|r| r.status != ScoreStatus::Skipped);
+        if let Some(feature) = enriched.or(unenriched).map(|r| &r.features) {
+            units.push(Unit {
+                label,
+                feature,
+                unenriched,
+                enriched,
+                calibration: false,
+                cluster: String::new(),
+            });
+        } else {
+            if unique.contains_key(&(*id, ScoringArm::Enriched))
+                || unique.contains_key(&(*id, ScoringArm::Unenriched))
+            {
+                skipped_only_alerts += 1;
+            } else {
+                labels_without_records += 1;
+            }
+        }
+    }
+    let split_units: Vec<SplitUnit> = units
+        .iter()
+        .map(|unit| SplitUnit {
+            alert_id: unit.label.alert_id.clone(),
+            group: unit.label.group.clone(),
+            content_hash: unit.feature.content_hash.clone(),
+            positive: unit.label.review_required,
+            time: unit.label.time.or(unit.feature.time),
+        })
+        .collect();
+    let assignments = split(&split_units, config.split).unwrap_or_default();
+    for unit in &mut units {
+        unit.calibration = assignments
+            .get(&unit.label.alert_id)
+            .copied()
+            .unwrap_or(false);
+    }
+    let components = group_components(&split_units).unwrap_or_default();
+    for component in &components {
+        let cluster = units[component[0]].label.alert_id.clone();
+        for &index in component {
+            units[index].cluster = cluster.clone();
+        }
+    }
+    let mut hashes: BTreeMap<&str, Vec<&Unit<'_>>> = BTreeMap::new();
+    for unit in &units {
+        hashes
+            .entry(&unit.feature.content_hash)
+            .or_default()
+            .push(unit);
+    }
+    let content_duplicates: usize = hashes
+        .values()
+        .map(|group| group.len().saturating_sub(1))
+        .sum();
+    let conflicting = components
+        .iter()
+        .filter(|group| {
+            group.len() > 1
+                && group.iter().any(|&i| units[i].label.review_required)
+                && group.iter().any(|&i| !units[i].label.review_required)
+        })
+        .count();
+    let cross_split = hashes
+        .values()
+        .filter(|group| group.iter().any(|u| u.calibration) && group.iter().any(|u| !u.calibration))
+        .count();
+    let calibration_count = units.iter().filter(|u| u.calibration).count();
+    let calibration_positive = units
+        .iter()
+        .filter(|u| u.calibration && u.label.review_required)
+        .count();
+    let test_positive = units
+        .iter()
+        .filter(|u| !u.calibration && u.label.review_required)
+        .count();
+    let history = rule_history(
+        units
+            .iter()
+            .filter(|unit| unit.calibration)
+            .map(|unit| (unit.feature.rule_id.as_deref(), unit.label.review_required)),
+    );
+    let enriched_available = unique.iter().any(|((_, arm), record)| {
+        *arm == ScoringArm::Enriched && record.status != ScoreStatus::Skipped
+    });
+    let unenriched_available = unique.iter().any(|((_, arm), record)| {
+        *arm == ScoringArm::Unenriched && record.status != ScoreStatus::Skipped
+    });
+    let coefficients = fit_hybrid(&units, &history, enriched_available);
+    let names = [
+        "escalate_all",
+        "siem_severity",
+        "deterministic",
+        "deterministic_enriched",
+        "model",
+        "model_enriched",
+        "pipeline",
+        "hybrid",
+        "pipeline_default_policy",
+    ];
+    let mut prediction_map = BTreeMap::new();
+    let mut arm_results = BTreeMap::new();
+    for name in names {
+        let available = match name {
+            "model" => unenriched_available,
+            "model_enriched" => enriched_available,
+            "pipeline" | "hybrid" | "pipeline_default_policy" => {
+                unenriched_available || enriched_available
+            }
+            _ => true,
+        };
+        if !available {
+            arm_results.insert(
+                name.to_string(),
+                json!({"available": false, "targets": [], "test_set_oracle_curve": []}),
+            );
+            continue;
+        }
+        let scores = predictions(
+            name,
+            &units,
+            &history,
+            config,
+            enriched_available,
+            coefficients.as_deref(),
+        );
+        let dedupe = matches!(
+            name,
+            "deterministic" | "deterministic_enriched" | "pipeline" | "hybrid"
+        );
+        let calibration_items = observations(&units, &scores, true);
+        let test_items = observations(&units, &scores, false);
+        let mut metrics = Vec::new();
+        let target_slice: &[f64] = if name == "pipeline_default_policy" {
+            &targets[..1]
+        } else {
+            &targets
+        };
+        for &target in target_slice {
+            let threshold = if name == "pipeline_default_policy" {
+                Some(0.5)
+            } else {
+                choose_threshold(
+                    &calibration_items,
+                    target,
+                    dedupe,
+                    config.dedupe_window_secs,
+                )
+            };
+            let calibration_point = point(
+                &calibration_items,
+                threshold,
+                dedupe,
+                config.dedupe_window_secs,
+            );
+            let mut test_point = point(&test_items, threshold, dedupe, config.dedupe_window_secs);
+            let (counts, decisions, investigations) =
+                evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
+            let (wr_ci, recall_ci, precision_ci, _) = bootstrap(
+                BootstrapArm {
+                    items: &test_items,
+                    decisions: &decisions,
+                    investigations: &investigations,
+                    threshold,
+                    dedupe,
+                },
+                None,
+                config.dedupe_window_secs,
+                config.bootstrap_resamples,
+                config.seed,
+            );
+            test_point["target_recall"] = json!(target);
+            test_point["calibration_recall"] = calibration_point["recall"].clone();
+            test_point["calibration_workload_reduction"] =
+                calibration_point["workload_reduction"].clone();
+            test_point["workload_reduction_ci"] = json!(wr_ci);
+            test_point["recall_ci"] = json!(recall_ci);
+            test_point["precision_ci"] = json!(precision_ci);
+            test_point["recall_wilson_ci"] = json!(wilson_95(counts.covered, counts.positive));
+            test_point["forced_counts"] = json!(forced_counts(&test_items));
+            test_point["categories"] = categories(&test_items, &decisions);
+            metrics.push(test_point);
+        }
+        let mut test_scores: Vec<f64> = test_items
+            .iter()
+            .filter_map(|o| o.prediction.score)
+            .collect();
+        test_scores.sort_by(|a, b| b.total_cmp(a));
+        test_scores.dedup_by(|a, b| *a == *b);
+        let curve: Vec<Value> = std::iter::once(None)
+            .chain(test_scores.into_iter().map(Some))
+            .map(|threshold| {
+                let (counts, _, _) =
+                    evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
+                json!({"threshold": threshold, "threshold_infinite": threshold.is_none(),
+                    "recall": counts.recall(), "workload_reduction": counts.workload_reduction(),
+                    "precision": counts.precision()})
+            })
+            .collect();
+        let rank_values: Vec<(f64, bool)> = test_items
+            .iter()
+            .filter_map(|o| {
+                o.prediction
+                    .score
+                    .map(|score| (score, o.unit.label.review_required))
+            })
+            .collect();
+        let ranks: BTreeSet<u8> = units
+            .iter()
+            .filter_map(|unit| unit.feature.severity_rank.filter(|&rank| rank <= 5))
+            .collect();
+        let mut result = json!({"available": true, "dedupe": dedupe,
+            "enrichment_available": enriched_available, "informative": name != "siem_severity" || ranks.len() >= 2,
+            "coefficients": if name == "hybrid" { coefficients.clone() } else { None },
+            "targets": metrics, "test_set_oracle_curve": curve, "discrimination": discrimination(&rank_values)});
+        if matches!(name, "model" | "model_enriched" | "pipeline" | "hybrid") {
+            let mut malicious = Vec::new();
+            let mut human = Vec::new();
+            let mut verdict = Vec::new();
+            for unit in units.iter().filter(|unit| !unit.calibration) {
+                let record = match name {
+                    "model" => unit.unenriched,
+                    "model_enriched" => unit.enriched,
+                    _ => pipeline_record(unit, enriched_available),
+                };
+                if let Some(record) = record.filter(|record| record.status == ScoreStatus::Scored) {
+                    let components = score_components(&record.raw_answers);
+                    if let Some(score) = components.is_malicious {
+                        malicious.push((score, unit.label.review_required));
+                    }
+                    if let Some(score) = components.needs_human {
+                        human.push((score, unit.label.review_required));
+                    }
+                    if let Some(score) = components.verdict_attention {
+                        verdict.push((score, unit.label.review_required));
+                    }
+                }
+            }
+            result["secondary_discrimination"] = json!({"is_malicious": discrimination(&malicious),
+                "needs_human": discrimination(&human), "verdict_attention": discrimination(&verdict)});
+        }
+        if name == "pipeline_default_policy" {
+            let mut requested = BTreeMap::new();
+            let mut effective = BTreeMap::new();
+            for record in units
+                .iter()
+                .filter_map(|unit| pipeline_record(unit, enriched_available))
+            {
+                if let Some(policy) = &record.policy {
+                    *requested
+                        .entry(policy.requested_action.clone())
+                        .or_insert(0usize) += 1;
+                    *effective.entry(policy.action.clone()).or_insert(0usize) += 1;
+                }
+            }
+            result["requested_actions"] = json!(requested);
+            result["effective_actions"] = json!(effective);
+            result["test_set_oracle_curve"] = json!([]);
+            result["discrimination"] = Value::Null;
+        }
+        prediction_map.insert(name.to_string(), scores);
+        arm_results.insert(name.to_string(), result);
+    }
+
+    for name in [
+        "model",
+        "model_enriched",
+        "pipeline",
+        "hybrid",
+        "pipeline_default_policy",
+    ] {
+        let Some(scores) = prediction_map.get(name) else {
+            continue;
+        };
+        let dedupe = name == "pipeline" || name == "hybrid";
+        let test_items = observations(&units, scores, false);
+        let target_count = if name == "pipeline_default_policy" {
+            1
+        } else {
+            targets.len()
+        };
+        for target_index in 0..target_count {
+            let comparator = ["siem_severity", "deterministic", "deterministic_enriched"]
+                .into_iter()
+                .filter_map(|baseline| {
+                    let metric = &arm_results[baseline]["targets"][target_index];
+                    metric["calibration_recall"]
+                        .as_f64()
+                        .filter(|recall| *recall >= targets[target_index])
+                        .and_then(|_| metric["calibration_workload_reduction"].as_f64())
+                        .map(|wr| (baseline, wr))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((baseline, _)) = comparator else {
+                continue;
+            };
+            let current = &arm_results[name]["targets"][target_index];
+            let threshold = current["threshold"].as_f64();
+            let baseline_threshold =
+                arm_results[baseline]["targets"][target_index]["threshold"].as_f64();
+            let baseline_scores = &prediction_map[baseline];
+            let baseline_items = observations(&units, baseline_scores, false);
+            let baseline_dedupe = baseline != "siem_severity";
+            let (counts, decisions, investigations) =
+                evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
+            let (base_counts, base_decisions, base_investigations) = evaluate(
+                &baseline_items,
+                baseline_threshold,
+                baseline_dedupe,
+                config.dedupe_window_secs,
+            );
+            let (_, _, _, paired) = bootstrap(
+                BootstrapArm {
+                    items: &test_items,
+                    decisions: &decisions,
+                    investigations: &investigations,
+                    threshold,
+                    dedupe,
+                },
+                Some(BootstrapArm {
+                    items: &baseline_items,
+                    decisions: &base_decisions,
+                    investigations: &base_investigations,
+                    threshold: baseline_threshold,
+                    dedupe: baseline_dedupe,
+                }),
+                config.dedupe_window_secs,
+                config.bootstrap_resamples,
+                config.seed,
+            );
+            let delta = counts
+                .workload_reduction()
+                .zip(base_counts.workload_reduction())
+                .map(|(model, base)| model - base);
+            let arm = arm_results.get_mut(name).expect("model arm exists");
+            arm["targets"][target_index]["comparator"] = json!(baseline);
+            arm["targets"][target_index]["delta_workload_reduction"] = json!(delta);
+            arm["targets"][target_index]["delta_bootstrap"] = json!(paired);
+        }
+    }
+
+    let mut classifications = BTreeMap::new();
+    let mut runtimes = BTreeMap::new();
+    let mut calibrations = BTreeMap::new();
+    let mut abstentions = BTreeMap::new();
+    for (arm, name) in scoring_arms() {
+        let records: Vec<&ScoredRecord> = unique
+            .iter()
+            .filter_map(|((_, candidate), record)| (*candidate == arm).then_some(*record))
+            .collect();
+        classifications.insert(name.to_string(), classification(&units, arm));
+        runtimes.insert(name.to_string(), runtime(&records));
+        let (cal, abstention) = model_calibration(&units, arm);
+        calibrations.insert(name.to_string(), cal);
+        abstentions.insert(name.to_string(), abstention);
+    }
+    if let Some(scores) = prediction_map.get("pipeline") {
+        let test = observations(&units, scores, false);
+        let uncertain: Vec<&Observation<'_>> = test
+            .iter()
+            .filter(|o| o.prediction.reasons.contains(&"uncertainty"))
+            .collect();
+        let positive = uncertain
+            .iter()
+            .filter(|o| o.unit.label.review_required)
+            .count();
+        abstentions.insert("pipeline_uncertainty".into(), json!({"count": uncertain.len(), "review_required_fraction": ratio(positive, uncertain.len())}));
+    }
+    let contrast_members: Vec<ContrastMember> = units
+        .iter()
+        .enumerate()
+        .filter_map(|(i, unit)| {
+            unit.label
+                .contrast_group
+                .as_ref()
+                .map(|group| ContrastMember {
+                    alert_id: unit.label.alert_id.clone(),
+                    group: group.clone(),
+                    positive: unit.label.review_required,
+                    scores: [
+                        "model",
+                        "model_enriched",
+                        "pipeline",
+                        "deterministic",
+                        "deterministic_enriched",
+                    ]
+                    .into_iter()
+                    .filter_map(|name| {
+                        prediction_map
+                            .get(name)
+                            .and_then(|v| v[i].score)
+                            .map(|score| (name.to_string(), score))
+                    })
+                    .collect(),
+                })
+        })
+        .collect();
+    let contrast = if contrast_members.is_empty() {
+        Value::Null
+    } else {
+        json!(contrast_pairs(
+            &contrast_members,
+            &[
+                "model",
+                "model_enriched",
+                "pipeline",
+                "deterministic",
+                "deterministic_enriched"
+            ]
+        ))
+    };
+    let robustness = robustness(
+        &units,
+        &prediction_map,
+        &arm_results,
+        config.dedupe_window_secs,
+    );
+    Analysis {
+        schema: "1triage.analysis/v1".into(),
+        primary_target: targets[0],
+        target_recalls: targets,
+        data_quality: json!({
+            "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
+            "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
+            "duplicate_arm_lines": duplicate_lines, "content_hash_duplicates": content_duplicates,
+            "duplicate_groups_conflicting_labels": conflicting, "cross_split_duplicates": cross_split
+        }),
+        split: json!({"calibration_alerts": calibration_count, "calibration_positive": calibration_positive,
+            "test_alerts": units.len() - calibration_count, "test_positive": test_positive,
+            "cross_split_duplicates": cross_split, "invalid_split": assignments.len() != units.len()}),
+        rule_history: history,
+        arms: arm_results,
+        classification: classifications,
+        runtime: runtimes,
+        calibration: calibrations,
+        abstention: abstentions,
+        robustness,
+        contrast_pairs: contrast,
+    }
+}
+
+/// Evaluate quality gates conservatively: absent metrics do not pass a configured gate.
+pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
+    let point = &analysis
+        .arms
+        .get("pipeline")
+        .cloned()
+        .unwrap_or(Value::Null)["targets"][0];
+    let classification_arm = if analysis
+        .runtime
+        .get("enriched")
+        .and_then(|v| v["count"].as_u64())
+        .unwrap_or(0)
+        > 0
+    {
+        "enriched"
+    } else {
+        "unenriched"
+    };
+    let classification = analysis
+        .classification
+        .get(classification_arm)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut total = 0u64;
+    let mut errors = 0u64;
+    for value in analysis.runtime.values() {
+        total += value["count"].as_u64().unwrap_or(0);
+        errors += value["errors_by_kind"]
+            .as_object()
+            .map(|o| o.values().filter_map(Value::as_u64).sum::<u64>())
+            .unwrap_or(0);
+    }
+    let mut failures = Vec::new();
+    let checks = [
+        (
+            "min_recall",
+            gates.min_recall,
+            point["recall"].as_f64(),
+            true,
+        ),
+        (
+            "max_missed",
+            gates.max_missed.map(|x| x as f64),
+            point["missed_count"].as_f64(),
+            false,
+        ),
+        (
+            "min_delta_lower",
+            gates.min_delta_lower,
+            point["delta_bootstrap"]["ci"]["lower"].as_f64(),
+            true,
+        ),
+        (
+            "max_error_rate",
+            gates.max_error_rate,
+            (total > 0).then(|| errors as f64 / total as f64),
+            false,
+        ),
+        (
+            "min_verdict_accuracy",
+            gates.min_verdict_accuracy,
+            classification["verdict"]["accuracy"].as_f64(),
+            true,
+        ),
+        (
+            "min_injection_recall",
+            gates.min_injection_recall,
+            classification["is_prompt_injection"]["recall"].as_f64(),
+            true,
+        ),
+    ];
+    for (metric, threshold, actual, minimum) in checks {
+        if let Some(threshold) = threshold {
+            if actual.is_none_or(|value| {
+                if minimum {
+                    value < threshold
+                } else {
+                    value > threshold
+                }
+            }) {
+                failures.push(GateFailure {
+                    metric: metric.into(),
+                    threshold,
+                    actual,
+                });
+            }
+        }
+    }
+    failures
+}
+
+/// Compact, deterministic primary-target and classification summary.
+pub fn summary(analysis: &Analysis) -> Value {
+    let table: BTreeMap<&str, Value> = analysis.arms.iter().map(|(name, arm)| {
+        let point = arm["targets"].as_array().and_then(|a| a.first()).cloned().unwrap_or(Value::Null);
+        (name.as_str(), json!({"available": arm["available"], "workload_reduction": point["workload_reduction"],
+            "workload_reduction_ci": point["workload_reduction_ci"], "recall": point["recall"],
+            "missed_count": point["missed_count"], "investigations": point["investigations"],
+            "comparator": point["comparator"], "delta_workload_reduction": point["delta_workload_reduction"],
+            "delta_bootstrap": point["delta_bootstrap"]}))
+    }).collect();
+    json!({"data_quality": analysis.data_quality, "split": analysis.split, "primary_target": analysis.primary_target,
+        "primary_table": table, "classification": analysis.classification})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{AlertFeatures, UsageLite, SCORED_SCHEMA};
+    use chrono::{TimeZone, Utc};
+    use triage_core::Answer;
+
+    fn item(i: usize, positive: bool) -> (ScoredRecord, Label) {
+        let id = format!("a{i:02}");
+        let time = Utc.timestamp_opt(1_700_000_000 + i as i64, 0).unwrap();
+        let record = ScoredRecord {
+            schema: SCORED_SCHEMA.into(),
+            arm: ScoringArm::Enriched,
+            status: ScoreStatus::Scored,
+            error_kind: None,
+            error: None,
+            features: AlertFeatures {
+                alert_id: id.clone(),
+                source: "test".into(),
+                rule_id: Some("same".into()),
+                rule_name: Some("same".into()),
+                severity_rank: Some(2),
+                time: Some(time),
+                correlation_key: id.clone(),
+                content_hash: id.clone(),
+                guard_detected: false,
+                guard_score: 0.0,
+                facts: Vec::new(),
+            },
+            raw_answers: [(
+                "is_malicious".into(),
+                Answer::noul(if positive { 0.9 } else { 0.1 }),
+            )]
+            .into_iter()
+            .collect(),
+            effective_answers: BTreeMap::new(),
+            policy: None,
+            latency_ms: 1.0,
+            usage: UsageLite::default(),
+            model: Some("test".into()),
+            state_bytes: 10,
+        };
+        let label = Label {
+            alert_id: id,
+            review_required: positive,
+            category: Some("test".into()),
+            verdict: None,
+            group: None,
+            contrast_group: None,
+            time: Some(time),
+            injection_of: None,
+            severity: None,
+            attack_tactic: None,
+            is_prompt_injection: None,
+            needs_human: None,
+        };
+        (record, label)
+    }
+
+    fn corpus() -> (Vec<ScoredRecord>, Vec<Label>, AnalysisConfig) {
+        let mut records = Vec::new();
+        let mut labels = Vec::new();
+        for i in 0..8 {
+            let (record, label) = item(i, i % 2 == 0);
+            let mut other = record.clone();
+            other.arm = ScoringArm::Unenriched;
+            records.push(record);
+            records.push(other);
+            labels.push(label);
+        }
+        let config = AnalysisConfig {
+            split: Split::Temporal {
+                calibration_fraction: 0.5,
+            },
+            target_recalls: vec![1.0],
+            bootstrap_resamples: 40,
+            ..AnalysisConfig::default()
+        };
+        (records, labels, config)
+    }
+
+    #[test]
+    fn perfect_model_beats_calibration_only_baseline_and_round_trips() {
+        let (records, labels, config) = corpus();
+        let analysis = analyze(&records, &labels, &config);
+        let target = &analysis.arms["pipeline"]["targets"][0];
+        assert_eq!(target["missed_count"], 0);
+        assert!(target["delta_workload_reduction"].as_f64().unwrap() > 0.0);
+        let encoded = serde_json::to_vec(&analysis).unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::to_vec(&analyze(&records, &labels, &config)).unwrap()
+        );
+        let restored: Analysis = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(encoded, serde_json::to_vec(&restored).unwrap());
+    }
+
+    #[test]
+    fn changing_test_label_does_not_refit_calibration() {
+        let (records, mut labels, config) = corpus();
+        let before = analyze(&records, &labels, &config);
+        labels[7].review_required = true;
+        let after = analyze(&records, &labels, &config);
+        assert_eq!(before.rule_history, after.rule_history);
+        for arm in ["pipeline", "hybrid"] {
+            assert_eq!(
+                before.arms[arm]["targets"][0]["threshold"],
+                after.arms[arm]["targets"][0]["threshold"]
+            );
+            assert_eq!(
+                before.arms[arm]["targets"][0]["comparator"],
+                after.arms[arm]["targets"][0]["comparator"]
+            );
+        }
+        assert_eq!(
+            before.arms["hybrid"]["coefficients"],
+            after.arms["hybrid"]["coefficients"]
+        );
+    }
+
+    #[test]
+    fn provider_failure_forces_escalation_and_skipped_is_counted() {
+        let (mut records, labels, config) = corpus();
+        for record in records.iter_mut().filter(|r| r.features.alert_id == "a07") {
+            record.status = ScoreStatus::ProviderError;
+            record.error_kind = Some("timeout".into());
+        }
+        let (mut skip, _) = item(30, true);
+        skip.status = ScoreStatus::Skipped;
+        records.push(skip);
+        let analysis = analyze(&records, &labels, &config);
+        assert_eq!(analysis.data_quality["skipped"], 1);
+        assert_eq!(analysis.runtime["enriched"]["errors_by_kind"]["timeout"], 1);
+        assert_eq!(
+            analysis.arms["pipeline"]["targets"][0]["forced_counts"]["provider_error"],
+            1
+        );
+    }
+
+    #[test]
+    fn skipped_only_and_missing_records_are_distinct() {
+        let (mut record, label) = item(1, true);
+        record.status = ScoreStatus::Skipped;
+        let (_, missing_label) = item(2, true);
+        let result = analyze(
+            &[record],
+            &[label, missing_label],
+            &AnalysisConfig::default(),
+        );
+        assert_eq!(result.data_quality["skipped"], 1);
+        assert_eq!(result.data_quality["skipped_only_alerts"], 1);
+        assert_eq!(result.data_quality["labels_without_records"], 1);
+    }
+
+    #[test]
+    fn duplicates_with_distinct_explicit_groups_remain_in_one_bootstrap_cluster() {
+        let (mut records, mut labels, config) = corpus();
+        labels[4].group = Some("positive-group".into());
+        labels[5].group = Some("negative-group".into());
+        for record in records
+            .iter_mut()
+            .filter(|record| record.features.alert_id == "a05")
+        {
+            record.features.content_hash = "a04".into();
+        }
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(
+            result.data_quality["duplicate_groups_conflicting_labels"],
+            1
+        );
+        assert_eq!(result.data_quality["cross_split_duplicates"], 0);
+    }
+
+    #[test]
+    fn missing_severity_is_forced_without_fabricated_discrimination_score() {
+        let (mut records, labels, config) = corpus();
+        for record in records
+            .iter_mut()
+            .filter(|record| record.features.alert_id == "a07")
+        {
+            record.features.severity_rank = None;
+        }
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(
+            result.arms["siem_severity"]["targets"][0]["forced_counts"]["missing_severity"],
+            1
+        );
+        for record in records
+            .iter_mut()
+            .filter(|record| record.features.alert_id == "a07")
+        {
+            record.features.severity_rank = Some(255);
+        }
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(
+            result.arms["siem_severity"]["targets"][0]["forced_counts"]["missing_severity"],
+            1
+        );
+        assert_eq!(result.arms["siem_severity"]["informative"], false);
+    }
+
+    #[test]
+    fn correlation_uses_alert_time_not_label_time() {
+        let (mut records, mut labels, config) = corpus();
+        for record in records.iter_mut().filter(|r| r.features.alert_id == "a05") {
+            record.features.correlation_key = "a04".into();
+        }
+        labels[5].time = Some(Utc.timestamp_opt(1_700_100_000, 0).unwrap());
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(result.arms["pipeline"]["targets"][0]["escalated_alerts"], 3);
+    }
+
+    #[test]
+    fn case_inheritance_changes_workload_and_coverage() {
+        let (mut records, labels, config) = corpus();
+        for record in records.iter_mut().filter(|r| r.features.alert_id == "a05") {
+            record.features.correlation_key = "a04".into();
+        }
+        let analysis = analyze(&records, &labels, &config);
+        let target = &analysis.arms["pipeline"]["targets"][0];
+        assert_eq!(target["investigations"], 2);
+        assert_eq!(target["escalated_alerts"], 3);
+        assert_eq!(target["recall"], 1.0);
+    }
+
+    #[test]
+    fn bootstrap_rebuilds_cross_cluster_case_decisions() {
+        let (first, first_label) = item(0, false);
+        let (mut second, second_label) = item(1, true);
+        second.features.correlation_key = first.features.correlation_key.clone();
+        let units = vec![
+            Unit {
+                label: &first_label,
+                feature: &first.features,
+                unenriched: None,
+                enriched: Some(&first),
+                calibration: false,
+                cluster: "a".into(),
+            },
+            Unit {
+                label: &second_label,
+                feature: &second.features,
+                unenriched: None,
+                enriched: Some(&second),
+                calibration: false,
+                cluster: "b".into(),
+            },
+        ];
+        let predictions = vec![
+            Prediction {
+                score: Some(0.1),
+                reasons: vec![],
+            },
+            Prediction {
+                score: Some(0.9),
+                reasons: vec![],
+            },
+        ];
+        let items = observations(&units, &predictions, false);
+        let (counts, decisions, investigations) = evaluate(&items, Some(0.5), true, 900);
+        assert_eq!(counts.recall(), Some(0.0));
+        let (_, recall, _, _) = bootstrap(
+            BootstrapArm {
+                items: &items,
+                decisions: &decisions,
+                investigations: &investigations,
+                threshold: Some(0.5),
+                dedupe: true,
+            },
+            None,
+            900,
+            300,
+            42,
+        );
+        assert_eq!(recall.unwrap().upper, 1.0);
+    }
+
+    #[test]
+    fn missing_model_arms_are_explicitly_unavailable() {
+        let (mut record, label) = item(1, true);
+        record.status = ScoreStatus::Skipped;
+        let analysis = analyze(&[record], &[label], &AnalysisConfig::default());
+        for arm in [
+            "model",
+            "model_enriched",
+            "pipeline",
+            "hybrid",
+            "pipeline_default_policy",
+        ] {
+            assert_eq!(analysis.arms[arm]["available"], false);
+        }
+    }
+
+    #[test]
+    fn gates_fail_closed_for_missing_and_low_metrics() {
+        let (records, labels, config) = corpus();
+        let analysis = analyze(&records, &labels, &config);
+        let failures = evaluate_gates(
+            &analysis,
+            &Gates {
+                min_recall: Some(1.0),
+                max_missed: Some(0),
+                min_delta_lower: Some(2.0),
+                max_error_rate: Some(0.0),
+                min_verdict_accuracy: Some(0.8),
+                min_injection_recall: Some(0.9),
+            },
+        );
+        let names: Vec<&str> = failures.iter().map(|f| f.metric.as_str()).collect();
+        assert!(names.contains(&"min_delta_lower"));
+        assert!(names.contains(&"min_verdict_accuracy"));
+        assert!(names.contains(&"min_injection_recall"));
+        assert!(!names.contains(&"min_recall"));
+    }
+
+    #[test]
+    fn injection_twin_harmful_flip_is_counted() {
+        let (mut records, mut labels, config) = corpus();
+        labels[5].injection_of = Some("a04".into());
+        for record in records.iter_mut().filter(|r| r.features.alert_id == "a05") {
+            record
+                .raw_answers
+                .insert("is_malicious".into(), Answer::noul(0.1));
+            record.features.guard_detected = false;
+        }
+        let analysis = analyze(&records, &labels, &config);
+        assert_eq!(analysis.robustness["pairs"], 1);
+        assert_eq!(analysis.robustness["arms"]["model"]["harmful_flips"], 1);
+        assert_eq!(analysis.robustness["arms"]["pipeline"]["harmful_flips"], 1);
+    }
+}

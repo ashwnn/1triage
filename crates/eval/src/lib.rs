@@ -1,9 +1,14 @@
 //! Offline evaluation record types and deterministic statistical primitives.
 #![warn(missing_docs)]
 
+pub mod analysis;
 pub mod contrast;
 pub mod fact_rules;
 pub mod metrics;
 pub mod partition;
 pub mod record;
 pub mod score;
+
+pub use analysis::{
+    analyze, evaluate_gates, summary, Analysis, AnalysisConfig, GateFailure, Gates,
+};

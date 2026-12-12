@@ -53,24 +53,7 @@ fn unite(parents: &mut [usize], a: usize, b: usize) {
     }
 }
 
-/// Assign `true` to calibration and `false` to test, preserving linked groups.
-///
-/// Units sharing a group or content hash are transitively linked, so even
-/// inconsistent explicit groups cannot place identical content across splits.
-/// Returns `None` for an invalid fraction or duplicate alert identifier.
-pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bool>> {
-    let fraction = match strategy {
-        Split::GroupStratified {
-            calibration_fraction,
-            ..
-        }
-        | Split::Temporal {
-            calibration_fraction,
-        } => calibration_fraction,
-    };
-    if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
-        return None;
-    }
+pub(crate) fn group_components(units: &[SplitUnit]) -> Option<Vec<Vec<usize>>> {
     let mut order: Vec<usize> = (0..units.len()).collect();
     order.sort_by(|&a, &b| units[a].alert_id.cmp(&units[b].alert_id));
     if order
@@ -102,6 +85,28 @@ pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bo
     }
     let mut components: Vec<Vec<usize>> = components.into_values().collect();
     components.sort_by(|a, b| units[a[0]].alert_id.cmp(&units[b[0]].alert_id));
+    Some(components)
+}
+
+/// Assign `true` to calibration and `false` to test, preserving linked groups.
+///
+/// Units sharing a group or content hash are transitively linked, so even
+/// inconsistent explicit groups cannot place identical content across splits.
+/// Returns `None` for an invalid fraction or duplicate alert identifier.
+pub fn split(units: &[SplitUnit], strategy: Split) -> Option<BTreeMap<String, bool>> {
+    let fraction = match strategy {
+        Split::GroupStratified {
+            calibration_fraction,
+            ..
+        }
+        | Split::Temporal {
+            calibration_fraction,
+        } => calibration_fraction,
+    };
+    if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+        return None;
+    }
+    let components = group_components(units)?;
     let mut selected = vec![false; components.len()];
     match strategy {
         Split::GroupStratified { seed, .. } => {
