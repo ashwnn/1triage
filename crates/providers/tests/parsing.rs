@@ -330,7 +330,9 @@ async fn transport_error_when_server_unreachable() {
     let mut config = OpenRouterConfig::new("typesafe/jev-1.13");
     config.base_url = format!("http://{addr}");
     config.api_key = Some("key".into());
-    config.timeout = std::time::Duration::from_millis(800);
+    // Windows retries SYNs to a closed loopback port for ~2s before reporting
+    // the refusal, so the timeout must comfortably exceed that.
+    config.timeout = std::time::Duration::from_secs(10);
     let provider = OpenRouterProvider::new(config).unwrap();
     let error = provider.decide(&fixture_request()).await.unwrap_err();
     assert!(

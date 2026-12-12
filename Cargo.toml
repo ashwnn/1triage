@@ -25,7 +25,7 @@ triage-sinks = { path = "crates/sinks" }
 triage-server = { path = "crates/server" }
 
 anyhow = "=1.0.86"
-async-trait = "=0.1.80"
+async-trait = "=0.1.92"
 axum = "=0.7.5"
 base64 = "=0.22.1"
 chrono = { version = "=0.4.38", features = ["serde"] }
