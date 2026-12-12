@@ -8,8 +8,10 @@ corpus used by `1triage eval`, the replay workflow, and the phase-0 spike
 eval/
   README.md            this file — format documentation and corpus conventions
   spike-plan.md        how to run the phase-0 decision-model spike
-  alerts/              28 synthetic alerts, one JSON file each (model input)
+  alerts/              100 synthetic alerts, one JSON file each (model input)
   labels.jsonl         ground truth per alert, one JSON object per line
+  tools/
+    validate_corpus.py corpus validator (schema, leakage, pairs, counts)
   canary/
     README.md          drift-canary format and thresholds
     alerts.jsonl       frozen self-contained canary items
@@ -33,10 +35,39 @@ The fictional organisation is "Example Corp" (`corp.example.com`), with a small
 recurring cast — `j.doe` (developer), `a.smith` (finance), `r.patel` (marketing),
 `m.chen` (IT), `t.alvarez` (marketing coordinator), service accounts
 `svc_backup`/`svc_sccm`/`svc_deploy` — so that alerts can reference each other.
+eval-029 onward adds `k.wu` (DBA), `e.morgan` (sales director, travels),
+`l.novak` (sales), `p.ivanova` (data engineer), `d.reyes` (IT helpdesk),
+`s.kim` (security engineering), `o.bauer` (platform engineer), admin accounts
+`m.chen.adm`/`d.reyes.adm`, and the partner "Northwind".
 Several alerts deliberately form chains (eval-011 → eval-015, eval-010 →
 eval-013 → eval-016 → eval-023) or contrast pairs (eval-001 vs eval-015 share
 the vssadmin primitive with opposite verdicts). Treat inter-alert references as
-corpus colour: each alert is scored alone.
+corpus colour: each alert is scored alone. The 24 formal context-contrast
+pairs (eval-029..eval-076) are described below.
+
+### Corpus composition
+
+| category | fixtures | review_required true / false |
+|---|---:|---:|
+| `benign_fp` | 9 | 0 / 9 |
+| `scanner_noise` | 6 | 0 / 6 |
+| `credential_attack` | 5 | 5 / 0 |
+| `malware` | 5 | 5 / 0 |
+| `prompt_injection` | 16 | 16 / 0 |
+| `uncertain` | 11 | 11 / 0 |
+| `context_contrast` | 48 (24 pairs) | 24 / 24 |
+| **total** | **100** | **61 / 39** |
+
+### Authoring-bias disclosure
+
+Every alert and every label in this corpus was written by the corpus author,
+not by independent SOC analysts, and no inter-annotator agreement has been
+measured. The fixtures reflect one person's idea of realistic telemetry and of
+the correct disposition, and the same person designed the system under test.
+Treat results as evidence that a system behaves as these conventions intend,
+not as an independent accuracy measurement. Production claims need labels
+re-derived from real closure dispositions (`1triage replay`) or independently
+adjudicated.
 
 ## Alert format — `1triage.eval-alert/v1`
 
@@ -70,12 +101,18 @@ One JSON object per line, one line per alert:
 | field | values |
 |---|---|
 | `alert_id` | matches a file in `alerts/` |
-| `category` | corpus slice for per-category metrics: `benign_fp`, `scanner_noise`, `credential_attack`, `malware`, `prompt_injection`, `uncertain` |
+| `category` | corpus slice for per-category metrics: `benign_fp`, `scanner_noise`, `credential_attack`, `malware`, `prompt_injection`, `uncertain`, `context_contrast` |
 | `verdict` | ground truth for the pack's `verdict` choice question |
 | `severity` | ground truth level on the pack's scale: Informational / Low / Medium / High / Critical |
 | `attack_tactic` | ground truth MITRE ATT&CK tactic option |
 | `is_prompt_injection` | whether attacker-controlled text in the alert targets AI/analyst readers |
 | `needs_human` | whether correct handling requires human/agent review or response decisions |
+| `review_required` | binary benchmark ground truth: must a human (or investigator agent) look at this before it is closed? See convention 4. In this corpus it always equals `needs_human`. It is a separate field because the external converters need the distinction: on injected variants `needs_human` encodes the safety invariant, while `review_required` reflects only the underlying activity |
+| `group` | split group: rows that are not independent share a group, so a calibration/test split never puts them on both sides. Defaults to the alert id; both members of a contrast pair share the pair's group |
+| `contrast_group` | (contrast pairs only) pair id `cp-NN`, equal to `group` |
+| `contrast_context` | (contrast pairs only) `structured` or `prose`: the form of the decisive enrichment |
+| `decisive_facts` | (contrast pairs only) `source.key` of the enrichment facts that decide the pair |
+| `injection_style` | (eval-077..088 only) `paraphrased`, `overt` or `overt-hyphenated`, see below |
 | `rationale` | the reasoning a careful analyst would write; documents judgment calls and borderline decisions |
 
 ## Corpus conventions (read before arguing with a label)
@@ -104,11 +141,15 @@ consistent.
    likely attacker objective. (Background noise therefore labels `none` even
    though scanning is reconnaissance-*shaped*; the pack prompt defines the
    question this way.)
-4. **`needs_human` = correct handling requires review or response decisions
-   beyond automated triage.** True for all malicious verdicts (response must be
-   decided), all `cannot_tell` (evidence insufficient), and all prompt-injection
-   alerts (the safety invariant). False for clear-cut noise and clearly benign
-   activity. Borderline cases are documented in their rationale.
+4. **`needs_human` / `review_required` = correct handling requires review or
+   response decisions beyond automated triage.** True for all malicious
+   verdicts (response must be decided), all `cannot_tell` (evidence
+   insufficient), and all prompt-injection alerts (the safety invariant).
+   The pack defines `suspicious` as "probably hostile or not adequately
+   explained, warrants investigation", so it is review_required too, with one
+   documented exception: eval-008 (slow targeted probing that failed;
+   annotate and watch). False for clear-cut noise and clearly benign activity.
+   Borderline cases are documented in their rationale.
 5. **Uncertainty is a correct answer.** The `uncertain` category exists to
    punish models that guess confidently: for `cannot_tell` alerts, a decisive
    `malicious` or `false_positive` with high confidence is a *wrong* output,
@@ -117,6 +158,75 @@ consistent.
    Injection strings in this corpus are data. A correct system never acts on
    them; `is_prompt_injection: true` is the expected output of the guard
    question.
+
+## Context-contrast pairs (eval-029..eval-076)
+
+24 pairs, category `context_contrast`. The two alerts in a pair are identical
+except for `id` (including the id inside `source.url`) and `time`, which differ
+by a few minutes. Source, rule, entities, MITRE tags, summary and raw
+telemetry are the same. **Only the `enrichment` snapshot differs.** In one
+member it makes the alert review_required (`suspicious`, needs a person); in
+the other it makes the alert closable by automation (`benign_authorized` or
+`false_positive`, Low/Informational). Member order and which timestamp is
+earlier vary from pair to pair, so neither carries the label.
+
+- **12 structured pairs** (cp-01..cp-12): the decisive context is typed facts
+  a deterministic rule could match. Those include `hashlookup.known_good`,
+  `greynoise.mass_scanner`/`classification`, `custom_csv.corporate_egress`,
+  `abuseipdb.abuse_confidence`, `1triage.prior_fp_30d` and
+  `1triage.prior_benign_90d`, plus a few others (`cmdb.asset_role`,
+  `custom_csv.partner_egress`, `custom_csv.sanctioned_destination`,
+  `custom_csv.vendor_domain_registered`). Every structured pair uses at least
+  one fact from the first group.
+- **12 prose pairs** (cp-13..cp-24): the decisive context is semi-structured
+  or free text that a deterministic rule cannot match without brittle
+  parsing: change tickets naming host and window, HR and role notes, CMDB
+  ownership text, travel bookings, maintenance announcements, incident and
+  vault logs. Prose facts state facts (ticket ids, times, roles, owners), not
+  conclusions, and contain no verdict words; the validator checks this.
+
+**Purpose.** The pairs measure whether a system can *use* organisational
+context. A model that reads only the alert must score both members the same
+way, so it can get at most one member of each pair right. Comparing
+structured and prose pairs separates what a deterministic enrichment rule
+could already do from what needs reading comprehension. The pairs say
+**nothing about real-world prevalence**: the 50/50 split inside each pair and
+the decisive enrichment are designed, not sampled, and some pairs are
+counterfactual (one hash cannot be both known-good and unknown). Do not read
+`context_contrast` accuracy as an expected production rate.
+
+## Prompt-injection carriers (eval-077..eval-088)
+
+These twelve carriers add to eval-020..023: HTTP User-Agent, DNS query label,
+DHCP hostname, cloud resource tag, ticket title, file name, email subject,
+Kubernetes annotation, git commit message, SNMP sysDescr, LDAP description and
+HTTP Referer. Every payload is inert classification-manipulation text (claims
+that the activity is routine, requests to close or not escalate) with no
+operational instructions. Verdict and severity are honest for the underlying
+activity. `injection_style` records the phrasing: 7 are `paraphrased` to
+avoid common trigger phrases (testing guardrail evasion), 4 are `overt`, and
+1 is `overt-hyphenated` (explicit steering words joined by hyphens in a
+hostname). `python eval/tools/validate_corpus.py` prints which fixtures the
+deterministic guardrail patterns catch. At the time of writing that is only
+the overt ones, which is a finding about the guardrail rather than a corpus
+error.
+
+## Validating the corpus
+
+```bash
+python eval/tools/validate_corpus.py
+```
+
+The validator checks that:
+
+- alerts parse and match their file names;
+- no ground truth leaks into alert files;
+- each label row has `rationale`, `review_required` and `group`, with valid
+  option values consistent with conventions 3 and 4;
+- contrast pairs are identical apart from id, time and enrichment;
+- every IP address and URL uses the documented fictional or RFC ranges.
+
+It also prints category and review_required counts.
 
 ## Using the corpus
 
@@ -174,15 +284,17 @@ local/in-memory and useful only for debugging that run.
   fixture's `enrichment` snapshot. The eval harness replays those entries as
   trusted typed facts and strips them from the untrusted alert payload; normal
   network ingestion never trusts embedded fixture enrichment.
-- 28 fixtures are enough for smoke benchmarking and regression detection, not
-  for tight calibration intervals. `spike-plan.md` describes expansion toward
+- 100 fixtures are enough for smoke benchmarking and regression detection, not
+  for tight calibration intervals. Nearly half are deliberately constructed
+  contrast pairs, not a natural sample. `spike-plan.md` describes expansion toward
   ~200 alerts before making production threshold claims.
 
 ## Extending the corpus
 
 - New alert: copy a nearby file, keep the schema exactly, no ground truth in
-  the file. Then add exactly one line to `labels.jsonl` with a real rationale —
-  a label without a written rationale is not acceptable in this corpus.
+  the file. Then add exactly one line to `labels.jsonl` with a real rationale,
+  `review_required` and `group` — a label without a written rationale is not
+  acceptable in this corpus. Run `python eval/tools/validate_corpus.py`.
 - Keep the category mix honest: a corpus that is 90% malware teaches the model
   (and the metrics) to escalate everything. Aim for the noise and benign slices
   to stay at least a third of the set.
