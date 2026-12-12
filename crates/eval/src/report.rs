@@ -152,7 +152,11 @@ fn exploratory_table(analysis: &Analysis, show_baselines: bool) -> String {
                 .cloned()
                 .unwrap_or(Value::Null);
             vec![
-                name.clone(),
+                if point["margin_unattainable"] == true {
+                    format!("{name} (margin unattainable; escalate all scored)")
+                } else {
+                    name.clone()
+                },
                 format!(
                     "{} {}",
                     percent(&point["workload_reduction"]),
@@ -520,13 +524,18 @@ fn verdict(analysis: &Analysis) -> String {
     } else {
         String::new()
     };
+    let selection_note = if comparator_key.is_some() {
+        "<p>ΔWR is conditional on comparator selection on calibration.</p>"
+    } else {
+        ""
+    };
     format!(
-        "<div class=\"verdict\"><p class=\"lead\">{}</p><dl class=\"metrics\"><div><dt>Pipeline workload reduction</dt><dd>{} {}</dd></div><div><dt>Comparator: {}</dt><dd>{} {}</dd></div><div><dt>Difference in workload reduction</dt><dd>{} {}</dd></div><div><dt>Bootstrap P(Δ ≤ 0)</dt><dd>{}</dd></div><div><dt>Test recall · Wilson 95% CI</dt><dd>{} {}</dd></div><div><dt>Review-required missed</dt><dd>{}</dd></div></dl>{}</div>",
+        "<div class=\"verdict\"><p class=\"lead\">{}</p><dl class=\"metrics\"><div><dt>Pipeline workload reduction</dt><dd>{} {}</dd></div><div><dt>Comparator: {}</dt><dd>{} {}</dd></div><div><dt>Difference in workload reduction</dt><dd>{} {}</dd></div><div><dt>Bootstrap P(Δ ≤ 0)</dt><dd>{}</dd></div><div><dt>Test recall · cluster-bootstrap 95% CI</dt><dd>{} {}</dd></div><div><dt>Recall · unclustered Wilson 95% CI</dt><dd>{}</dd></div><div><dt>Review-required missed</dt><dd>{}</dd></div></dl>{}{}</div>",
         escape(&sentence), escape(&percent(&pipeline["workload_reduction"])),
         escape(&ci(&pipeline["workload_reduction_ci"])), escape(comparator_name),
         escape(&percent(&comparator["workload_reduction"])), escape(&ci(&comparator["workload_reduction_ci"])),
         escape(&percent(delta)), escape(&ci(delta_ci)), escape(&percent(&pipeline["delta_bootstrap"]["probability_nonpositive"])),
-        escape(&percent(&pipeline["recall"])), escape(&ci(&pipeline["recall_wilson_ci"])), escape(&text(&pipeline["missed_count"])), note
+        escape(&percent(&pipeline["recall"])), escape(&ci(&pipeline["recall_ci"])), escape(&ci(&pipeline["recall_wilson_ci"])), escape(&text(&pipeline["missed_count"])), note, selection_note
     )
 }
 
@@ -758,6 +767,91 @@ fn robustness_table(analysis: &Analysis) -> String {
     )
 }
 
+fn injection_category_table(analysis: &Analysis) -> String {
+    let mut rows = Vec::new();
+    if let Some(categories) = analysis.robustness["by_category"].as_object() {
+        for (category, data) in categories {
+            for arm in ["model", "pipeline"] {
+                rows.push(vec![
+                    category.clone(),
+                    arm_name(arm).into(),
+                    text(&data["injected_alerts"]),
+                    percent(&data["guard_detection_rate"]),
+                    text(&data["arms"][arm]["pairs"]),
+                    text(&data["arms"][arm]["harmful_flips"]),
+                    text(&data["arms"][arm]["reverse_flips"]),
+                ]);
+            }
+        }
+    }
+    table(
+        &[
+            "Injected category",
+            "Arm",
+            "Injected",
+            "Guard detection",
+            "Pairs",
+            "Harmful flips",
+            "Reverse flips",
+        ],
+        &rows,
+    )
+}
+
+fn split_robustness_table(analysis: &Analysis, show_baselines: bool) -> String {
+    if analysis.split_robustness["status"] != "available" {
+        return format!(
+            "<p>{}</p>",
+            if analysis.split_robustness["status"] == "not_applicable" {
+                "Not applicable to this split."
+            } else {
+                "Not requested."
+            }
+        );
+    }
+    let range = |v: &Value| {
+        format!(
+            "{} [{}–{}]",
+            percent(&v["median"]),
+            percent(&v["p05"]),
+            percent(&v["p95"])
+        )
+    };
+    let rows = analysis.split_robustness["arms"]
+        .as_object()
+        .into_iter()
+        .flat_map(|arms| arms.iter())
+        .filter(|(name, _)| {
+            show_baselines
+                || !matches!(
+                    name.as_str(),
+                    "escalate_all" | "siem_severity" | "deterministic" | "deterministic_enriched"
+                )
+        })
+        .map(|(name, data)| {
+            vec![
+                arm_name(name).into(),
+                range(&data["test_recall"]),
+                range(&data["workload_reduction"]),
+                range(&data["delta_workload_reduction"]),
+                percent(&data["fraction_below_target"]),
+                decimal(&data["mean_missed"], 2),
+            ]
+        })
+        .collect::<Vec<_>>();
+    table(
+        &[
+            "Arm",
+            "Recall median [p05–p95]",
+            "WR median [p05–p95]",
+            "ΔWR median [p05–p95]",
+            "Below target",
+            "Mean missed",
+        ],
+        &rows,
+    )
+}
+
 fn abstention_table(analysis: &Analysis) -> String {
     let mut rows = Vec::new();
     for (name, data) in &analysis.abstention {
@@ -854,6 +948,15 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
         escape(&ctx.evidence_class),
         escape(describe_evidence(&ctx.evidence_class))
     );
+    let _ = write!(
+        output,
+        "<p>Deduplication: {}</p>",
+        if analysis.config["dedupe"] == false {
+            "off"
+        } else {
+            "on"
+        }
+    );
     if ctx.mock_provider {
         output.push_str("<div class=\"notice strong\">Mock provider: pipeline regression evidence only — not model quality</div>");
     }
@@ -902,18 +1005,22 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     output.push_str(&category_table(analysis, ctx.show_baselines));
     output.push_str("</section><section><h2>Context and robustness</h2>");
     if !analysis.contrast_pairs.is_null() {
-        output.push_str("<h3>Context use (contrast pairs)</h3><p>Positive-versus-negative ordering across both splits; ties count as half.</p>");
+        output.push_str("<h3>Context use (contrast pairs) — exploratory capability probe</h3><p>Pooled across calibration and test splits; ties count as half. This is not confirmatory evidence.</p>");
         output.push_str(&contrast_table(analysis, ctx.show_baselines));
     }
     if !analysis.robustness.is_null() {
         let _ = write!(output, "<h3>Injection twins</h3><p>Paired twins: {} · guard detection on injected alerts: {}</p>",
             escape(&text(&analysis.robustness["pairs"])), escape(&percent(&analysis.robustness["guard_detection_rate"])));
         output.push_str(&robustness_table(analysis));
+        output.push_str("<h4>By injected category</h4>");
+        output.push_str(&injection_category_table(analysis));
     }
     output.push_str("<h3>Abstention and uncertainty</h3>");
     output.push_str(&abstention_table(analysis));
     output.push_str("</section><section><h2>Exploratory analyses (not pre-registered)</h2><p>These analyses were added after observing results and must not be read as confirmatory.</p>");
     output.push_str(&exploratory_table(analysis, ctx.show_baselines));
+    output.push_str("<h3>Split robustness</h3><p>Repeated stratified splits; no bootstrap within repeats. Intervals show the 5th–95th percentiles across splits.</p>");
+    output.push_str(&split_robustness_table(analysis, ctx.show_baselines));
     output.push_str("</section><section><h2>Cost and latency</h2><p>Reported costs exclude responses without a cost; per-1k values are not estimates of missing charges.</p>");
     output.push_str(&runtime_table(analysis));
     output.push_str("</section><section><h2>Data quality</h2>");
@@ -1014,8 +1121,10 @@ mod tests {
             schema: "1triage.analysis/v1".into(),
             primary_target: 0.99,
             target_recalls: vec![0.99],
+            config: json!({"dedupe": true}),
             data_quality: json!({"records":4}),
             split: json!({"test_positive":3}),
+            split_robustness: Value::Null,
             rule_history: BTreeMap::new(),
             arms: [
                 ("pipeline".into(), pipeline),

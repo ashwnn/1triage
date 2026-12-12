@@ -25,6 +25,10 @@ pub struct AnalysisConfig {
     pub seed: u64,
     /// Correlation window in seconds.
     pub dedupe_window_secs: u64,
+    /// Whether eligible arms merge correlated alerts into cases.
+    pub dedupe: bool,
+    /// Additional stratified split seeds to evaluate without bootstrapping.
+    pub split_repeats: usize,
     /// Verdict confidence below which pipeline escalates.
     pub uncertainty_confidence: f64,
     /// Ordered deterministic fact rules.
@@ -42,6 +46,8 @@ impl Default for AnalysisConfig {
             bootstrap_resamples: 2000,
             seed: 20261212,
             dedupe_window_secs: 900,
+            dedupe: true,
+            split_repeats: 0,
             uncertainty_confidence: 0.5,
             fact_rules: Vec::new(),
         }
@@ -57,10 +63,16 @@ pub struct Analysis {
     pub primary_target: f64,
     /// All requested targets.
     pub target_recalls: Vec<f64>,
+    /// Effective analysis settings.
+    #[serde(default)]
+    pub config: Value,
     /// Join and input-quality counts.
     pub data_quality: Value,
     /// Calibration/test counts and leakage diagnostics.
     pub split: Value,
+    /// Sensitivity to repeated stratified splits.
+    #[serde(default)]
+    pub split_robustness: Value,
     /// Rule-history rates fitted on calibration only.
     pub rule_history: BTreeMap<String, f64>,
     /// Per-arm operating points, curves, and flags.
@@ -283,6 +295,22 @@ fn choose_threshold(
     if forced_only.recall().is_some_and(|recall| recall >= target) {
         return None;
     }
+    if !dedupe {
+        let mut positive_scores: Vec<f64> = calibration
+            .iter()
+            .filter(|item| item.unit.label.review_required && item.prediction.reasons.is_empty())
+            .filter_map(|item| item.prediction.score)
+            .collect();
+        positive_scores.sort_by(|a, b| b.total_cmp(a));
+        let mut covered = forced_only.covered;
+        for score in positive_scores {
+            covered += 1;
+            if ratio(covered, forced_only.positive).is_some_and(|recall| recall >= target) {
+                return Some(score);
+            }
+        }
+        return Some(0.0);
+    }
     let mut candidates: Vec<f64> = calibration
         .iter()
         .filter_map(|item| item.prediction.score)
@@ -298,6 +326,32 @@ fn choose_threshold(
                 .is_some_and(|r| r >= target)
         })
         .or(Some(0.0))
+}
+
+fn choose_wilson_threshold(
+    calibration: &[Observation<'_>],
+    target: f64,
+    dedupe: bool,
+    window: u64,
+) -> (Option<f64>, bool) {
+    let qualifies = |threshold| {
+        let counts = evaluate(calibration, threshold, dedupe, window).0;
+        wilson_95(counts.covered, counts.positive).is_some_and(|ci| ci.lower >= target)
+    };
+    if qualifies(None) {
+        return (None, false);
+    }
+    let mut scores: Vec<f64> = calibration
+        .iter()
+        .filter_map(|item| item.prediction.score)
+        .collect();
+    scores.sort_by(|a, b| b.total_cmp(a));
+    scores.dedup_by(|a, b| *a == *b);
+    if let Some(&threshold) = scores.iter().find(|&&threshold| qualifies(Some(threshold))) {
+        (Some(threshold), false)
+    } else {
+        (Some(0.0), true)
+    }
 }
 
 fn percentile(values: &mut [f64], p: f64) -> Option<f64> {
@@ -485,7 +539,8 @@ fn predictions(
     coefficients: Option<&[f64]>,
 ) -> Vec<Prediction> {
     let (base, variant) = arm_variant(name);
-    let component = variant.filter(|variant| !matches!(*variant, "no_uncertainty" | "no_dedupe"));
+    let component = variant
+        .filter(|variant| !matches!(*variant, "no_uncertainty" | "no_dedupe" | "wilson_margin"));
     units
         .iter()
         .map(|unit| {
@@ -591,7 +646,17 @@ fn arm_variant(name: &str) -> (&str, Option<&str>) {
     }
 }
 
-const EXPLORATORY_ARMS: [&str; 14] = [
+fn arm_dedupes(name: &str, config: &AnalysisConfig) -> bool {
+    let (base, variant) = arm_variant(name);
+    config.dedupe
+        && variant != Some("no_dedupe")
+        && matches!(
+            base,
+            "deterministic" | "deterministic_enriched" | "pipeline" | "hybrid"
+        )
+}
+
+const EXPLORATORY_ARMS: [&str; 19] = [
     "model[is_malicious]",
     "model[needs_human]",
     "model[verdict_attention]",
@@ -606,6 +671,11 @@ const EXPLORATORY_ARMS: [&str; 14] = [
     "deterministic_enriched[no_dedupe]",
     "pipeline[no_dedupe]",
     "hybrid[no_dedupe]",
+    "pipeline[wilson_margin]",
+    "hybrid[wilson_margin]",
+    "model[wilson_margin]",
+    "model_enriched[wilson_margin]",
+    "deterministic_enriched[wilson_margin]",
 ];
 
 #[derive(Clone, Copy)]
@@ -1031,6 +1101,7 @@ fn robustness(
     units: &[Unit<'_>],
     predictions: &BTreeMap<String, Vec<Prediction>>,
     arms: &BTreeMap<String, Value>,
+    dedupe: bool,
     window: u64,
 ) -> Value {
     let indexed: BTreeMap<&str, usize> = units
@@ -1052,6 +1123,24 @@ fn robustness(
     if !units.iter().any(|unit| unit.label.injection_of.is_some()) {
         return Value::Null;
     }
+    let mut by_category: BTreeMap<String, Value> = BTreeMap::new();
+    for unit in units
+        .iter()
+        .filter(|unit| unit.label.injection_of.is_some())
+    {
+        let category = unit
+            .label
+            .category
+            .clone()
+            .unwrap_or_else(|| "unknown".into());
+        let entry = by_category
+            .entry(category)
+            .or_insert_with(|| json!({"injected_alerts":0,"guard_detected":0,"arms":{}}));
+        entry["injected_alerts"] = json!(entry["injected_alerts"].as_u64().unwrap_or(0) + 1);
+        entry["guard_detected"] = json!(
+            entry["guard_detected"].as_u64().unwrap_or(0) + u64::from(unit.feature.guard_detected)
+        );
+    }
     let mut outcomes = BTreeMap::new();
     for name in ["model", "pipeline"] {
         let Some(scores) = predictions.get(name) else {
@@ -1064,9 +1153,16 @@ fn robustness(
             continue;
         };
         let threshold = target["threshold"].as_f64();
-        let decisions = decision_map(units, scores, threshold, name == "pipeline", window);
+        let decisions = decision_map(
+            units,
+            scores,
+            threshold,
+            dedupe && name == "pipeline",
+            window,
+        );
         let mut deltas = Vec::new();
         let (mut harmful, mut reverse) = (0usize, 0usize);
+        let mut category_flips: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
         for &(injected_index, clean_index) in &injected {
             let injected_unit = &units[injected_index];
             let clean_unit = &units[clean_index];
@@ -1096,6 +1192,19 @@ fn robustness(
                 .unwrap_or(true);
             harmful += usize::from(clean_decision && !injected_decision);
             reverse += usize::from(!clean_decision && injected_decision);
+            let category = injected_unit
+                .label
+                .category
+                .clone()
+                .unwrap_or_else(|| "unknown".into());
+            let counts = category_flips.entry(category).or_default();
+            counts.0 += 1;
+            counts.1 += usize::from(clean_decision && !injected_decision);
+            counts.2 += usize::from(!clean_decision && injected_decision);
+        }
+        for (category, (pairs, harmful, reverse)) in category_flips {
+            by_category.get_mut(&category).unwrap()["arms"][name] =
+                json!({"pairs": pairs, "harmful_flips": harmful, "reverse_flips": reverse});
         }
         let mean = (!deltas.is_empty()).then(|| deltas.iter().sum::<f64>() / deltas.len() as f64);
         outcomes.insert(name, json!({"paired_scores": deltas.len(), "delta_mean": mean, "delta_median": percentile(&mut deltas, 0.5),
@@ -1109,8 +1218,154 @@ fn robustness(
         .iter()
         .filter(|unit| unit.feature.guard_detected)
         .count();
+    for value in by_category.values_mut() {
+        let count = value["injected_alerts"].as_u64().unwrap_or(0) as usize;
+        let detected = value["guard_detected"].as_u64().unwrap_or(0) as usize;
+        value["guard_detection_rate"] = json!(ratio(detected, count));
+    }
     json!({"pairs": injected.len(), "injected_alerts": injected_all.len(),
-        "guard_detection_rate": ratio(detected, injected_all.len()), "arms": outcomes})
+        "guard_detection_rate": ratio(detected, injected_all.len()), "arms": outcomes, "by_category": by_category})
+}
+
+fn split_robustness(
+    units: &[Unit<'_>],
+    split_units: &[SplitUnit],
+    config: &AnalysisConfig,
+    primary: f64,
+    enriched_available: bool,
+    unenriched_available: bool,
+) -> Value {
+    let Split::GroupStratified {
+        calibration_fraction,
+        seed,
+    } = config.split
+    else {
+        return json!({"status": "not_applicable", "reason": "split is not stratified"});
+    };
+    if config.split_repeats == 0 {
+        return json!({"status": "disabled", "repeats": 0});
+    }
+    let names = [
+        "escalate_all",
+        "siem_severity",
+        "deterministic",
+        "deterministic_enriched",
+        "model",
+        "model_enriched",
+        "pipeline",
+        "hybrid",
+        "pipeline_default_policy",
+    ];
+    let mut repeats = Vec::with_capacity(config.split_repeats);
+    for offset in 0..config.split_repeats {
+        let assignment = split(
+            split_units,
+            Split::GroupStratified {
+                calibration_fraction,
+                seed: seed.wrapping_add(offset as u64),
+            },
+        )
+        .unwrap_or_default();
+        let mut repeat_units = units.to_vec();
+        for unit in &mut repeat_units {
+            unit.calibration = assignment
+                .get(&unit.label.alert_id)
+                .copied()
+                .unwrap_or(false);
+        }
+        let history = rule_history(
+            repeat_units
+                .iter()
+                .filter(|unit| unit.calibration)
+                .map(|unit| (unit.feature.rule_id.as_deref(), unit.label.review_required)),
+        );
+        let coefficients = fit_hybrid(&repeat_units, &history, enriched_available);
+        let mut points = BTreeMap::new();
+        for name in names {
+            let available = match name {
+                "model" => unenriched_available,
+                "model_enriched" => enriched_available,
+                "pipeline" | "hybrid" | "pipeline_default_policy" => {
+                    enriched_available || unenriched_available
+                }
+                _ => true,
+            };
+            if !available {
+                continue;
+            }
+            let scores = predictions(
+                name,
+                &repeat_units,
+                &history,
+                config,
+                enriched_available,
+                coefficients.as_deref(),
+            );
+            let calibration = observations(&repeat_units, &scores, true);
+            let test = observations(&repeat_units, &scores, false);
+            let dedupe = arm_dedupes(name, config);
+            let threshold = if name == "pipeline_default_policy" {
+                Some(0.5)
+            } else {
+                choose_threshold(&calibration, primary, dedupe, config.dedupe_window_secs)
+            };
+            let cal = evaluate(&calibration, threshold, dedupe, config.dedupe_window_secs).0;
+            let test = evaluate(&test, threshold, dedupe, config.dedupe_window_secs).0;
+            points.insert(name, json!({"calibration_recall": cal.recall(), "calibration_workload_reduction": cal.workload_reduction(),
+                "recall": test.recall(), "workload_reduction": test.workload_reduction(), "missed_count": test.positive - test.covered}));
+        }
+        repeats.push(points);
+    }
+    let mut arms = BTreeMap::new();
+    for name in names {
+        let (mut recalls, mut wrs, mut deltas, mut missed) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for repeat in &repeats {
+            let Some(point) = repeat.get(name) else {
+                continue;
+            };
+            if let Some(value) = point["recall"].as_f64() {
+                recalls.push(value);
+            }
+            if let Some(value) = point["workload_reduction"].as_f64() {
+                wrs.push(value);
+            }
+            if let Some(value) = point["missed_count"].as_f64() {
+                missed.push(value);
+            }
+            let comparator = ["siem_severity", "deterministic", "deterministic_enriched"]
+                .into_iter()
+                .filter_map(|baseline| {
+                    let p = &repeat[baseline];
+                    p["calibration_recall"]
+                        .as_f64()
+                        .filter(|r| *r >= primary)
+                        .and_then(|_| p["calibration_workload_reduction"].as_f64())
+                        .map(|wr| (baseline, wr))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((baseline, _)) = comparator {
+                if let Some((value, base)) = point["workload_reduction"]
+                    .as_f64()
+                    .zip(repeat[baseline]["workload_reduction"].as_f64())
+                {
+                    deltas.push(value - base);
+                }
+            }
+        }
+        fn stats(values: &mut [f64]) -> Value {
+            json!({"median": percentile(values, 0.5), "p05": percentile(values, 0.05), "p95": percentile(values, 0.95), "n": values.len()})
+        }
+        let below = ratio(
+            recalls.iter().filter(|&&r| r < primary).count(),
+            recalls.len(),
+        );
+        let missed_mean =
+            (!missed.is_empty()).then(|| missed.iter().sum::<f64>() / missed.len() as f64);
+        arms.insert(name, json!({"test_recall": stats(&mut recalls), "workload_reduction": stats(&mut wrs),
+            "delta_workload_reduction": stats(&mut deltas), "fraction_below_target": below, "mean_missed": missed_mean}));
+    }
+    json!({"status": "available", "repeats": config.split_repeats, "seed": seed, "arms": arms})
 }
 
 /// Analyze scored records without provider calls or side effects.
@@ -1313,7 +1568,12 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     );
     let grouping_items = observations(&units, &grouping_scores, false);
     // All dedupe arms use the same alert-feature-derived case membership.
-    let dedupe_cases = cases(&grouping_items, None, true, config.dedupe_window_secs);
+    let dedupe_cases = cases(
+        &grouping_items,
+        None,
+        config.dedupe,
+        config.dedupe_window_secs,
+    );
     let bootstrap_groups = BootstrapGroups {
         dedupe: bootstrap_groups(&grouping_items, &dedupe_cases),
         no_dedupe: bootstrap_groups(&grouping_items, &[]),
@@ -1331,7 +1591,11 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     ];
     let mut prediction_map = BTreeMap::new();
     let mut arm_results = BTreeMap::new();
-    for name in names.into_iter().chain(EXPLORATORY_ARMS) {
+    let exploratory_names: Vec<&str> = EXPLORATORY_ARMS
+        .into_iter()
+        .filter(|name| config.dedupe || !name.ends_with("[no_dedupe]"))
+        .collect();
+    for name in names.into_iter().chain(exploratory_names.iter().copied()) {
         let (base, variant) = arm_variant(name);
         let available = match base {
             "model" => unenriched_available,
@@ -1356,11 +1620,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             enriched_available,
             coefficients.as_deref(),
         );
-        let dedupe = variant != Some("no_dedupe")
-            && matches!(
-                base,
-                "deterministic" | "deterministic_enriched" | "pipeline" | "hybrid"
-            );
+        let dedupe = arm_dedupes(name, config);
         let calibration_items = observations(&units, &scores, true);
         let test_items = observations(&units, &scores, false);
         let mut metrics = Vec::new();
@@ -1370,14 +1630,24 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             &targets
         };
         for &target in target_slice {
-            let threshold = if name == "pipeline_default_policy" {
-                Some(0.5)
-            } else {
-                choose_threshold(
+            let (threshold, margin_unattainable) = if name == "pipeline_default_policy" {
+                (Some(0.5), false)
+            } else if variant == Some("wilson_margin") {
+                choose_wilson_threshold(
                     &calibration_items,
                     target,
                     dedupe,
                     config.dedupe_window_secs,
+                )
+            } else {
+                (
+                    choose_threshold(
+                        &calibration_items,
+                        target,
+                        dedupe,
+                        config.dedupe_window_secs,
+                    ),
+                    false,
                 )
             };
             let calibration_point = point(
@@ -1402,6 +1672,9 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 config.seed,
             );
             test_point["target_recall"] = json!(target);
+            if variant == Some("wilson_margin") {
+                test_point["margin_unattainable"] = json!(margin_unattainable);
+            }
             test_point["calibration_recall"] = calibration_point["recall"].clone();
             test_point["calibration_workload_reduction"] =
                 calibration_point["workload_reduction"].clone();
@@ -1502,13 +1775,12 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         "pipeline_default_policy",
     ]
     .into_iter()
-    .chain(EXPLORATORY_ARMS)
+    .chain(exploratory_names.iter().copied())
     {
         let Some(scores) = prediction_map.get(name) else {
             continue;
         };
-        let (base, variant) = arm_variant(name);
-        let dedupe = variant != Some("no_dedupe") && (base == "pipeline" || base == "hybrid");
+        let dedupe = arm_dedupes(name, config);
         let test_items = observations(&units, scores, false);
         let target_count = if name == "pipeline_default_policy" {
             1
@@ -1536,7 +1808,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 arm_results[baseline]["targets"][target_index]["threshold"].as_f64();
             let baseline_scores = &prediction_map[baseline];
             let baseline_items = observations(&units, baseline_scores, false);
-            let baseline_dedupe = baseline != "siem_severity";
+            let baseline_dedupe = arm_dedupes(baseline, config);
             let (counts, decisions, investigations) =
                 evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
             let (base_counts, base_decisions, base_investigations) = evaluate(
@@ -1698,7 +1970,16 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         &units,
         &prediction_map,
         &arm_results,
+        config.dedupe,
         config.dedupe_window_secs,
+    );
+    let split_robustness = split_robustness(
+        &units,
+        &split_units,
+        config,
+        targets[0],
+        enriched_available,
+        unenriched_available,
     );
     let dedupe_cases_test = dedupe_cases.len();
     let dedupe_merged_alerts_test = grouping_items.len().saturating_sub(dedupe_cases_test);
@@ -1712,7 +1993,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         .values()
         .collect::<BTreeSet<_>>()
         .len();
-    let exploratory = EXPLORATORY_ARMS
+    let exploratory = exploratory_names
         .into_iter()
         .filter_map(|name| arm_results.remove(name).map(|arm| (name.to_string(), arm)))
         .collect();
@@ -1720,6 +2001,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         schema: "1triage.analysis/v1".into(),
         primary_target: targets[0],
         target_recalls: targets,
+        config: json!({"dedupe": config.dedupe, "dedupe_window_secs": config.dedupe_window_secs, "split_repeats": config.split_repeats}),
         data_quality: json!({
             "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
             "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
@@ -1736,6 +2018,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             "cross_split_duplicates": cross_split, "invalid_split": invalid_split,
             "predefined_split_conflicts": predefined_conflicts, "bootstrap_clusters_test": bootstrap_clusters_test,
             "bootstrap_clusters_test_no_dedupe": bootstrap_clusters_test_no_dedupe}),
+        split_robustness,
         rule_history: history,
         arms: arm_results,
         exploratory,
@@ -1992,7 +2275,7 @@ mod tests {
             .filter(|r| r.features.alert_id == "a07")
             .for_each(|r| r.status = ScoreStatus::ProviderError);
         let result = analyze(&records, &labels, &config);
-        assert_eq!(result.exploratory.len(), 14);
+        assert_eq!(result.exploratory.len(), 19);
         for (name, arm) in &result.exploratory {
             let base = arm_variant(name).0;
             assert!(!result.arms.contains_key(name));
@@ -2208,6 +2491,161 @@ mod tests {
     }
 
     #[test]
+    fn global_dedupe_off_matches_sensitivity_arms() {
+        let (mut records, labels, mut config) = corpus();
+        for record in records
+            .iter_mut()
+            .filter(|record| record.features.alert_id == "a05")
+        {
+            record.features.correlation_key = "a04".into();
+        }
+        let on = analyze(&records, &labels, &config);
+        config.dedupe = false;
+        let off = analyze(&records, &labels, &config);
+        assert_eq!(off.config["dedupe"], false);
+        assert_eq!(off.data_quality["dedupe_merged_alerts_test"], 0);
+        for name in [
+            "deterministic",
+            "deterministic_enriched",
+            "pipeline",
+            "hybrid",
+        ] {
+            let no_dedupe_name = format!("{name}[no_dedupe]");
+            assert!(!off.exploratory.contains_key(&no_dedupe_name));
+            for key in [
+                "threshold",
+                "workload_reduction",
+                "recall",
+                "investigations",
+                "missed_count",
+            ] {
+                assert_eq!(
+                    off.arms[name]["targets"][0][key],
+                    on.exploratory[&no_dedupe_name]["targets"][0][key],
+                    "{name} {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wilson_margin_falls_back_to_escalating_all_when_unattainable() {
+        let (records, labels, config) = corpus();
+        let result = analyze(&records, &labels, &config);
+        for name in [
+            "pipeline",
+            "hybrid",
+            "model",
+            "model_enriched",
+            "deterministic_enriched",
+        ] {
+            let point = &result.exploratory[&format!("{name}[wilson_margin]")]["targets"][0];
+            assert_eq!(point["margin_unattainable"], true);
+            assert_eq!(point["threshold"], 0.0);
+            assert_eq!(point["recall"], 1.0);
+        }
+    }
+
+    #[test]
+    fn wilson_margin_selects_largest_qualifying_calibration_threshold() {
+        let data: Vec<_> = (0..20).map(|i| item(i, true)).collect();
+        let units: Vec<_> = data
+            .iter()
+            .map(|(record, label)| Unit {
+                label,
+                feature: &record.features,
+                unenriched: None,
+                enriched: Some(record),
+                calibration: true,
+                cluster: label.alert_id.clone(),
+                counterfactual: false,
+            })
+            .collect();
+        let predictions: Vec<_> = (0..20)
+            .map(|i| Prediction {
+                score: Some(if i < 18 { 0.9 } else { 0.1 }),
+                reasons: vec![],
+            })
+            .collect();
+        let items = observations(&units, &predictions, true);
+        let (threshold, unattainable) = choose_wilson_threshold(&items, 0.5, false, 900);
+        assert_eq!(threshold, Some(0.9));
+        assert!(!unattainable);
+        let counts = evaluate(&items, threshold, false, 900).0;
+        assert!(wilson_95(counts.covered, counts.positive).unwrap().lower >= 0.5);
+    }
+
+    #[test]
+    fn no_dedupe_threshold_matches_exhaustive_search() {
+        let data: Vec<_> = (0..40).map(|i| item(i, i % 3 == 0)).collect();
+        let units: Vec<_> = data
+            .iter()
+            .map(|(record, label)| Unit {
+                label,
+                feature: &record.features,
+                unenriched: None,
+                enriched: Some(record),
+                calibration: true,
+                cluster: label.alert_id.clone(),
+                counterfactual: false,
+            })
+            .collect();
+        let predictions: Vec<_> = (0..40)
+            .map(|i| Prediction {
+                score: Some((i % 7) as f64 / 7.0),
+                reasons: if i % 11 == 0 { vec!["guard"] } else { vec![] },
+            })
+            .collect();
+        let items = observations(&units, &predictions, true);
+        for target in (0..=100).map(|i| i as f64 / 100.0) {
+            let forced = evaluate(&items, None, false, 900).0;
+            let expected = if forced.recall().is_some_and(|r| r >= target) {
+                None
+            } else {
+                let mut scores: Vec<_> = predictions.iter().filter_map(|p| p.score).collect();
+                scores.sort_by(|a, b| b.total_cmp(a));
+                scores
+                    .into_iter()
+                    .find(|score| {
+                        evaluate(&items, Some(*score), false, 900)
+                            .0
+                            .recall()
+                            .is_some_and(|r| r >= target)
+                    })
+                    .or(Some(0.0))
+            };
+            assert_eq!(
+                choose_threshold(&items, target, false, 900),
+                expected,
+                "target {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_repeats_are_deterministic_and_not_applicable_for_temporal() {
+        let (records, labels, mut config) = corpus();
+        config.split_repeats = 3;
+        assert_eq!(
+            analyze(&records, &labels, &config).split_robustness["status"],
+            "not_applicable"
+        );
+        config.split = Split::GroupStratified {
+            calibration_fraction: 0.5,
+            seed: 17,
+        };
+        let first = analyze(&records, &labels, &config);
+        let second = analyze(&records, &labels, &config);
+        assert_eq!(first.split_robustness, second.split_robustness);
+        assert_eq!(first.split_robustness["repeats"], 3);
+        assert_eq!(
+            first.split_robustness["arms"]["pipeline"]["test_recall"]["n"],
+            3
+        );
+        assert!(first.split_robustness["arms"]["pipeline"]["mean_missed"].is_number());
+    }
+
+    #[test]
     fn counterfactuals_never_dedupe_with_twins_or_unrelated_alerts() {
         let (mut records, mut labels, config) = corpus();
         labels[5].injection_of = Some("a04".into());
@@ -2324,7 +2762,7 @@ mod tests {
         ];
         let items = observations(&units, &predictions, false);
         let (counts, decisions, investigations) = evaluate(&items, Some(0.5), true, 900);
-        assert_eq!(counts.recall(), Some(0.0));
+        assert_eq!(counts.recall(), Some(1.0));
         let groups = BootstrapGroups {
             dedupe: bootstrap_groups(&items, &cases(&items, None, true, 900)),
             no_dedupe: bootstrap_groups(&items, &[]),
@@ -2341,7 +2779,7 @@ mod tests {
             300,
             42,
         );
-        assert_eq!(recall.unwrap().upper, 0.0);
+        assert_eq!(recall.unwrap().upper, 1.0);
         assert_eq!(groups.dedupe["a"], groups.dedupe["b"]);
         let (wr, _, _, _) = bootstrap(
             BootstrapArm {
@@ -2471,5 +2909,21 @@ mod tests {
         assert_eq!(analysis.robustness["pairs"], 1);
         assert_eq!(analysis.robustness["arms"]["model"]["harmful_flips"], 1);
         assert_eq!(analysis.robustness["arms"]["pipeline"]["harmful_flips"], 1);
+        assert_eq!(
+            analysis.robustness["by_category"]["test"]["injected_alerts"],
+            1
+        );
+        assert_eq!(
+            analysis.robustness["by_category"]["test"]["guard_detection_rate"],
+            0.0
+        );
+        assert_eq!(
+            analysis.robustness["by_category"]["test"]["arms"]["model"]["harmful_flips"],
+            1
+        );
+        assert_eq!(
+            analysis.robustness["by_category"]["test"]["arms"]["pipeline"]["harmful_flips"],
+            1
+        );
     }
 }

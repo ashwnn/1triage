@@ -196,7 +196,7 @@ pub struct CaseUnit {
 pub struct Case {
     /// Members in timestamp order.
     pub alert_ids: Vec<String>,
-    /// Decision inherited from the first member.
+    /// Escalated if any member requires escalation.
     pub escalate: bool,
 }
 
@@ -229,6 +229,7 @@ pub fn deduplicate(units: &[CaseUnit], window_secs: u64) -> Vec<Case> {
         };
         if let Some(index) = matched {
             cases[index].alert_ids.push(unit.alert_id.clone());
+            cases[index].escalate |= unit.escalate;
         } else {
             let index = cases.len();
             cases.push(Case {
@@ -332,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn first_case_decision_is_inherited_and_window_is_relative_to_first() {
+    fn any_case_member_can_escalate_and_window_is_relative_to_first() {
         let make = |id: &str, second: Option<i64>, escalate| CaseUnit {
             alert_id: id.into(),
             correlation_key: "x".into(),
@@ -350,7 +351,7 @@ mod tests {
         );
         assert_eq!(cases.len(), 3);
         assert_eq!(cases[0].alert_ids, ["a", "b"]);
-        assert!(!cases[0].escalate);
+        assert!(cases[0].escalate);
         assert!(cases[1].escalate);
         assert!(cases[2].escalate);
     }

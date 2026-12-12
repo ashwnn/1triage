@@ -33,13 +33,18 @@ Key flags include `--config` for the provider, `--labels`,
 `--arms unenriched,enriched`, `--split stratified|temporal|predefined`, `--sample` and
 `--seed`, `--limit`, `--concurrency`, `--request-delay-ms`, repeatable
 `--target-recall`, `--bootstrap`, `--dedupe-window`, and `--evidence-class`.
+`--dedupe on|off` controls case merging (default on); `--split-repeats N`
+reports sensitivity to repeated stratified splits.
 `--split predefined` uses label `split` values and excludes missing or invalid
 assignments. `--help` lists defaults and all options.
 
 `--resume` requires `--out`, tolerates an incomplete final line, skips
 already-scored alert/arm pairs, and retries budget-skipped records. It does not
 rescore completed records if configuration, corpus, or hashing changes: use a
-fresh output directory for a different experiment. `--max-cost-usd` caps
+fresh output directory for a different experiment. Resume refuses mismatched
+configuration, corpus, pack, policy, arms, or source provenance;
+`--resume-force` overrides this check and records old and new provenance.
+Sample and limit may change. `--max-cost-usd` caps
 spending per invocation and marks unscheduled work as skipped; provider-reported
 cost is preferred, otherwise tokens are estimated with
 `--assumed-usd-per-mtok` (default 0.30). The cap is checked before scheduling:
