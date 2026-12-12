@@ -195,8 +195,18 @@ impl Normalizer for WazuhNormalizer {
         let mut entity_set = EntitySet::new();
         for (kind, paths) in [
             (
+                // `predecoder.hostname` is the syslog header host. For logs
+                // the manager collects on behalf of other devices (remote
+                // syslog, shared files) `agent.name` is the manager itself
+                // and this is the only field naming the originating host.
                 EntityType::Host,
-                vec!["agent.name", "data.dsthost", "data.dst_host", "data.host"],
+                vec![
+                    "agent.name",
+                    "predecoder.hostname",
+                    "data.dsthost",
+                    "data.dst_host",
+                    "data.host",
+                ],
             ),
             (
                 EntityType::User,

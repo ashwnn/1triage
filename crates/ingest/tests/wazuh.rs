@@ -260,3 +260,48 @@ fn source_trait_object_reports_name() {
         .expect("two-arg normalize");
     assert_eq!(alerts.len(), 1);
 }
+
+/// Real alert JSON captured verbatim from the Wazuh 4.14.11 lab
+/// (deploy/wazuh-lab): a synthetic sshd line read by the manager itself.
+const LAB_REMOTE_SYSLOG_ALERT: &str = r#"{"timestamp":"2026-12-12T22:35:45.550+0000","rule":{"level":5,"description":"sshd: Attempt to login using a non-existent user","id":"5710","mitre":{"id":["T1110.001","T1021.004"],"tactic":["Credential Access","Lateral Movement"],"technique":["Password Guessing","SSH"]},"firedtimes":1,"mail":false,"groups":["syslog","sshd","authentication_failed","invalid_login"],"gdpr":["IV_35.7.d","IV_32.2"],"gpg13":["7.1"],"hipaa":["164.312.b"],"nist_800_53":["AU.14","AC.7","AU.6"],"pci_dss":["10.2.4","10.2.5","10.6.1"],"tsc":["CC6.1","CC6.8","CC7.2","CC7.3"]},"agent":{"id":"000","name":"wazuh-lab-manager"},"manager":{"name":"wazuh-lab-manager"},"id":"1797114945.714723","full_log":"Dec 12 22:35:45 bastion-01 sshd[50093]: Failed password for invalid user test from 203.0.113.45 port 58924 ssh2","predecoder":{"program_name":"sshd","timestamp":"Dec 12 22:35:45","hostname":"bastion-01"},"decoder":{"parent":"sshd","name":"sshd"},"data":{"srcip":"203.0.113.45","srcuser":"test"},"location":"/var/log/1triage-lab/auth.log"}"#;
+
+fn lab_remote_syslog_alert() -> Value {
+    serde_json::from_str(LAB_REMOTE_SYSLOG_ALERT).expect("lab alert is valid json")
+}
+
+/// Real alert captured from the Wazuh 4.14.11 lab (deploy/wazuh-lab): an sshd
+/// line read by the manager itself, so `agent` is the manager (000) and the
+/// originating host is only present in `predecoder.hostname`. This is the
+/// shape of every alert for syslog the manager collects on behalf of other
+/// devices (remote syslog, shared log files).
+#[test]
+fn predecoder_hostname_is_a_host_entity_for_manager_collected_syslog() {
+    let alerts = normalize(lab_remote_syslog_alert());
+    let alert = &alerts[0];
+    assert_eq!(alert.id, "1797114945.714723", "wazuh alert id preserved");
+    assert!(has_entity(alert, EntityType::Host, "bastion-01"));
+    assert!(has_entity(alert, EntityType::Host, "wazuh-lab-manager"));
+    assert!(has_entity(alert, EntityType::Ip, "203.0.113.45"));
+    assert!(has_entity(alert, EntityType::User, "test"));
+}
+
+#[test]
+fn same_rule_from_different_syslog_hosts_does_not_share_a_fingerprint() {
+    let first = lab_remote_syslog_alert();
+    let mut second = first.clone();
+    second["id"] = Value::String("1797114945.999999".into());
+    second["predecoder"]["hostname"] = Value::String("bastion-02".into());
+    second["full_log"] = Value::String(
+        first["full_log"]
+            .as_str()
+            .unwrap()
+            .replace("bastion-01", "bastion-02"),
+    );
+    let a = normalize(first).remove(0);
+    let b = normalize(second).remove(0);
+    assert_ne!(
+        a.fingerprint(),
+        b.fingerprint(),
+        "brute force against two different hosts must not collapse into one case"
+    );
+}
