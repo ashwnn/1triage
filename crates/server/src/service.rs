@@ -16,7 +16,7 @@ use triage_core::{
     PolicySet, PromptInjectionAssessment, QuestionPack, StateBuilder, Usage,
 };
 use triage_enrich::{EgressClass, Enricher, EnrichmentEngine, EnrichmentOptions, EnrichmentTier};
-use triage_ingest::{normalize_source, FieldMap, GenericNormalizer, Normalizer};
+use triage_ingest::{normalize_source, parse_time_value, FieldMap, GenericNormalizer, Normalizer};
 use triage_providers::{DecisionProvider, ProviderError};
 use triage_sinks::{CaseDecision, CaseInput, CasePayloadBuilder, SecretString};
 use uuid::Uuid;
@@ -350,6 +350,10 @@ pub fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
     if payload.get("schema").and_then(Value::as_str) != Some("1triage.eval-alert/v1") {
         return Vec::new();
     }
+    let fallback_time = payload
+        .get("time")
+        .map(|time| parse_time_value(time, DateTime::<Utc>::UNIX_EPOCH).0)
+        .unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
     payload
         .get("enrichment")
         .and_then(Value::as_array)
@@ -361,6 +365,7 @@ pub fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
             let key = entry.get("key").and_then(Value::as_str)?;
             let value = entry.get("value").cloned().unwrap_or(Value::Null);
             let mut fact = Fact::new(source, entity, key, value);
+            fact.observed_at = fallback_time;
             fact.confidence = entry.get("confidence").and_then(Value::as_f64);
             if let Some(observed_at) = entry.get("observed_at").and_then(Value::as_str) {
                 if let Ok(parsed) = DateTime::parse_from_rfc3339(observed_at) {
@@ -490,16 +495,19 @@ impl StandardPipeline {
                 }),
             );
             guard_fact.confidence = Some(if guard.detected { 0.95 } else { 0.80 });
+            guard_fact.observed_at = alerts[0].time;
             facts.push(guard_fact);
             facts.extend(opts.trusted_facts.clone());
             let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
             for alert in alerts {
-                facts.extend(
-                    engine
-                        .enrich_alert(alert, &EnrichmentOptions::default())
-                        .await
-                        .facts,
-                );
+                let mut local_facts = engine
+                    .enrich_alert(alert, &EnrichmentOptions::default())
+                    .await
+                    .facts;
+                for fact in &mut local_facts {
+                    fact.observed_at = alert.time;
+                }
+                facts.extend(local_facts);
             }
         }
         let state = StateBuilder::default()

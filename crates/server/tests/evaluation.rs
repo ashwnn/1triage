@@ -117,6 +117,69 @@ async fn enriched_evaluation_includes_guard_trusted_and_local_facts() {
 }
 
 #[tokio::test]
+async fn repeated_fixture_and_wazuh_states_are_byte_identical() {
+    let store = Store::open_memory().unwrap();
+    let pipeline =
+        StandardPipeline::new(store, Arc::new(MockProvider::default()), "http://localhost")
+            .unwrap();
+    let wazuh = json!({
+        "id": "w-1", "timestamp": "2026-01-15T12:00:00Z",
+        "rule": {"id":"42", "level": 5},
+        "data": {"srcip":"192.0.2.1"}
+    });
+    let fixture = fixture();
+    let mut no_fixture_id = fixture.clone();
+    no_fixture_id.as_object_mut().unwrap().remove("id");
+    let mut no_wazuh_id = wazuh.clone();
+    no_wazuh_id.as_object_mut().unwrap().remove("id");
+    for (source, payload) in [
+        ("generic", fixture),
+        ("generic", no_fixture_id),
+        ("wazuh", wazuh),
+        ("wazuh", no_wazuh_id),
+    ] {
+        for include_enrichment in [false, true] {
+            let options = EvalOptions {
+                include_enrichment,
+                trusted_facts: triage_server::service::eval_fixture_facts(&payload),
+            };
+            let first = pipeline
+                .evaluate_alerts("tenant", source, payload.clone(), &options)
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            let options = EvalOptions {
+                include_enrichment,
+                trusted_facts: triage_server::service::eval_fixture_facts(&payload),
+            };
+            let second = pipeline
+                .evaluate_alerts("tenant", source, payload.clone(), &options)
+                .await
+                .unwrap();
+            let first_state = triage_core::canonical_json_value(&first[0].state);
+            let second_state = triage_core::canonical_json_value(&second[0].state);
+            assert_eq!(first_state.as_bytes(), second_state.as_bytes());
+            assert_eq!(
+                triage_core::sha256_hex(first_state),
+                triage_core::sha256_hex(second_state)
+            );
+            if include_enrichment {
+                assert!(first[0].facts.iter().any(|fact| fact.source == "local"));
+                assert!(first[0]
+                    .facts
+                    .iter()
+                    .any(|fact| fact.source == "1triage_guard"));
+                assert!(first[0]
+                    .facts
+                    .iter()
+                    .filter(|fact| fact.source == "local" || fact.source == "1triage_guard")
+                    .all(|fact| fact.observed_at == first[0].alert.time));
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn failing_provider_escalates_in_enforce_mode() {
     let store = Store::open_memory().unwrap();
     store.create_tenant("tenant", "Tenant").unwrap();
