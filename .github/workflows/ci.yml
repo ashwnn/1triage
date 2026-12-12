@@ -7,6 +7,8 @@ on:
       - 'crates/**'
       - 'packs/**'
       - 'eval/**'
+      - 'plugins/**'
+      - 'deploy/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -17,6 +19,8 @@ on:
       - 'crates/**'
       - 'packs/**'
       - 'eval/**'
+      - 'plugins/**'
+      - 'deploy/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -53,5 +57,32 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Evaluation and replay smoke
+        run: |
+          cargo run --locked -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/ci-eval
+          cargo run --locked -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --out target/ci-replay
+
+      - name: Upload smoke reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-reports
+          path: |
+            target/ci-eval/report.html
+            target/ci-replay/report.html
+          if-no-files-found: error
+
       - name: Build release binary
         run: cargo build --locked --release -p triage-cli
+
+  python:
+    name: Python plugin and syntax checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python plugins/wazuh/test_custom_1triage.py
+          python plugins/splunk/TA-1triage/bin/test_triage_alert.py
+          python -m py_compile eval/external/fetch.py eval/tools/*.py deploy/wazuh-lab/*.py
