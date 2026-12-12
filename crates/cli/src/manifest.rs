@@ -80,6 +80,8 @@ pub struct RunManifest {
     pub git: GitInfo,
     /// Subcommand.
     pub command: String,
+    /// Source normalizer.
+    pub source: String,
     /// Flag values (paths only; never file contents).
     pub arguments: Value,
     /// `mock` or `configured`.
@@ -124,6 +126,10 @@ pub struct RunManifest {
     pub evidence_class: String,
     /// Input accounting (skips, malformed lines, normalization errors).
     pub input: Value,
+    /// Whether resume compatibility checks were overridden.
+    pub resume_forced: bool,
+    /// Old and new provenance when an override was used.
+    pub resume_provenance: Value,
 }
 
 impl RunManifest {
@@ -195,6 +201,8 @@ pub fn git_info() -> GitInfo {
 pub struct ManifestInit {
     /// Subcommand.
     pub command: &'static str,
+    /// Source normalizer.
+    pub source: String,
     /// Flag values.
     pub arguments: Value,
     /// Config path, if any.
@@ -225,6 +233,7 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         cli_version: env!("CARGO_PKG_VERSION").into(),
         git: git_info(),
         command: init.command.into(),
+        source: init.source,
         arguments: init.arguments,
         provider: if init.config.is_some() {
             "configured"
@@ -252,5 +261,7 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         budget_exhausted: false,
         evidence_class: init.evidence_class,
         input: Value::Null,
+        resume_forced: false,
+        resume_provenance: Value::Null,
     })
 }

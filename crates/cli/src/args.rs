@@ -29,6 +29,14 @@ pub enum SplitArg {
     Temporal,
 }
 
+/// Whether to merge correlated alerts into cases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DedupeArg {
+    On,
+    Off,
+}
+
 /// Evidence class shown in reports and manifests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +72,9 @@ pub struct AnalysisArgs {
     /// Seed for the group-stratified split.
     #[arg(long, default_value_t = 20261212)]
     pub split_seed: u64,
+    /// Repeat stratified splits with consecutive split seeds.
+    #[arg(long, default_value_t = 0)]
+    pub split_repeats: usize,
     /// Cluster-bootstrap resamples.
     #[arg(long, default_value_t = 2000)]
     pub bootstrap: usize,
@@ -76,6 +87,9 @@ pub struct AnalysisArgs {
     /// Deduplication window, e.g. `15m`, `900s`, `1h`.
     #[arg(long, default_value = "15m")]
     pub dedupe_window: String,
+    /// Enable or disable case deduplication.
+    #[arg(long, value_enum, default_value = "on")]
+    pub dedupe: DedupeArg,
     /// Confidence below which uncertainty escalates (defaults to the analysis default).
     #[arg(long)]
     pub uncertainty_confidence: Option<f64>,
@@ -142,6 +156,9 @@ pub struct ScoringArgs {
     /// Continue an existing <out>/scored.jsonl, skipping already-scored (alert, arm) pairs.
     #[arg(long)]
     pub resume: bool,
+    /// Override incompatible or missing prior run provenance.
+    #[arg(long, requires = "resume")]
+    pub resume_force: bool,
     /// Concurrent provider requests.
     #[arg(long, default_value_t = 1)]
     pub concurrency: usize,
@@ -258,6 +275,8 @@ pub fn analysis_config(
             },
         },
         bootstrap_resamples: args.bootstrap,
+        dedupe: args.dedupe == DedupeArg::On,
+        split_repeats: args.split_repeats,
         dedupe_window_secs: parse_duration_secs(&args.dedupe_window)?,
         fact_rules,
         ..AnalysisConfig::default()

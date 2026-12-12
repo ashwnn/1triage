@@ -4,8 +4,8 @@
 use crate::args::{ScoringArgs, MOCK_BANNER};
 use crate::manifest::{self, BudgetInfo, CorpusInfo, ManifestInit, RecordCounts, RunManifest};
 use crate::scoring::{self, PreparedUnit, ScoringSettings};
-use anyhow::Result;
-use serde_json::Value;
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use triage_eval::record::ScoredRecord;
@@ -101,6 +101,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     let put = pipeline_under_test(args.config.as_deref())?;
     let mut manifest = manifest::start(ManifestInit {
         command: input.command,
+        source: input.source.clone(),
         arguments: input.arguments,
         config: args.config.clone(),
         inline_policy: put.inline_policy.clone(),
@@ -114,6 +115,71 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
         evidence_class: input.evidence_class,
     })?;
     manifest.input = input.input;
+
+    if args.resume {
+        if let Some(out) = &args.out {
+            let prior_path = out.join("manifest.json");
+            if prior_path.exists() || scoring::scored_path(out).exists() {
+                let old = std::fs::read_to_string(&prior_path)
+                    .with_context(|| {
+                        format!("resume requires prior manifest {}", prior_path.display())
+                    })
+                    .and_then(|text| {
+                        serde_json::from_str::<Value>(&text).context("parse prior resume manifest")
+                    });
+                let old = match old {
+                    Ok(value) => value,
+                    Err(error) if args.resume_force => {
+                        eprintln!(
+                            "[1triage] warning: overriding unavailable prior manifest: {error}"
+                        );
+                        Value::Null
+                    }
+                    Err(error) => return Err(error),
+                };
+                let current = manifest.to_value();
+                let mut old_values = Map::new();
+                let mut new_values = Map::new();
+                let mut mismatches = Vec::new();
+                for (name, pointer) in [
+                    ("config_sha256", "/config_sha256"),
+                    ("corpus_sha256", "/corpus/sha256"),
+                    ("pack_sha256", "/pack_sha256"),
+                    ("policy_sha256", "/policy_sha256"),
+                    ("arms", "/arms"),
+                    ("source", "/source"),
+                ] {
+                    let previous = if name == "source" {
+                        old.pointer(pointer)
+                            .cloned()
+                            .or_else(|| old.pointer("/arguments/source").cloned())
+                            .or_else(|| (old["command"] == "eval").then(|| json!("generic")))
+                    } else {
+                        old.pointer(pointer).cloned()
+                    };
+                    let next = current.pointer(pointer).cloned().unwrap_or(Value::Null);
+                    if previous.as_ref() != Some(&next) {
+                        mismatches.push(name);
+                    }
+                    old_values.insert(name.into(), previous.unwrap_or(Value::Null));
+                    new_values.insert(name.into(), next);
+                }
+                if !mismatches.is_empty() && !args.resume_force {
+                    bail!(
+                        "resume provenance mismatch: {} (use --resume-force to override)",
+                        mismatches.join(", ")
+                    );
+                }
+                if args.resume_force {
+                    manifest.resume_forced = true;
+                    manifest.resume_provenance = json!({"old": old_values, "new": new_values, "mismatched_fields": mismatches});
+                } else if old["resume_forced"] == true {
+                    manifest.resume_forced = true;
+                    manifest.resume_provenance = old["resume_provenance"].clone();
+                }
+            }
+        }
+    }
 
     let (file, prior) = match &args.out {
         Some(out) => {

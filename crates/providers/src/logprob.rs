@@ -404,6 +404,7 @@ impl DecisionProvider for LogprobProvider {
         let prefix = state_prefix(&request.state);
         let mut answers = BTreeMap::new();
         let mut total_usage = Usage::default();
+        let mut reported_model: Option<String> = None;
 
         // Validate every question before the first request so an
         // unsupported pack fails fast without spending tokens.
@@ -420,6 +421,19 @@ impl DecisionProvider for LogprobProvider {
             };
             let payload =
                 post_json(&self.client, &url, auth, &[], &body, self.config.timeout).await?;
+            if let Some(model) = payload
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|model| !model.is_empty())
+            {
+                if let Some(first) = &reported_model {
+                    if first != model {
+                        tracing::warn!(first_model = %first, other_model = %model, "logprob responses disagree on server model");
+                    }
+                } else {
+                    reported_model = Some(model.to_owned());
+                }
+            }
 
             if let Some(usage) = payload.get("usage") {
                 let parsed = crate::wire::parse_usage(Some(usage));
@@ -456,7 +470,7 @@ impl DecisionProvider for LogprobProvider {
             model: ModelInfo {
                 provider: "logprob".to_string(),
                 model: self.config.model.clone(),
-                version: None,
+                version: reported_model,
             },
             usage: total_usage,
         })

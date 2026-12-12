@@ -74,6 +74,33 @@ fn verdict_options() -> Vec<String> {
 }
 
 #[tokio::test]
+async fn server_reported_model_is_retained_from_first_response() {
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let server = spawn_server(move |_req| {
+        let mut response = completion(&[("yes", -0.1), ("no", -2.0)], json!({}));
+        let version = if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            "backend-build-1"
+        } else {
+            "backend-build-2"
+        };
+        response["model"] = json!(version);
+        TestResponse::json(response)
+    })
+    .await;
+    let mut request = single_question("a", QuestionKind::Noul);
+    request
+        .questions
+        .insert("b".into(), request.questions["a"].clone());
+    let response = logprob_at(&server.url).decide(&request).await.unwrap();
+    assert_eq!(response.model.model, "gpt-test");
+    assert_eq!(response.model.version.as_deref(), Some("backend-build-1"));
+    assert_eq!(
+        response.model.qualified_name(),
+        "logprob/gpt-test@backend-build-1"
+    );
+}
+
+#[tokio::test]
 async fn missing_logprobs_in_response_is_unsupported_error() {
     // Endpoint ignores the logprobs parameter entirely.
     let server = spawn_server(|_req| {

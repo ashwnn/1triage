@@ -112,3 +112,96 @@ fn resume_tolerates_truncated_final_line() {
     assert_eq!(manifest["records"]["by_status"]["scored"], 8);
     assert_eq!(scored_lines(&path).len(), 8);
 }
+
+#[test]
+fn resume_checks_provenance_and_force_records_old_and_new() {
+    let root = temp_dir("resume-provenance");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    assert_success(&eval(&root, &corpus, &out, &["--sample", "2"]));
+    let manifest_path = out.join("manifest.json");
+    let original = read_json(&manifest_path);
+    for (field, pointer, replacement) in [
+        (
+            "config_sha256",
+            "/config_sha256",
+            serde_json::json!("different"),
+        ),
+        (
+            "corpus_sha256",
+            "/corpus/sha256",
+            serde_json::json!("different"),
+        ),
+        (
+            "pack_sha256",
+            "/pack_sha256",
+            serde_json::json!("different"),
+        ),
+        (
+            "policy_sha256",
+            "/policy_sha256",
+            serde_json::json!("different"),
+        ),
+        ("arms", "/arms", serde_json::json!(["enriched"])),
+        ("source", "/source", serde_json::json!("wazuh")),
+    ] {
+        let mut tampered = original.clone();
+        *tampered.pointer_mut(pointer).unwrap() = replacement;
+        std::fs::write(&manifest_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+        let output = eval(&root, &corpus, &out, &["--resume", "--limit", "4"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(field));
+        assert_eq!(read_json(&manifest_path), tampered);
+    }
+    let mut tampered = original.clone();
+    tampered["config_sha256"] = serde_json::json!("different");
+    std::fs::write(&manifest_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &["--resume", "--resume-force", "--limit", "4"],
+    );
+    assert_success(&output);
+    let manifest = read_json(&manifest_path);
+    assert_eq!(manifest["resume_forced"], true);
+    assert_eq!(
+        manifest["resume_provenance"]["old"]["config_sha256"],
+        "different"
+    );
+    assert_eq!(
+        manifest["resume_provenance"]["new"]["config_sha256"],
+        Value::Null
+    );
+    assert_eq!(manifest["run_records"]["total"], 4);
+}
+
+#[test]
+fn dedupe_and_split_repeat_flags_are_applied() {
+    let root = temp_dir("split-sensitivity");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--dedupe",
+            "off",
+            "--split-repeats",
+            "2",
+            "--bootstrap",
+            "10",
+        ],
+    );
+    assert_success(&output);
+    let analysis = read_json(&out.join("analysis.json"));
+    assert_eq!(analysis["config"]["dedupe"], false);
+    assert_eq!(analysis["split_robustness"]["repeats"], 2);
+    assert!(analysis["exploratory"].get("pipeline[no_dedupe]").is_none());
+    let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+    assert!(html.contains("Deduplication: off"));
+    assert!(html.contains("Split robustness"));
+    assert!(html.contains("unclustered Wilson"));
+    assert!(html.contains("conditional on comparator selection"));
+}
