@@ -230,11 +230,21 @@ impl Alert {
 
     /// Fingerprint using a caller-selected fixed time window.
     pub fn fingerprint_in_window(&self, window: Duration) -> String {
-        let mut entity_keys = self.canonical_entity_keys();
-        entity_keys.sort_unstable();
-        entity_keys.dedup();
-        let material = serde_json::json!({
-            "schema": "1triage.alert-fingerprint/v2",
+        let mut material = self.correlation_material();
+        material["schema"] = serde_json::json!("1triage.alert-fingerprint/v2");
+        material["time_bucket"] = serde_json::json!(time_bucket_epoch(self.time, window.as_secs()));
+        stable_hash(&material).unwrap_or_else(|_| "fingerprint-error".to_string())
+    }
+
+    /// Stable correlation key with the fingerprint's material but no time bucket.
+    pub fn correlation_key(&self) -> String {
+        stable_hash(&self.correlation_material())
+            .unwrap_or_else(|_| "fingerprint-error".to_string())
+    }
+
+    fn correlation_material(&self) -> Value {
+        serde_json::json!({
+            "schema": "1triage.alert-correlation/v1",
             "tenant_id": self.tenant_id,
             "source": {
                 "siem": self.source.siem,
@@ -245,10 +255,8 @@ impl Alert {
                 "id": self.rule.id,
                 "name": self.rule.name,
             },
-            "entities": entity_keys,
-            "time_bucket": time_bucket_epoch(self.time, window.as_secs()),
-        });
-        stable_hash(&material).unwrap_or_else(|_| "fingerprint-error".to_string())
+            "entities": self.canonical_entity_keys(),
+        })
     }
 
     /// Canonical entity keys sorted and deduplicated.

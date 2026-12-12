@@ -9,18 +9,69 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 use triage_core::{
-    assess_prompt_injection, injection_probability_floor, Answer, DecisionRequest, EntityType,
-    Fact, PolicyAction, PolicySet, QuestionPack, StateBuilder,
+    assess_prompt_injection, injection_probability_floor, Alert, Answer, DecisionRequest,
+    EntityType, Fact, ModelInfo, PolicyAction, PolicyError, PolicyExplanation, PolicyOutcome,
+    PolicySet, PromptInjectionAssessment, QuestionPack, StateBuilder, Usage,
 };
 use triage_enrich::{EgressClass, Enricher, EnrichmentEngine, EnrichmentOptions, EnrichmentTier};
-use triage_ingest::normalize_source;
-use triage_providers::DecisionProvider;
+use triage_ingest::{normalize_source, FieldMap, GenericNormalizer, Normalizer};
+use triage_providers::{DecisionProvider, ProviderError};
 use triage_sinks::{CaseDecision, CaseInput, CasePayloadBuilder, SecretString};
 use uuid::Uuid;
 
 const DEFAULT_PACK: &str = include_str!("../../../packs/soc-triage/v1/pack.yaml");
 const DEFAULT_POLICY: &str = include_str!("../../../packs/soc-triage/v1/policy.yaml");
+
+/// Options for non-persisting evaluation.
+#[derive(Debug, Clone, Default)]
+pub struct EvalOptions {
+    /// Include the same guard, trusted, and local facts as production.
+    pub include_enrichment: bool,
+    /// Caller-supplied, explicitly trusted facts.
+    pub trusted_facts: Vec<Fact>,
+}
+
+/// Result of the provider call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationStatus {
+    /// Provider returned answers.
+    Scored,
+    /// Provider failed; the policy outcome is fail-open.
+    ProviderError,
+}
+
+/// A normalized alert and all information needed to analyze its evaluation.
+#[derive(Debug, Clone)]
+pub struct AlertEvaluation {
+    /// The normalized alert.
+    pub alert: Alert,
+    /// Provider outcome.
+    pub status: EvaluationStatus,
+    /// Coarse provider error category.
+    pub error_kind: Option<String>,
+    /// Provider error description, if any.
+    pub error: Option<String>,
+    /// Facts supplied to the provider and policy.
+    pub facts: Vec<Fact>,
+    /// Model-visible state.
+    pub state: Value,
+    /// Deterministic injection assessment.
+    pub guard: PromptInjectionAssessment,
+    /// Answers before the injection floor.
+    pub raw_answers: BTreeMap<String, Answer>,
+    /// Answers supplied to policy.
+    pub effective_answers: BTreeMap<String, Answer>,
+    /// Evaluated or fail-open policy.
+    pub policy: PolicyOutcome,
+    /// Provider identity when available.
+    pub model: Option<ModelInfo>,
+    /// Provider usage when available.
+    pub usage: Usage,
+    /// Provider call latency in milliseconds.
+    pub latency_ms: f64,
+}
 
 /// Standard pipeline. External decision providers can be injected; enrichment is local by default.
 pub struct StandardPipeline {
@@ -90,7 +141,7 @@ impl Pipeline for StandardPipeline {
         source: &str,
         payload: Value,
     ) -> Result<IngestOutcome, PipelineError> {
-        self.submit_inner(tenant_id, source, payload, Vec::new())
+        self.submit_inner(tenant_id, source, payload, Vec::new(), false)
             .await
     }
 }
@@ -110,16 +161,29 @@ impl StandardPipeline {
         payload: Value,
     ) -> Result<IngestOutcome, PipelineError> {
         let trusted = eval_fixture_facts(&payload);
-        let mut alert_payload = payload;
-        if let Some(object) = alert_payload.as_object_mut() {
-            // The corpus-level enrichment snapshot is ground-truth provenance,
-            // not part of the original SIEM alert. Replay it only through the
-            // typed-facts path so the model cannot confuse it with attacker-
-            // controlled alert content or consume duplicate context tokens.
-            object.remove("enrichment");
-        }
-        self.submit_inner(tenant_id, source, alert_payload, trusted)
+        self.submit_inner(tenant_id, source, payload, trusted, true)
             .await
+    }
+
+    /// Normalize and score each alert independently without writing to the store.
+    pub async fn evaluate_alerts(
+        &self,
+        tenant_id: &str,
+        source: &str,
+        payload: Value,
+        opts: &EvalOptions,
+    ) -> Result<Vec<AlertEvaluation>, PipelineError> {
+        let alerts = normalize_alerts(tenant_id, source, payload, Utc::now(), true)?;
+        let mut evaluations = Vec::with_capacity(alerts.len());
+        for alert in alerts {
+            let fingerprint = alert.fingerprint();
+            let mut result = self
+                .evaluate_case(std::slice::from_ref(&alert), &fingerprint, opts)
+                .await?;
+            result.alert = alert;
+            evaluations.push(result);
+        }
+        Ok(evaluations)
     }
 
     async fn submit_inner(
@@ -128,15 +192,10 @@ impl StandardPipeline {
         source: &str,
         payload: Value,
         trusted_facts: Vec<Fact>,
+        fixture: bool,
     ) -> Result<IngestOutcome, PipelineError> {
         let received_at = Utc::now();
-        let alerts = normalize_source(tenant_id, source, payload.clone(), received_at)
-            .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
-        if alerts.is_empty() {
-            return Err(PipelineError::InvalidInput(
-                "payload produced no alerts".into(),
-            ));
-        }
+        let alerts = normalize_alerts(tenant_id, source, payload.clone(), received_at, fixture)?;
         let mut alert_ids = Vec::new();
         let mut case_ids = Vec::new();
         let mut duplicates = 0usize;
@@ -286,7 +345,8 @@ impl Enricher for LocalHeuristicEnricher {
     }
 }
 
-fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
+/// Extract explicitly trusted facts from a schema-marked offline fixture.
+pub fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
     if payload.get("schema").and_then(Value::as_str) != Some("1triage.eval-alert/v1") {
         return Vec::new();
     }
@@ -312,7 +372,207 @@ fn eval_fixture_facts(payload: &Value) -> Vec<Fact> {
         .collect()
 }
 
+fn normalize_alerts(
+    tenant_id: &str,
+    source: &str,
+    mut payload: Value,
+    received_at: DateTime<Utc>,
+    allow_fixture: bool,
+) -> Result<Vec<Alert>, PipelineError> {
+    let fixture = allow_fixture
+        && source == "generic"
+        && payload.get("schema").and_then(Value::as_str) == Some("1triage.eval-alert/v1");
+    let alerts = if fixture {
+        if let Some(object) = payload.as_object_mut() {
+            object.remove("enrichment");
+        }
+        let map = FieldMap::from_yaml(
+            r#"
+id: id
+rule:
+  id: source.rule_id
+  name: source.rule
+severity: severity_original
+time: time
+entities:
+  host: entities.host
+  user: entities.user
+  ip: [entities.ip, entities.host_ip, entities.src_ip, entities.dst_ip]
+  domain: entities.domain
+  hash: entities.hash
+  process: entities.process
+mitre: mitre
+raw: "@"
+"#,
+        )
+        .map_err(PipelineError::Internal)?;
+        GenericNormalizer::new(map).normalize_at(tenant_id, payload, received_at)
+    } else {
+        normalize_source(tenant_id, source, payload, received_at)
+    }
+    .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
+    if alerts.is_empty() {
+        return Err(PipelineError::InvalidInput(
+            "payload produced no alerts".into(),
+        ));
+    }
+    Ok(alerts)
+}
+
+fn escalation_fallback(shadow_mode: bool, name: &str, reason: String) -> PolicyOutcome {
+    PolicyOutcome {
+        action: if shadow_mode {
+            PolicyAction::Annotate
+        } else {
+            PolicyAction::Escalate
+        },
+        requested_action: PolicyAction::Escalate,
+        policy_name: name.into(),
+        sink: None,
+        shadowed: shadow_mode,
+        reason,
+        explanation: PolicyExplanation {
+            expression: None,
+            result: None,
+            inputs: BTreeMap::new(),
+            missing_paths: Vec::new(),
+            errors: Vec::new(),
+            default: false,
+        },
+    }
+}
+
+fn resolve_policy_result(
+    result: Result<PolicyOutcome, PolicyError>,
+    shadow_mode: bool,
+) -> PolicyOutcome {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "policy evaluation failed");
+        escalation_fallback(
+            shadow_mode,
+            "policy-error",
+            format!("policy evaluation failed: {error}"),
+        )
+    })
+}
+
+fn error_kind(error: &ProviderError) -> &'static str {
+    match error {
+        ProviderError::Timeout { .. } => "timeout",
+        ProviderError::Transport { .. } => "transport",
+        ProviderError::Schema { .. } => "schema",
+        ProviderError::Unsupported(_) | ProviderError::Capability(_) => "unsupported",
+        _ => "other",
+    }
+}
+
 impl StandardPipeline {
+    async fn evaluate_case(
+        &self,
+        alerts: &[Alert],
+        fingerprint: &str,
+        opts: &EvalOptions,
+    ) -> Result<AlertEvaluation, PipelineError> {
+        let guard = assess_prompt_injection(alerts);
+        let mut facts = Vec::new();
+        if opts.include_enrichment {
+            let mut guard_fact = Fact::new(
+                "1triage_guard",
+                fingerprint,
+                "prompt_injection",
+                json!({
+                    "detected": guard.detected,
+                    "score": guard.score,
+                    "hits": guard.hits,
+                    "scanned_strings": guard.scanned_strings,
+                    "truncated": guard.truncated,
+                    "guardrail": "deterministic_floor_v1"
+                }),
+            );
+            guard_fact.confidence = Some(if guard.detected { 0.95 } else { 0.80 });
+            facts.push(guard_fact);
+            facts.extend(opts.trusted_facts.clone());
+            let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
+            for alert in alerts {
+                facts.extend(
+                    engine
+                        .enrich_alert(alert, &EnrichmentOptions::default())
+                        .await
+                        .facts,
+                );
+            }
+        }
+        let state = StateBuilder::default()
+            .build(alerts, &facts)
+            .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
+        let request = DecisionRequest {
+            state: state.clone(),
+            questions: self.pack.question_map(),
+        };
+        let start = Instant::now();
+        let response = self.provider.decide(&request).await;
+        let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let (status, error_kind, error, raw_answers, model, usage) = match response {
+            Ok(response) => (
+                EvaluationStatus::Scored,
+                None,
+                None,
+                response.answers,
+                Some(response.model),
+                response.usage,
+            ),
+            Err(error) => (
+                EvaluationStatus::ProviderError,
+                Some(error_kind(&error).into()),
+                Some(error.to_string()),
+                BTreeMap::new(),
+                None,
+                Usage::default(),
+            ),
+        };
+        let mut effective_answers = raw_answers.clone();
+        if status == EvaluationStatus::Scored {
+            let probability = raw_answers
+                .get("is_prompt_injection")
+                .and_then(Answer::probability);
+            if let Some(floored) = injection_probability_floor(probability, &guard) {
+                if guard.score > 0.0 {
+                    effective_answers.insert(
+                        "is_prompt_injection".into(),
+                        Answer::noul_with_confidence(floored, 0.95),
+                    );
+                }
+            }
+        }
+        let policy = if status == EvaluationStatus::ProviderError {
+            escalation_fallback(
+                self.policy.shadow_mode(),
+                "fail-open",
+                "provider unavailable; escalated fail-open".into(),
+            )
+        } else {
+            resolve_policy_result(
+                self.policy.evaluate(&effective_answers, &facts),
+                self.policy.shadow_mode(),
+            )
+        };
+        Ok(AlertEvaluation {
+            alert: alerts[0].clone(),
+            status,
+            error_kind,
+            error,
+            facts,
+            state,
+            guard,
+            raw_answers,
+            effective_answers,
+            policy,
+            model,
+            usage,
+            latency_ms,
+        })
+    }
+
     async fn process_case(
         &self,
         tenant_id: &str,
@@ -321,64 +581,31 @@ impl StandardPipeline {
         alerts: Vec<triage_core::Alert>,
         trusted_facts: Vec<Fact>,
     ) -> Result<(), PipelineError> {
-        let injection_assessment = assess_prompt_injection(&alerts);
-        let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
-        let mut facts = Vec::new();
-        let mut guard_fact = Fact::new(
-            "1triage_guard",
-            fingerprint,
-            "prompt_injection",
-            json!({
-                "detected": injection_assessment.detected,
-                "score": injection_assessment.score,
-                "hits": injection_assessment.hits,
-                "scanned_strings": injection_assessment.scanned_strings,
-                "truncated": injection_assessment.truncated,
-                "guardrail": "deterministic_floor_v1"
-            }),
-        );
-        guard_fact.confidence = Some(if injection_assessment.detected {
-            0.95
-        } else {
-            0.80
-        });
-        facts.push(guard_fact);
-        facts.extend(trusted_facts);
-        for alert in &alerts {
-            let report = engine
-                .enrich_alert(alert, &EnrichmentOptions::default())
-                .await;
-            facts.extend(report.facts);
-        }
-        let state = StateBuilder::default()
-            .build(&alerts, &facts)
-            .map_err(|e| PipelineError::Internal(e.to_string()))?;
-        let request = DecisionRequest {
-            state: state.clone(),
-            questions: self.pack.question_map(),
-        };
-        let mut response = self
-            .provider
-            .decide(&request)
-            .await
-            .map_err(|e| PipelineError::Internal(e.to_string()))?;
-        let model_probability = response
-            .answers
+        let evaluation = self
+            .evaluate_case(
+                &alerts,
+                fingerprint,
+                &EvalOptions {
+                    include_enrichment: true,
+                    trusted_facts,
+                },
+            )
+            .await?;
+        let injection_assessment = evaluation.guard;
+        let model_probability = evaluation
+            .raw_answers
             .get("is_prompt_injection")
             .and_then(Answer::probability);
-        if let Some(floored) = injection_probability_floor(model_probability, &injection_assessment)
-        {
-            if injection_assessment.score > 0.0 {
-                response.answers.insert(
-                    "is_prompt_injection".to_string(),
-                    Answer::noul_with_confidence(floored, 0.95),
-                );
-            }
-        }
-        let outcome = self
-            .policy
-            .evaluate(&response.answers, &facts)
-            .map_err(|e| PipelineError::Internal(e.to_string()))?;
+        let outcome = evaluation.policy;
+        let facts = evaluation.facts;
+        let state = evaluation.state;
+        let answers = evaluation.effective_answers;
+        let model = evaluation.model.unwrap_or_else(|| ModelInfo {
+            provider: "unavailable".into(),
+            model: "unscored".into(),
+            version: None,
+        });
+        let usage = evaluation.usage;
         let now = Utc::now();
         let callback_token = format!("cb_{}", Uuid::new_v4().simple());
         let context_url = format!("{}/v1/cases/{}", self.public_base_url, case_id);
@@ -389,16 +616,17 @@ impl StandardPipeline {
             "policy": outcome.policy_name,
             "reason": outcome.reason,
             "shadowed": outcome.shadowed,
-            "answers": response.answers,
-            "model": response.model,
-            "usage": response.usage,
+            "unscored": evaluation.status == EvaluationStatus::ProviderError,
+            "answers": answers,
+            "model": model,
+            "usage": usage,
             "prompt_injection_guard": {
                 "detected": injection_assessment.detected,
                 "score": injection_assessment.score,
                 "hit_count": injection_assessment.hits.len(),
                 "truncated": injection_assessment.truncated,
                 "model_probability": model_probability,
-                "effective_probability": response.answers.get("is_prompt_injection").and_then(Answer::probability),
+                "effective_probability": answers.get("is_prompt_injection").and_then(Answer::probability),
             },
         });
         let input = CaseInput {
@@ -407,8 +635,8 @@ impl StandardPipeline {
             decision: CaseDecision {
                 action: outcome.action,
                 policy: outcome.policy_name.clone(),
-                answers: response.answers.clone(),
-                model: response.model.clone(),
+                answers: answers.clone(),
+                model: model.clone(),
                 pack: format!("{}/{}", self.pack.id, self.pack.version),
             },
             enrichment: facts,
@@ -429,10 +657,6 @@ impl StandardPipeline {
             if object.remove("callback_token").is_some() {
                 object.insert("callback_token_present".into(), Value::Bool(true));
             }
-        }
-        let mut answers_value = BTreeMap::new();
-        for (k, v) in response.answers {
-            answers_value.insert(k, serde_json::to_value(v).unwrap_or(Value::Null));
         }
         let case = CaseRecord {
             id: case_id.into(),
@@ -517,4 +741,29 @@ fn existing_or_new_case_id(
         }
     }
     Ok(format!("c_{}", Uuid::new_v4().simple()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_errors_are_distinct_and_respect_shadow_mode() {
+        for shadow in [true, false] {
+            let result =
+                resolve_policy_result(Err(PolicyError::Expression("test failure".into())), shadow);
+            assert_eq!(result.policy_name, "policy-error");
+            assert!(result.reason.contains("test failure"));
+            assert_eq!(result.requested_action, PolicyAction::Escalate);
+            assert_eq!(result.shadowed, shadow);
+            assert_eq!(
+                result.action,
+                if shadow {
+                    PolicyAction::Annotate
+                } else {
+                    PolicyAction::Escalate
+                }
+            );
+        }
+    }
 }

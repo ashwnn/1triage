@@ -56,6 +56,10 @@ fn entities_alias_is_a_vec_and_entity_keys_are_canonical() {
 #[test]
 fn fingerprint_is_stable_dedupes_entities_and_is_tenant_sensitive() {
     let alert = test_alert("a-1", "tenant-a", 1_767_000_000);
+    assert_eq!(
+        alert.fingerprint(),
+        "f0b7465282ec9b756d15780c6cd10cac7dabf7e58e17f70a61390789c849d9cf"
+    );
     let mut reordered = test_alert("a-2", "tenant-a", 1_767_000_030);
     reordered.entities.reverse();
     reordered.raw = json!({"different":"raw occurrence data"});
@@ -67,6 +71,19 @@ fn fingerprint_is_stable_dedupes_entities_and_is_tenant_sensitive() {
 
     let later_window = test_alert("a-1", "tenant-a", 1_767_000_061);
     assert_ne!(alert.fingerprint(), later_window.fingerprint());
+}
+
+#[test]
+fn correlation_key_ignores_time_but_not_correlation_material() {
+    let alert = test_alert("a-1", "tenant-a", 1_767_000_000);
+    let mut later = test_alert("a-2", "tenant-a", 1_767_010_000);
+    later.entities.reverse();
+    assert_eq!(alert.correlation_key(), later.correlation_key());
+    later.rule.id = "different".into();
+    assert_ne!(alert.correlation_key(), later.correlation_key());
+    later.rule.id = alert.rule.id.clone();
+    later.tenant_id = "other".into();
+    assert_ne!(alert.correlation_key(), later.correlation_key());
 }
 
 #[test]
