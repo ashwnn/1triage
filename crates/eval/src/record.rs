@@ -1,0 +1,338 @@
+//! Stable scored-record contract and label ingestion.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::{self, BufRead};
+use triage_core::Answer;
+
+/// Schema marker for scored JSONL records.
+pub const SCORED_SCHEMA: &str = "1triage.scored/v1";
+
+/// Model input configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoringArm {
+    /// Alert-only model input.
+    Unenriched,
+    /// Alert and enrichment facts.
+    Enriched,
+}
+
+/// Outcome of an attempted scoring request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreStatus {
+    /// A provider returned a response.
+    Scored,
+    /// A provider request failed.
+    ProviderError,
+    /// The request was not attempted.
+    Skipped,
+}
+
+/// Minimal structured enrichment fact.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactLite {
+    /// Fact provider.
+    pub source: String,
+    /// Entity the fact refers to.
+    pub entity: String,
+    /// Fact key.
+    pub key: String,
+    /// Fact value.
+    pub value: Value,
+}
+
+/// Input features needed for offline analysis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlertFeatures {
+    /// Source alert identifier.
+    pub alert_id: String,
+    /// SIEM source.
+    pub source: String,
+    /// Detection rule identifier.
+    pub rule_id: Option<String>,
+    /// Detection rule name.
+    pub rule_name: Option<String>,
+    /// Ordinal normalized severity, when known.
+    pub severity_rank: Option<u8>,
+    /// Alert occurrence time when known.
+    pub time: Option<DateTime<Utc>>,
+    /// Correlation key excluding time.
+    pub correlation_key: String,
+    /// SHA-256 digest of the canonical alert-only model state.
+    pub content_hash: String,
+    /// Whether the prompt-injection guard fired.
+    pub guard_detected: bool,
+    /// Prompt-injection guard score.
+    pub guard_score: f64,
+    /// Structured facts available to the enriched arm.
+    pub facts: Vec<FactLite>,
+}
+
+/// Recorded policy outcome, preserving shadow-mode intent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyDecision {
+    /// Effective action.
+    pub action: String,
+    /// Action requested by policy.
+    pub requested_action: String,
+    /// Matching rule.
+    pub rule: Option<String>,
+    /// Whether shadow mode altered the action.
+    pub shadowed: bool,
+}
+
+/// Provider usage data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsageLite {
+    /// Input tokens.
+    pub input_tokens: u64,
+    /// Output tokens.
+    pub output_tokens: u64,
+    /// Reported cost, if available.
+    pub cost_usd: Option<f64>,
+}
+
+/// One scored (alert, arm) JSONL record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoredRecord {
+    /// Schema marker.
+    pub schema: String,
+    /// Scoring arm.
+    pub arm: ScoringArm,
+    /// Request outcome.
+    pub status: ScoreStatus,
+    /// Coarse error category.
+    pub error_kind: Option<String>,
+    /// Error description.
+    pub error: Option<String>,
+    /// Alert features.
+    pub features: AlertFeatures,
+    /// Original provider answers.
+    pub raw_answers: BTreeMap<String, Answer>,
+    /// Answers after deterministic guardrails.
+    pub effective_answers: BTreeMap<String, Answer>,
+    /// Policy outcome.
+    pub policy: Option<PolicyDecision>,
+    /// Provider request latency.
+    pub latency_ms: f64,
+    /// Token and cost usage.
+    pub usage: UsageLite,
+    /// Provider model identity.
+    pub model: Option<String>,
+    /// UTF-8 size of the model-visible state.
+    pub state_bytes: usize,
+}
+
+/// Ground truth for one alert.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    /// Source alert identifier.
+    pub alert_id: String,
+    /// Whether review was required.
+    pub review_required: bool,
+    /// Evaluation category.
+    pub category: Option<String>,
+    /// Ground-truth verdict.
+    pub verdict: Option<String>,
+    /// Group used to prevent train/test leakage.
+    pub group: Option<String>,
+    /// Group identifying a contextual contrast pair.
+    pub contrast_group: Option<String>,
+    /// Optional label time.
+    pub time: Option<DateTime<Utc>>,
+    /// Identifier of the clean twin, if this is an injection variant.
+    pub injection_of: Option<String>,
+    /// Ground-truth severity.
+    pub severity: Option<String>,
+    /// Ground-truth attack tactic.
+    pub attack_tactic: Option<String>,
+    /// Ground-truth injection indicator.
+    pub is_prompt_injection: Option<bool>,
+    /// Ground-truth human-review indicator.
+    pub needs_human: Option<bool>,
+}
+
+/// Labels loaded from JSONL, including rejected row count.
+#[derive(Debug, Default)]
+pub struct LabelLoad {
+    /// Accepted labels in source order.
+    pub labels: Vec<Label>,
+    /// Malformed or unmappable nonempty lines.
+    pub rejected: usize,
+}
+
+/// Load label or `1triage.disposition/v1` JSONL, rejecting ambiguous rows.
+pub fn load_labels(reader: impl BufRead) -> io::Result<LabelLoad> {
+    let mut result = LabelLoad::default();
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        match parse_label(&line) {
+            Some(label) => result.labels.push(label),
+            None => result.rejected += 1,
+        }
+    }
+    Ok(result)
+}
+
+/// Scored records read from a resumable JSONL stream.
+#[derive(Debug, Default)]
+pub struct ScoredLoad {
+    /// Complete, valid records in file order.
+    pub records: Vec<ScoredRecord>,
+    /// Number of incomplete trailing lines discarded, either zero or one.
+    pub truncated_lines: usize,
+    /// Bytes to retain before appending; excludes an incomplete trailing line.
+    pub valid_bytes: u64,
+    /// Whether a valid last record needs a newline before appending.
+    pub needs_newline: bool,
+}
+
+/// Load scored JSONL, tolerating only a malformed, unterminated final line.
+///
+/// Complete malformed lines and unknown schema versions are errors. The caller
+/// must truncate to `valid_bytes` before appending if `truncated_lines` is one,
+/// and insert a newline first if `needs_newline` is true.
+pub fn load_scored(mut reader: impl BufRead) -> io::Result<ScoredLoad> {
+    let mut result = ScoredLoad::default();
+    let mut bytes = Vec::new();
+    let mut line_number = 0usize;
+    loop {
+        bytes.clear();
+        let count = reader.read_until(b'\n', &mut bytes)?;
+        if count == 0 {
+            return Ok(result);
+        }
+        line_number += 1;
+        let terminated = bytes.ends_with(b"\n");
+        let trimmed = bytes.iter().all(u8::is_ascii_whitespace);
+        if trimmed {
+            result.valid_bytes += count as u64;
+            result.needs_newline = !terminated;
+            continue;
+        }
+        match serde_json::from_slice::<ScoredRecord>(&bytes) {
+            Ok(record) if record.schema == SCORED_SCHEMA => {
+                result.records.push(record);
+                result.valid_bytes += count as u64;
+                result.needs_newline = !terminated;
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unsupported scored schema on line {line_number}"),
+                ));
+            }
+            Err(_) if !terminated && serde_json::from_slice::<Value>(&bytes).is_err() => {
+                result.truncated_lines = 1;
+                return Ok(result);
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid scored record on line {line_number}: {error}"),
+                ));
+            }
+        }
+    }
+}
+
+fn parse_label(line: &str) -> Option<Label> {
+    let mut value: Value = serde_json::from_str(line).ok()?;
+    let object = value.as_object_mut()?;
+    let disposition =
+        object.get("schema").and_then(Value::as_str) == Some("1triage.disposition/v1");
+    let review = if let Some(review) = object.get("review_required") {
+        review.as_bool()?
+    } else if disposition {
+        match object.get("disposition")?.as_str()? {
+            "true_positive" | "malicious" | "suspicious" | "escalated" | "needs_review"
+            | "incident" => true,
+            "false_positive" | "benign" | "benign_positive" | "benign_authorized" | "duplicate"
+            | "closed_no_action" => false,
+            _ => return None,
+        }
+    } else {
+        object.get("needs_human")?.as_bool()?
+    };
+    object.insert("review_required".into(), Value::Bool(review));
+    if disposition && !object.contains_key("time") {
+        if let Some(closed_at) = object.get("closed_at").cloned() {
+            object.insert("time".into(), closed_at);
+        }
+    }
+    let label: Label = serde_json::from_value(value).ok()?;
+    if label.alert_id.trim().is_empty() {
+        return None;
+    }
+    Some(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_loading_and_dispositions_reject_unknowns() {
+        let data = concat!(
+            "{\"alert_id\":\"a\",\"needs_human\":true}\n",
+            "{\"alert_id\":\"b\",\"review_required\":false,\"needs_human\":true}\n",
+            "{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"c\",\"disposition\":\"incident\"}\n",
+            "{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"d\",\"disposition\":\"benign_authorized\"}\n",
+            "{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"e\",\"disposition\":\"unknown\"}\n",
+            "{\"alert_id\":\"f\"}\n",
+            "bad\n",
+        );
+        let loaded = load_labels(data.as_bytes()).unwrap();
+        assert_eq!(loaded.rejected, 3);
+        assert_eq!(
+            loaded
+                .labels
+                .iter()
+                .map(|l| l.review_required)
+                .collect::<Vec<_>>(),
+            [true, false, true, false]
+        );
+    }
+
+    #[test]
+    fn incomplete_final_record_is_counted_but_complete_corruption_is_rejected() {
+        let text = b"\n{\"schema\":\"1triage.scored/v1\"";
+        let loaded = load_scored(text.as_slice()).unwrap();
+        assert_eq!(loaded.truncated_lines, 1);
+        assert_eq!(loaded.valid_bytes, 1);
+        assert!(!loaded.needs_newline);
+        assert!(load_scored(b"{bad}\n".as_slice()).is_err());
+        assert!(load_scored(b"{}".as_slice()).is_err());
+    }
+
+    #[test]
+    fn valid_final_record_without_newline_needs_separator() {
+        let record = r#"{"schema":"1triage.scored/v1","arm":"unenriched","status":"scored","features":{"alert_id":"a","source":"x","correlation_key":"x","content_hash":"x","guard_detected":false,"guard_score":0.0,"facts":[]},"raw_answers":{},"effective_answers":{},"latency_ms":0.0,"usage":{"input_tokens":0,"output_tokens":0},"state_bytes":0}"#;
+        let loaded = load_scored(record.as_bytes()).unwrap();
+        assert_eq!(loaded.records.len(), 1);
+        assert!(loaded.needs_newline);
+        let partial = format!("{record}\n{{");
+        let loaded = load_scored(partial.as_bytes()).unwrap();
+        assert_eq!(loaded.records.len(), 1);
+        assert_eq!(loaded.truncated_lines, 1);
+        assert!(!loaded.needs_newline);
+        assert_eq!(loaded.valid_bytes, (record.len() + 1) as u64);
+    }
+
+    #[test]
+    fn labels_preserve_contrast_group() {
+        let loaded = load_labels(
+            b"{\"alert_id\":\"a\",\"review_required\":true,\"contrast_group\":\"pair\"}\n"
+                .as_slice(),
+        )
+        .unwrap();
+        assert_eq!(loaded.labels[0].contrast_group.as_deref(), Some("pair"));
+    }
+}

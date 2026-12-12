@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/core",
+    "crates/eval",
     "crates/providers",
     "crates/enrich",
     "crates/ingest",
@@ -18,6 +19,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 triage-core = { path = "crates/core" }
+triage-eval = { path = "crates/eval" }
 triage-providers = { path = "crates/providers" }
 triage-enrich = { path = "crates/enrich" }
 triage-ingest = { path = "crates/ingest" }
