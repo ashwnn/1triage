@@ -10,6 +10,8 @@ Content-Type: application/json
 
 The integration script normalizes the Wazuh alert into `1triage.ingest/v1` while preserving the original alert in `raw`.
 
+> **Reference integration:** `plugins/wazuh/` (installer, `custom-1triage` envelope script, tests) is the integration validated end to end against a real Wazuh 4.14 manager in `deploy/wazuh-lab/` and documented in `docs/wazuh.md`. The `custom-1triage` in this directory is an older, client-side-normalizing variant kept for compatibility. Do not install both under the same name. Differences: it sends a canonical `1triage.ingest/v1` alert (`external_id`, `raw`, client-computed `severity` using the table below) instead of the plugin envelope, so its severities differ from the server-side Wazuh normalizer (which maps levels 3-4 low, 5-7 medium, 8-11 high, 12+ critical); it reads `TRIAGE_TIMEOUT_SECONDS`/`TRIAGE_RETRIES` from the environment (which integratord does not pass through); and it has no plain-HTTP guard. The write-back helper `wazuh_writeback.py` is independent of which forwarder you use.
+
 ## Contents
 
 | Path | Purpose |
