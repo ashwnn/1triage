@@ -7,9 +7,8 @@
 # Every value written as ${NAME} is read from the environment at startup
 # (`${NAME:-default}` supplies a default). Put the secrets in a root-only
 # EnvironmentFile, a container secret, or your secret manager; never in this
-# file. NOTE: an unset secret variable expands to an empty string and the
-# corresponding API key is silently not created (requests then fail with 401);
-# check `journalctl -u 1triage` / container logs after the first start.
+# file. Unset variables without defaults stop startup, including references
+# inside disabled adapters; remove unused references or provide their values.
 #
 # Only keys that `1triage serve --config` implements today are used here; see
 # docs/configuration.md for the full target schema.
@@ -87,9 +86,7 @@ providers:
 # top-level `mode: shadow` keeps it in shadow.
 #
 # Sinks: leave escalation sinks out (or point them at a non-production
-# receiver) during shadow evaluation. See "Known issues" in docs/wazuh.md:
-# at the time of writing, shadow-mode annotate records are queued for the sink
-# named by the policy rule that matched.
+# receiver) during shadow evaluation. Annotated cases use siem_writeback only.
 sinks: {}
 
 outbox:

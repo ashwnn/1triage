@@ -51,8 +51,8 @@ providers:
 # No policy section: the packaged soc-triage/v1 policy is used, and top-level
 # `mode: shadow` keeps it in shadow (nothing dropped, nothing delivered).
 # No sinks: in shadow mode escalations are recorded as requested actions only.
-# (Shadow-mode annotate records are still queued for the matched rule's sink
-# and dead-lettered as "unknown sink"; see docs/wazuh.md, Known issues.)
+# Annotated cases are queued for siem_writeback; with no sink configured they
+# are dead-lettered as "unknown sink".
 sinks: {}
 
 outbox:

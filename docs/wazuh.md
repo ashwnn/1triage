@@ -203,8 +203,9 @@ TRIAGE_READONLY_API_KEY=itg_...
 # OPENROUTER_API_KEY=...               # when the openrouter adapter is enabled
 ```
 
-An unset variable expands to an empty string and the corresponding key is
-silently not created (requests then get 401). After starting, check:
+An unset variable without a default stops startup, including references in
+disabled adapters. Remove unused adapter examples or provide their referenced
+variables. After starting, check:
 
 ```bash
 curl -fsS https://1triage.example.com/healthz
@@ -369,7 +370,7 @@ script printed>`, then `Exit status was: N`.
 | Exit `4`, `timed out` / `Network is unreachable` | 1triage or the proxy is down or slow. Default is 8 s timeout and 1 retry. integratord runs integrations **one at a time**, so a slow endpoint backs up every later alert: lower `timeout_seconds` in `<options>` and keep the decision provider timeout well under it. |
 | Alerts in `alerts.json` but integratord never sends them | Below `<level>`, not in `<group>`/`<rule_id>`/`<event_location>`, or `alert_format` is not `json`. Filters are AND-ed; values inside one tag are OR-ed. |
 | Nothing at all reaches integratord | The event never became an alert: below `log_alert_level`, or the rule is level 0. Test the log line with `/var/ossec/bin/wazuh-logtest`. |
-| Same alert appears twice in 1triage logs | Re-delivery is idempotent on the Wazuh alert id (`duplicate: true`), but see Known issues. |
+| Same alert appears twice in 1triage logs | Re-delivery is idempotent on the Wazuh alert id (`duplicate: true`). |
 | Hosts missing from cases for syslog collected by the manager | Needs a 1triage build with `predecoder.hostname` support (this branch); `agent.name` is the manager for such logs. |
 
 Manual script test on the manager, without integratord:
@@ -415,15 +416,6 @@ visible in the process list); prefer the integratord path.
 Found during the lab run at the commit recorded in
 [`RUN.md`](../eval/operational/wazuh-lab/RUN.md):
 
-- **Shadow-mode cases are queued for the escalation sink.** In shadow mode the
-  case action is `annotate`, but the outbox row is created for the sink named
-  by the policy rule that would have fired (`grok-soc-bot` in the packaged
-  policy). With that sink configured, shadow cases would be delivered to it.
-  Until fixed, do not configure escalation sinks pointing at live agents or
-  channels during shadow evaluation.
-- **Re-delivery re-runs the decision.** Posting an already-ingested alert id
-  returns `duplicate: true` without new alerts or cases, but repeats the
-  decision call and enqueues another outbox row.
 - **No delivery queue in Wazuh.** integratord does not retry or buffer: an
   alert that fails delivery (1triage down, timeout, 5xx after the script's one
   retry) is never re-sent. Monitor `Unable to run integration for

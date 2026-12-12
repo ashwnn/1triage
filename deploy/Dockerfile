@@ -20,7 +20,9 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY packs ./packs
 
+# Keep the image's pinned Rust toolchain; do not copy rust-toolchain.toml.
 RUN cargo build --locked --release -p triage-cli --target "${TARGET_TRIPLE}" \
     && mkdir -p /out/data \
     && cp "target/${TARGET_TRIPLE}/release/1triage" /out/1triage \
