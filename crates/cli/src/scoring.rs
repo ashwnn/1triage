@@ -50,6 +50,14 @@ pub fn parse_arms(text: &str) -> Result<Vec<ScoringArm>> {
     Ok(arms)
 }
 
+/// Stable lowercase arm name.
+pub fn arm_name(arm: ScoringArm) -> &'static str {
+    match arm {
+        ScoringArm::Unenriched => "unenriched",
+        ScoringArm::Enriched => "enriched",
+    }
+}
+
 /// Stable lowercase status name.
 pub fn status_name(status: ScoreStatus) -> &'static str {
     match status {

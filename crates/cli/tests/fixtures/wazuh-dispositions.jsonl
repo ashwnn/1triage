@@ -1,0 +1,5 @@
+{"schema":"1triage.disposition/v1","alert_id":"wz-1001","disposition":"false_positive","closed_at":"2026-03-01T10:00:00Z"}
+{"schema":"1triage.disposition/v1","alert_id":"wz-1002","disposition":"benign_authorized","closed_at":"2026-03-01T11:00:00Z"}
+{"schema":"1triage.disposition/v1","alert_id":"wz-1003","disposition":"incident","closed_at":"2026-03-02T12:00:00Z"}
+{"schema":"1triage.disposition/v1","alert_id":"wz-1004","disposition":"false_positive","closed_at":"2026-03-03T13:00:00Z"}
+{"schema":"1triage.disposition/v1","alert_id":"wz-1005","disposition":"true_positive","closed_at":"2026-03-04T14:00:00Z"}

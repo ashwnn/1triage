@@ -6,6 +6,7 @@ mod config;
 mod eval_cmd;
 mod manifest;
 mod outputs;
+mod replay_cmd;
 mod scoring;
 mod session;
 
@@ -60,14 +61,8 @@ enum Command {
     Eval(Box<eval_cmd::EvalArgs>),
     /// Analyze an existing scored JSONL file offline (no provider calls).
     Analyze(Box<analyze_cmd::AnalyzeArgs>),
-    /// Replay a JSON-lines alert file into the local pipeline.
-    Replay {
-        /// Source type.
-        #[arg(long, default_value = "generic")]
-        source: String,
-        /// JSONL input.
-        input: PathBuf,
-    },
+    /// Replay historical SIEM alerts (JSONL), optionally with analyst dispositions.
+    Replay(Box<replay_cmd::ReplayArgs>),
     /// Send a synthetic canary payload to a running server.
     Canary {
         /// Server base URL.
@@ -102,10 +97,7 @@ async fn main() -> Result<()> {
         }
         Command::Eval(args) => eval_cmd::run(*args).await?,
         Command::Analyze(args) => analyze_cmd::run(*args)?,
-        Command::Replay { source, input } => {
-            replay(source, input).await?;
-            0
-        }
+        Command::Replay(args) => replay_cmd::run(*args).await?,
         Command::Canary { server, api_key } => {
             canary(server, api_key).await?;
             0
@@ -310,35 +302,6 @@ async fn score(source: String, input: PathBuf) -> Result<()> {
         }))?
     );
     Ok(())
-}
-
-async fn replay(source: String, input: PathBuf) -> Result<()> {
-    let pipeline = memory_pipeline("http://localhost")?;
-    let text =
-        std::fs::read_to_string(&input).with_context(|| format!("read {}", input.display()))?;
-    let mut accepted = 0usize;
-    let mut errors = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<Value>(line) {
-            Ok(payload) => match pipeline.submit("replay", &source, payload).await {
-                Ok(_) => accepted += 1,
-                Err(err) => errors.push(json!({"line": index + 1, "error": err.to_string()})),
-            },
-            Err(err) => errors.push(json!({"line": index + 1, "error": err.to_string()})),
-        }
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({"accepted": accepted, "errors": errors}))?
-    );
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        std::process::exit(2)
-    }
 }
 
 async fn canary(server: String, api_key: String) -> Result<()> {

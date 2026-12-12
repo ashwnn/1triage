@@ -1,0 +1,87 @@
+//! Historical `replay` of SIEM JSONL with analyst dispositions.
+
+mod common;
+
+use common::*;
+use serde_json::Value;
+use std::path::Path;
+
+#[test]
+fn replay_counts_malformed_lines_and_analyzes_dispositions() {
+    let root = temp_dir("replay");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let out = root.join("out");
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            fixtures.join("wazuh-replay.jsonl").to_str().unwrap(),
+            "--labels",
+            fixtures.join("wazuh-dispositions.jsonl").to_str().unwrap(),
+            "--compare-baselines",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_success(&output);
+    let result = stdout_json(&output);
+    assert_eq!(result["schema"], "1triage.eval-result/v3");
+    assert_eq!(result["input"]["malformed_line_count"], 1);
+    assert_eq!(result["input"]["malformed_lines"][0]["line"], 3);
+    assert_eq!(result["input"]["alerts"], 5);
+    assert_eq!(result["input"]["labels"], 5);
+    assert!(out.join("analysis.json").is_file());
+    assert!(out.join("report.html").is_file());
+    assert_eq!(scored_lines(&out.join("scored.jsonl")).len(), 10);
+    let manifest = read_json(&out.join("manifest.json"));
+    assert_eq!(manifest["command"], "replay");
+    assert_eq!(manifest["evidence_class"], "replay");
+    assert_eq!(manifest["input"]["malformed_line_count"], 1);
+}
+
+#[test]
+fn replay_without_labels_reports_action_distribution() {
+    let root = temp_dir("replay-nolabels");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    // Positional input is kept as an alias for --input.
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--arms",
+            "unenriched",
+            fixtures.join("wazuh-replay.jsonl").to_str().unwrap(),
+        ],
+    );
+    assert_success(&output);
+    let result = stdout_json(&output);
+    assert_eq!(result["schema"], "1triage.replay-result/v1");
+    assert_eq!(result["arms"]["unenriched"]["records"], 5);
+    assert!(result["arms"].get("enriched").is_none());
+    assert_eq!(result["out"], Value::Null);
+    // Nothing is written without --out.
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[test]
+fn replay_with_only_malformed_input_fails() {
+    let root = temp_dir("replay-bad");
+    let input = root.join("bad.jsonl");
+    std::fs::write(&input, "nope\n{broken\n").unwrap();
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            input.to_str().unwrap(),
+        ],
+    );
+    assert!(!output.status.success());
+}
