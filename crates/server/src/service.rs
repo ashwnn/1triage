@@ -13,7 +13,8 @@ use std::time::Instant;
 use triage_core::{
     assess_prompt_injection, injection_probability_floor, Alert, Answer, DecisionRequest,
     EntityType, Fact, ModelInfo, PolicyAction, PolicyError, PolicyExplanation, PolicyOutcome,
-    PolicySet, PromptInjectionAssessment, QuestionPack, StateBuilder, Usage,
+    PolicySet, PromptInjectionAssessment, QuestionPack, RedactionConfig, Redactor, StateBuilder,
+    Usage,
 };
 use triage_enrich::{EgressClass, Enricher, EnrichmentEngine, EnrichmentOptions, EnrichmentTier};
 use triage_ingest::{normalize_source, parse_time_value, FieldMap, GenericNormalizer, Normalizer};
@@ -80,6 +81,7 @@ pub struct StandardPipeline {
     pack: QuestionPack,
     policy: PolicySet,
     public_base_url: String,
+    redactor: Option<Redactor>,
 }
 
 impl std::fmt::Debug for StandardPipeline {
@@ -105,6 +107,7 @@ impl StandardPipeline {
             pack,
             policy,
             public_base_url: public_base_url.into().trim_end_matches('/').to_string(),
+            redactor: None,
         })
     }
 
@@ -112,6 +115,14 @@ impl StandardPipeline {
     pub fn with_shadow_mode(mut self, shadow_mode: bool) -> Self {
         self.policy = self.policy.with_shadow_mode(shadow_mode);
         self
+    }
+
+    /// Configure redaction of the state sent to decision providers.
+    pub fn with_redaction(mut self, config: RedactionConfig) -> Result<Self, PipelineError> {
+        self.redactor = Some(Redactor::from_config(&config).map_err(|error| {
+            PipelineError::Internal(format!("invalid redaction configuration: {error}"))
+        })?);
+        Ok(self)
     }
 
     /// Access the backing store for local CLI/evaluation reporting.
@@ -208,6 +219,17 @@ impl StandardPipeline {
                 .is_some();
             if duplicate {
                 duplicates += 1;
+                if let Some(case_id) = self
+                    .store
+                    .case_id_for_alert(tenant_id, &alert.id)
+                    .map_err(|e| PipelineError::Internal(e.to_string()))?
+                {
+                    alert_ids.push(alert.id.clone());
+                    if !case_ids.contains(&case_id) {
+                        case_ids.push(case_id);
+                    }
+                    continue;
+                }
             }
             let record = AlertRecord {
                 id: alert.id.clone(),
@@ -225,16 +247,14 @@ impl StandardPipeline {
             alert_ids.push(alert.id.clone());
 
             let case_id = existing_or_new_case_id(&self.store, tenant_id, &fingerprint)?;
-            if !duplicate || !case_ids.contains(&case_id) {
-                self.process_case(
-                    tenant_id,
-                    &case_id,
-                    &fingerprint,
-                    vec![alert],
-                    trusted_facts.clone(),
-                )
-                .await?;
-            }
+            self.process_case(
+                tenant_id,
+                &case_id,
+                &fingerprint,
+                vec![alert],
+                trusted_facts.clone(),
+            )
+            .await?;
             if !case_ids.contains(&case_id) {
                 case_ids.push(case_id);
             }
@@ -510,7 +530,11 @@ impl StandardPipeline {
                 facts.extend(local_facts);
             }
         }
-        let state = StateBuilder::default()
+        let mut builder = StateBuilder::default();
+        if let Some(redactor) = &self.redactor {
+            builder = builder.with_redactor(redactor.clone());
+        }
+        let state = builder
             .build(alerts, &facts)
             .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
         let request = DecisionRequest {
@@ -693,15 +717,11 @@ impl StandardPipeline {
                 .map_err(|e| PipelineError::Internal(e.to_string()))?;
         }
         if outcome.action != PolicyAction::Drop {
-            let sink =
-                outcome
-                    .sink
-                    .as_deref()
-                    .unwrap_or(if outcome.action == PolicyAction::Escalate {
-                        "default"
-                    } else {
-                        "siem_writeback"
-                    });
+            let sink = if outcome.action == PolicyAction::Escalate {
+                outcome.sink.as_deref().unwrap_or("default")
+            } else {
+                "siem_writeback"
+            };
             self.store
                 .enqueue_outbox(
                     tenant_id,

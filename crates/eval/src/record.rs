@@ -62,7 +62,7 @@ pub struct AlertFeatures {
     pub time: Option<DateTime<Utc>>,
     /// Correlation key excluding time.
     pub correlation_key: String,
-    /// SHA-256 digest of the canonical alert-only model state.
+    /// SHA-256 digest of normalized unredacted alert-only state for internal duplicate detection.
     pub content_hash: String,
     /// Whether the prompt-injection guard fired.
     pub guard_detected: bool,
@@ -301,6 +301,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true, false, true, false]
         );
+    }
+
+    #[test]
+    fn replay_disposition_accepts_schema_and_extra_fields() {
+        let data = br#"{"schema":"1triage.disposition/v1","alert_id":"wazuh-1","disposition":"incident","category":"malware","closed_at":"2026-02-01T00:00:00Z","extra":"ignored"}"#;
+        let result = load_labels(data.as_slice()).unwrap();
+        assert_eq!(result.rejected, 0);
+        assert_eq!(result.labels.len(), 1);
+        assert!(result.labels[0].review_required);
+        assert_eq!(result.labels[0].alert_id, "wazuh-1");
+        assert_eq!(result.labels[0].category.as_deref(), Some("malware"));
+        assert!(result.labels[0].time.is_some());
     }
 
     #[test]

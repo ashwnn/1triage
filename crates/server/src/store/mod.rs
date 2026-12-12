@@ -502,6 +502,22 @@ impl Store {
         Ok(())
     }
 
+    /// Find a case already associated with a tenant's alert, including closed cases.
+    pub fn case_id_for_alert(&self, tenant_id: &str, alert_id: &str) -> Result<Option<String>> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT c.id FROM cases c
+             JOIN case_alerts ca ON ca.case_id = c.id
+             JOIN alerts a ON a.id = ca.alert_id
+             WHERE c.tenant_id = ?1 AND a.tenant_id = ?1 AND a.id = ?2
+             ORDER BY c.created_at, c.id LIMIT 1",
+            params![tenant_id, alert_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)
+    }
+
     /// List alerts attached to a case.
     pub fn alerts_for_case(&self, tenant_id: &str, case_id: &str) -> Result<Vec<AlertRecord>> {
         let conn = self.lock();
