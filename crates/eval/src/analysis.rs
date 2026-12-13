@@ -1821,19 +1821,49 @@ fn evaluate_target(arm: &ArmEvaluation<'_, '_>, target: f64) -> Value {
     test_point
 }
 
-fn oracle_curve(test: &[Observation<'_>], dedupe: bool, window: u64) -> Vec<Value> {
-    let mut scores: Vec<f64> = test.iter().filter_map(|o| o.prediction.score).collect();
-    scores.sort_by(|a, b| b.total_cmp(a));
-    scores.dedup_by(|a, b| *a == *b);
-    std::iter::once(None)
-        .chain(scores.into_iter().map(Some))
-        .map(|threshold| {
-            let (counts, _, _) = evaluate(test, threshold, dedupe, window);
+fn thin_oracle_curve(points: Vec<(Option<f64>, Counts)>) -> Vec<Value> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let mut best_by_covered = BTreeMap::<usize, usize>::new();
+    for (index, (threshold, counts)) in points.iter().enumerate() {
+        let best = best_by_covered.entry(counts.covered).or_insert(index);
+        let (best_threshold, best_counts) = &points[*best];
+        if counts.investigations < best_counts.investigations
+            || (counts.investigations == best_counts.investigations
+                && threshold.unwrap_or(f64::INFINITY) > best_threshold.unwrap_or(f64::INFINITY))
+        {
+            *best = index;
+        }
+    }
+    let mut retained: BTreeSet<usize> = best_by_covered.into_values().collect();
+    retained.insert(0);
+    retained.insert(points.len() - 1);
+    points
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| retained.contains(index))
+        .map(|(_, (threshold, counts))| {
             json!({"threshold": threshold, "threshold_infinite": threshold.is_none(),
                 "recall": counts.recall(), "workload_reduction": counts.workload_reduction(),
                 "precision": counts.precision()})
         })
         .collect()
+}
+
+fn oracle_curve(test: &[Observation<'_>], dedupe: bool, window: u64) -> (Vec<Value>, usize) {
+    let mut scores: Vec<f64> = test.iter().filter_map(|o| o.prediction.score).collect();
+    scores.sort_by(|a, b| b.total_cmp(a));
+    scores.dedup_by(|a, b| *a == *b);
+    let points: Vec<_> = std::iter::once(None)
+        .chain(scores.into_iter().map(Some))
+        .map(|threshold| {
+            let (counts, _, _) = evaluate(test, threshold, dedupe, window);
+            (threshold, counts)
+        })
+        .collect();
+    let total = points.len();
+    (thin_oracle_curve(points), total)
 }
 
 fn secondary_discrimination(name: &str, units: &[Unit<'_>], enriched: bool) -> Value {
@@ -1905,7 +1935,7 @@ fn evaluate_arms(
         } else {
             arm_results.insert(
                 name.to_string(),
-                json!({"available": false, "targets": [], "test_set_oracle_curve": []}),
+                json!({"available": false, "targets": [], "test_set_oracle_curve": [], "curve_points_total": 0}),
             );
         }
     }
@@ -1970,7 +2000,7 @@ fn evaluate_arm(
         .iter()
         .map(|&target| evaluate_target(&arm, target))
         .collect();
-    let curve = oracle_curve(&test_items, dedupe, config.dedupe_window_secs);
+    let (curve, curve_points_total) = oracle_curve(&test_items, dedupe, config.dedupe_window_secs);
     let rank_values: Vec<(f64, bool)> = test_items
         .iter()
         .filter_map(|o| {
@@ -1986,7 +2016,8 @@ fn evaluate_arm(
     let mut result = json!({"available": true, "dedupe": dedupe,
             "enrichment_available": enriched_available, "informative": name != "siem_severity" || ranks.len() >= 2,
             "coefficients": if base == "hybrid" { coefficients.clone() } else { None },
-            "targets": metrics, "test_set_oracle_curve": curve, "discrimination": discrimination(&rank_values)});
+            "targets": metrics, "test_set_oracle_curve": curve, "curve_points_total": curve_points_total,
+            "discrimination": discrimination(&rank_values)});
     if matches!(name, "model" | "model_enriched" | "pipeline" | "hybrid") {
         result["secondary_discrimination"] =
             secondary_discrimination(name, units, enriched_available);
@@ -1996,6 +2027,7 @@ fn evaluate_arm(
         result["requested_actions"] = json!(requested);
         result["effective_actions"] = json!(effective);
         result["test_set_oracle_curve"] = json!([]);
+        result["curve_points_total"] = json!(0);
         result["discrimination"] = Value::Null;
     }
     Some((scores, result))
@@ -2637,6 +2669,67 @@ mod tests {
             ..AnalysisConfig::default()
         };
         (records, labels, config)
+    }
+
+    #[test]
+    fn oracle_frontier_keeps_best_per_recall_and_both_endpoints() {
+        let point = |threshold, investigations, covered| {
+            (
+                threshold,
+                Counts {
+                    alerts: 10,
+                    positive: 4,
+                    covered,
+                    escalated: investigations,
+                    investigations,
+                },
+            )
+        };
+        let points = vec![
+            point(None, 0, 0),
+            point(Some(0.95), 1, 0),
+            point(Some(0.8), 2, 1),
+            point(Some(0.9), 2, 1),
+            point(Some(0.7), 3, 1),
+            point(Some(0.6), 4, 2),
+            point(Some(0.5), 4, 3),
+            point(Some(0.1), 10, 3),
+        ];
+        let curve = thin_oracle_curve(points);
+        let thresholds: Vec<_> = curve
+            .iter()
+            .map(|point| point["threshold"].as_f64())
+            .collect();
+        assert_eq!(
+            thresholds,
+            vec![None, Some(0.9), Some(0.6), Some(0.5), Some(0.1)]
+        );
+        assert!(curve[0]["threshold_infinite"].as_bool().unwrap());
+        for pair in curve.windows(2) {
+            assert!(pair[0]["recall"].as_f64().unwrap() <= pair[1]["recall"].as_f64().unwrap());
+            assert!(
+                pair[0]["workload_reduction"].as_f64().unwrap()
+                    >= pair[1]["workload_reduction"].as_f64().unwrap()
+            );
+        }
+        assert!(thin_oracle_curve(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn oracle_curves_record_total_for_available_and_unavailable_arms() {
+        let (records, labels, config) = corpus();
+        let analysis = analyze(&records, &labels, &config);
+        let pipeline = &analysis.arms["pipeline"];
+        assert_eq!(pipeline["curve_points_total"], 3);
+        assert!(pipeline["test_set_oracle_curve"].as_array().unwrap().len() <= 3);
+        assert_eq!(
+            analysis.arms["pipeline_default_policy"]["curve_points_total"],
+            0
+        );
+        let empty = analyze(&[], &[], &config);
+        assert_eq!(empty.arms["model"]["curve_points_total"], 0);
+        assert_eq!(empty.arms["escalate_all"]["curve_points_total"], 1);
+        assert!(empty.arms["escalate_all"]["test_set_oracle_curve"][0]["recall"].is_null());
     }
 
     #[test]

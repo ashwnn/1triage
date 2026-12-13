@@ -330,7 +330,7 @@ fn axes(svg: &mut String, xmin: f64, title_x: &str, title_y: &str) {
 }
 
 fn curves_chart(analysis: &Analysis, show_baselines: bool) -> String {
-    let mut svg = svg_start("Test-set oracle curves: recall versus workload reduction; markers show calibration-selected points", 510);
+    let mut svg = svg_start("Test-set oracle frontier: recall versus workload reduction; markers show calibration-selected points", 510);
     let minimum = visible(show_baselines)
         .filter_map(|arm| number(&primary(analysis, arm.0)["recall"]))
         .fold(1.0_f64, f64::min);
@@ -1030,9 +1030,9 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
         output.push_str(&escape(&unavailable.join(", ")));
         output.push_str(".</p>");
     }
-    output.push_str("</section><section><h2>Workload versus recall</h2><p>Test-set oracle curves are descriptive only. Markers show operating points selected on calibration data.</p><figure>");
+    output.push_str("</section><section><h2>Workload versus recall</h2><p>Test-set oracle frontiers are descriptive only. For each recall, the curve shows the highest workload reduction, plus the endpoints. Markers show operating points selected on calibration data.</p><figure>");
     output.push_str(&curves_chart(analysis, ctx.show_baselines));
-    output.push_str("<figcaption>Lines show thresholds evaluated on the test set; markers are calibration-selected thresholds.</figcaption></figure></section>");
+    output.push_str("<figcaption>Lines show test-set frontier points and endpoints; markers are calibration-selected thresholds.</figcaption></figure></section>");
     output.push_str("<section><h2>Operating points</h2><p>Thresholds are fitted per arm on calibration data and evaluated on held-out alerts.</p>");
     output.push_str(&operating_table(analysis, ctx.show_baselines));
     output.push_str("</section><section><h2>Missed review-required cases</h2>");
@@ -1143,7 +1143,7 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     } else {
         output.push_str("<p class=\"muted\">No manifest supplied.</p>");
     }
-    output.push_str("</section><section><h2>How to read this report</h2><ul><li>Thresholds are selected separately for each model and must be re-fitted on representative calibration data before deployment.</li><li>Enrichment may be retrospective: context available after an incident may not have been available when the alert arrived.</li><li>Promote shadow-first, monitor recall and missed cases, and retain fail-open escalation for unavailable or uncertain decisions.</li><li>Test-set oracle curves are descriptive, not achievable thresholds chosen without looking at test labels.</li><li>");
+    output.push_str("</section><section><h2>How to read this report</h2><ul><li>Thresholds are selected separately for each model and must be re-fitted on representative calibration data before deployment.</li><li>Enrichment may be retrospective: context available after an incident may not have been available when the alert arrived.</li><li>Promote shadow-first, monitor recall and missed cases, and retain fail-open escalation for unavailable or uncertain decisions.</li><li>Test-set oracle frontiers are descriptive, not achievable thresholds chosen without looking at test labels.</li><li>");
     output.push_str(&escape(describe_evidence(&ctx.evidence_class)));
     output.push_str("</li></ul></section></main></body></html>");
     output
@@ -1238,6 +1238,7 @@ mod tests {
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("Mock provider: pipeline regression evidence only"));
         assert!(html.contains("Small sample"));
+        assert!(html.contains("For each recall, the curve shows the highest workload reduction"));
         assert!(html.contains("is distinguishable from zero"));
     }
 
