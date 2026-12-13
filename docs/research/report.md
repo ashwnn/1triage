@@ -491,7 +491,11 @@ seconds a second llama-server bound the same port on Windows; all affected
 scored rows were discarded and re-scored, and all final runs were then
 re-scored from scratch after the prompt-escaping fix (571a03b). All final
 analyses were produced by one binary from frozen `scored.jsonl` files
-(`eval/experiments/reanalyze.sh`).
+(`eval/experiments/reanalyze.sh`); (c) the free hosted decider's ORACLE run
+was terminated at 92% (506/549 alerts) after free-tier throughput degraded to
+~40 s/alert; the partial output is excluded rather than analysed, so the free
+model appears only in the corpus results. It is a peripheral data point and
+no conclusion depends on it.
 
 ## 10. Conclusions
 
