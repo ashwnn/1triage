@@ -5,9 +5,8 @@
 //! metrics: all analysis lives in `triage-eval`.
 
 use anyhow::{bail, Context, Result};
-use async_trait::async_trait;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -16,14 +15,15 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use triage_core::{
-    canonical_json_value, sha256_hex, Alert, DecisionRequest, DecisionResponse, Fact, StateBuilder,
+    canonical_json_value, sha256_hex, Alert, Fact, PromptInjectionAssessment, StateBuilder,
 };
 use triage_eval::record::{
     load_scored, AlertFeatures, FactLite, PolicyDecision, ScoreStatus, ScoredRecord, ScoringArm,
     UsageLite, SCORED_SCHEMA,
 };
-use triage_providers::{DecisionProvider, MockProvider, ProviderCapabilities, ProviderError};
-use triage_server::service::{AlertEvaluation, EvalOptions, EvaluationStatus, StandardPipeline};
+use triage_server::service::{
+    AlertEvaluation, EvalOptions, EvaluationStatus, PreparedEvaluation, StandardPipeline,
+};
 
 /// Default price assumption used when a provider reports tokens but no cost.
 pub const DEFAULT_USD_PER_MTOK: f64 = 0.30;
@@ -81,10 +81,10 @@ pub struct ScoringUnit {
 /// A unit after local normalization, carrying arm-independent features.
 #[derive(Debug, Clone)]
 pub struct PreparedUnit {
-    /// The original unit.
-    pub unit: ScoringUnit,
     /// Features of each alert the payload normalizes into.
     pub alerts: Vec<AlertFeatures>,
+    /// Exact provider-ready states for each alert and arm.
+    pub states: BTreeMap<(String, ScoringArm), PreparedEvaluation>,
 }
 
 impl PreparedUnit {
@@ -117,34 +117,13 @@ pub struct Prepared {
     pub duplicate_alert_ids: Vec<String>,
 }
 
-/// Provider that never answers. Used to run the production normalization and
-/// enrichment path locally (zero network, zero cost) so arm-independent
-/// features are known before any paid request is scheduled.
-struct ProbeProvider;
-
-#[async_trait]
-impl DecisionProvider for ProbeProvider {
-    fn capabilities(&self) -> ProviderCapabilities {
-        MockProvider::default().capabilities()
-    }
-
-    async fn decide(&self, _request: &DecisionRequest) -> Result<DecisionResponse, ProviderError> {
-        Err(ProviderError::Unsupported("local feature probe".into()))
-    }
-}
-
 /// Normalize every unit with the production path and compute features.
 pub async fn prepare_units(
     tenant: &str,
     source: &str,
     units: Vec<ScoringUnit>,
+    pipeline: &StandardPipeline,
 ) -> Result<Prepared> {
-    let store = triage_server::store::Store::open_memory().context("open probe store")?;
-    store
-        .create_tenant(tenant, "Feature probe")
-        .context("create probe tenant")?;
-    let probe = StandardPipeline::new(store, Arc::new(ProbeProvider), "http://localhost")
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let mut prepared = Prepared::default();
     let mut seen = BTreeSet::new();
     for unit in units {
@@ -152,22 +131,49 @@ pub async fn prepare_units(
             include_enrichment: true,
             trusted_facts: unit.trusted_facts.clone(),
         };
-        match probe
-            .evaluate_alerts(tenant, source, unit.payload.clone(), &opts)
+        match pipeline
+            .prepare_alerts(tenant, source, unit.payload.clone(), &opts)
             .await
         {
             Ok(evaluations) => {
                 let mut alerts = Vec::new();
-                for evaluation in &evaluations {
-                    let features = base_features(evaluation, source)?;
+                let mut states = BTreeMap::new();
+                for evaluation in evaluations {
+                    let features = features_from_parts(
+                        &evaluation.alert,
+                        &evaluation.facts,
+                        &evaluation.guard,
+                        source,
+                    )?;
                     if seen.insert(features.alert_id.clone()) {
+                        states.insert(
+                            (features.alert_id.clone(), ScoringArm::Enriched),
+                            evaluation,
+                        );
                         alerts.push(features);
                     } else {
                         prepared.duplicate_alert_ids.push(features.alert_id);
                     }
                 }
                 if !alerts.is_empty() {
-                    prepared.units.push(PreparedUnit { unit, alerts });
+                    let plain = pipeline
+                        .prepare_alerts(
+                            tenant,
+                            source,
+                            unit.payload.clone(),
+                            &EvalOptions {
+                                include_enrichment: false,
+                                trusted_facts: Vec::new(),
+                            },
+                        )
+                        .await
+                        .map_err(|e| anyhow::anyhow!("prepare alert-only state: {e}"))?;
+                    for evaluation in plain {
+                        states
+                            .entry((evaluation.alert.id.clone(), ScoringArm::Unenriched))
+                            .or_insert(evaluation);
+                    }
+                    prepared.units.push(PreparedUnit { alerts, states });
                 }
             }
             Err(error) => prepared.errors.push(UnitError {
@@ -257,9 +263,12 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_string())
 }
 
-/// Arm-independent features from an evaluation that included enrichment.
-pub fn base_features(evaluation: &AlertEvaluation, source: &str) -> Result<AlertFeatures> {
-    let alert = &evaluation.alert;
+fn features_from_parts(
+    alert: &Alert,
+    facts: &[Fact],
+    guard: &PromptInjectionAssessment,
+    source: &str,
+) -> Result<AlertFeatures> {
     Ok(AlertFeatures {
         alert_id: alert.id.clone(),
         source: source.to_string(),
@@ -269,9 +278,9 @@ pub fn base_features(evaluation: &AlertEvaluation, source: &str) -> Result<Alert
         time: time_known(alert).then_some(alert.time),
         correlation_key: alert.correlation_key(),
         content_hash: content_hash(alert)?,
-        guard_detected: evaluation.guard.detected,
-        guard_score: evaluation.guard.score,
-        facts: fact_lite(&evaluation.facts),
+        guard_detected: guard.detected,
+        guard_score: guard.score,
+        facts: fact_lite(facts),
     })
 }
 
@@ -311,9 +320,14 @@ pub fn record_from_evaluation(
             input_tokens: evaluation.usage.input_tokens,
             output_tokens: evaluation.usage.output_tokens,
             cost_usd: evaluation.usage.cost,
+            cost_complete: evaluation.usage.cost_complete,
+            unpriced_tokens: evaluation.usage.unpriced_tokens,
+            unknown_cost_calls: evaluation.usage.unknown_cost_calls,
         },
         model: evaluation.model.as_ref().map(|m| m.qualified_name()),
         state_bytes: canonical_json_value(&evaluation.state).len(),
+        charged_usd: 0.0,
+        run_id: String::new(),
     }
 }
 
@@ -339,6 +353,8 @@ pub fn unscored_record(
         usage: UsageLite::default(),
         model: None,
         state_bytes: 0,
+        charged_usd: 0.0,
+        run_id: String::new(),
     }
 }
 
@@ -346,7 +362,13 @@ pub fn unscored_record(
 /// otherwise total tokens priced at `usd_per_mtok` per million tokens.
 pub fn record_cost(usage: &UsageLite, usd_per_mtok: f64) -> f64 {
     match usage.cost_usd {
-        Some(cost) if cost.is_finite() && cost >= 0.0 => cost,
+        Some(cost) if cost.is_finite() && cost >= 0.0 => {
+            cost + if usage.cost_complete {
+                0.0
+            } else {
+                usage.unpriced_tokens as f64 * usd_per_mtok / 1_000_000.0
+            }
+        }
         _ => {
             let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
             tokens as f64 * usd_per_mtok / 1_000_000.0
@@ -354,16 +376,13 @@ pub fn record_cost(usage: &UsageLite, usd_per_mtok: f64) -> f64 {
     }
 }
 
-/// Hard spend cap for provider requests made in this run.
-///
-/// The cap is checked before each request is scheduled. With concurrency
-/// `N`, up to `N` requests may already be in flight when the cap is crossed,
-/// so the overshoot is bounded by `N` times the cost of one request.
+/// Estimated reservation-based spend limit for this run.
 #[derive(Debug, Clone)]
 pub struct Budget {
     cap_usd: Option<f64>,
     usd_per_mtok: f64,
     spent_usd: f64,
+    outstanding_usd: f64,
     exhausted: bool,
 }
 
@@ -374,29 +393,41 @@ impl Budget {
             cap_usd,
             usd_per_mtok,
             spent_usd: 0.0,
+            outstanding_usd: 0.0,
             exhausted: false,
         }
     }
 
-    /// Account for one record's usage and return its attributed cost.
-    pub fn charge(&mut self, usage: &UsageLite) -> f64 {
-        let cost = record_cost(usage, self.usd_per_mtok);
-        self.spent_usd += cost;
-        cost
-    }
-
-    /// Whether another request may be scheduled. Once refused, stays refused.
-    pub fn allows_request(&mut self) -> bool {
-        if self.exhausted {
+    /// Reserve an estimated cost before starting a request.
+    pub fn reserve(&mut self, amount: f64) -> bool {
+        if self
+            .cap_usd
+            .is_some_and(|cap| self.spent_usd + self.outstanding_usd + amount > cap)
+        {
+            self.exhausted = true;
             return false;
         }
-        if let Some(cap) = self.cap_usd {
-            if self.spent_usd >= cap {
-                self.exhausted = true;
-                return false;
-            }
-        }
+        self.outstanding_usd += amount;
         true
+    }
+
+    /// Settle reported usage, retaining the reservation on error.
+    pub fn settle(&mut self, reserved: f64, calls: usize, usage: Option<&UsageLite>) -> f64 {
+        self.outstanding_usd = (self.outstanding_usd - reserved).max(0.0);
+        let charged = usage.map_or(reserved, |usage| {
+            if usage.cost_usd.is_none() && usage.input_tokens == 0 && usage.output_tokens == 0 {
+                reserved
+            } else {
+                let unknown = if calls == 0 {
+                    0.0
+                } else {
+                    reserved * usage.unknown_cost_calls.min(calls) as f64 / calls as f64
+                };
+                record_cost(usage, self.usd_per_mtok) + unknown
+            }
+        });
+        self.spent_usd += charged;
+        charged
     }
 
     /// Cumulative cost charged in this run.
@@ -542,10 +573,6 @@ pub fn open_scored(out: &Path, resume: bool) -> Result<(File, PriorRecords)> {
 /// Scoring run settings.
 #[derive(Debug, Clone)]
 pub struct ScoringSettings {
-    /// Tenant used for evaluation.
-    pub tenant: String,
-    /// Source normalizer name.
-    pub source: String,
     /// Arms to score.
     pub arms: Vec<ScoringArm>,
     /// Maximum concurrent provider requests.
@@ -556,6 +583,10 @@ pub struct ScoringSettings {
     pub max_cost_usd: Option<f64>,
     /// Price assumption when cost is not reported.
     pub usd_per_mtok: f64,
+    /// Number of HTTP calls to reserve for each decision.
+    pub reservation_calls: usize,
+    /// Current invocation.
+    pub run_id: String,
 }
 
 /// Outcome of a scoring run.
@@ -580,21 +611,17 @@ pub async fn score_units(
     settings: &ScoringSettings,
     file: Option<File>,
 ) -> Result<ScoringOutcome> {
-    let mut jobs: Vec<(usize, ScoringArm, Vec<AlertFeatures>)> = Vec::new();
+    let mut jobs: Vec<(usize, ScoringArm, AlertFeatures)> = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         for &arm in &settings.arms {
-            let pending: Vec<AlertFeatures> = unit
-                .alerts
-                .iter()
-                .filter(|a| !already_scored.contains(&(a.alert_id.clone(), arm)))
-                .cloned()
-                .collect();
-            if !pending.is_empty() {
-                jobs.push((index, arm, pending));
+            for alert in &unit.alerts {
+                if !already_scored.contains(&(alert.alert_id.clone(), arm)) {
+                    jobs.push((index, arm, alert.clone()));
+                }
             }
         }
     }
-    let total = jobs.iter().map(|(_, _, p)| p.len()).sum();
+    let total = jobs.len();
     let sink = Arc::new(Mutex::new(RecordSink {
         file,
         written: Vec::new(),
@@ -611,90 +638,62 @@ pub async fn score_units(
     let mut tasks: JoinSet<Result<()>> = JoinSet::new();
     let mut warned = false;
 
-    for (index, arm, pending) in jobs {
-        let mut allowed = lock(&budget).allows_request();
-        let permit = if allowed {
-            let permit = semaphore.clone().acquire_owned().await?;
-            // Re-check: in-flight requests may have crossed the cap while
-            // this job waited for a permit.
-            allowed = lock(&budget).allows_request();
-            Some(permit)
-        } else {
-            None
-        };
-        if !allowed {
+    for (index, arm, alert) in jobs {
+        let prepared = units[index]
+            .states
+            .get(&(alert.alert_id.clone(), arm))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing prepared state size for {}", alert.alert_id))?;
+        let state_bytes = canonical_json_value(&prepared.state).len();
+        let estimate = (state_bytes as f64 / 3.5 + 64.0)
+            * settings.reservation_calls as f64
+            * settings.usd_per_mtok
+            / 1_000_000.0;
+        let permit = semaphore.clone().acquire_owned().await?;
+        if !lock(&budget).reserve(estimate) {
             drop(permit);
             if !warned {
                 warned = true;
                 eprintln!(
-                    "[1triage] WARNING: BUDGET EXHAUSTED: run cost {:.4} USD reached --max-cost-usd {:.4}; remaining alerts are recorded as skipped (error_kind=budget) and can be retried with --resume",
+                    "[1triage] WARNING: ESTIMATED SPEND LIMIT: settled cost {:.4} USD plus reservations exceeds --max-cost-usd {:.4}; unscheduled alerts are recorded as skipped (error_kind=budget)",
                     lock(&budget).spent_usd(),
                     settings.max_cost_usd.unwrap_or(0.0)
                 );
             }
-            let mut sink = lock(&sink);
-            for alert in &pending {
-                sink.push(
-                    unscored_record(
-                        alert,
-                        arm,
-                        ScoreStatus::Skipped,
-                        "budget",
-                        "budget cap reached before this request was scheduled".into(),
-                    ),
-                    0.0,
-                )?;
-            }
+            let mut record = unscored_record(
+                &alert,
+                arm,
+                ScoreStatus::Skipped,
+                "budget",
+                "estimated spend limit prevented scheduling".into(),
+            );
+            record.run_id = settings.run_id.clone();
+            lock(&sink).push(record, 0.0)?;
             continue;
         }
-        let permit = permit.expect("permit acquired when allowed");
         let pipeline = pipeline.clone();
         let sink = sink.clone();
         let budget = budget.clone();
-        let unit = units[index].unit.clone();
-        let tenant = settings.tenant.clone();
-        let source = settings.source.clone();
         let delay = settings.request_delay_ms;
+        let calls = settings.reservation_calls;
+        let run_id = settings.run_id.clone();
         tasks.spawn(async move {
-            let opts = EvalOptions {
-                include_enrichment: arm == ScoringArm::Enriched,
-                trusted_facts: if arm == ScoringArm::Enriched {
-                    unit.trusted_facts.clone()
-                } else {
-                    Vec::new()
-                },
+            let result = pipeline.evaluate_prepared(prepared).await;
+            let mut record = match result {
+                Ok(evaluation) => record_from_evaluation(&evaluation, &alert, arm),
+                Err(error) => unscored_record(
+                    &alert,
+                    arm,
+                    ScoreStatus::ProviderError,
+                    "pipeline",
+                    error.to_string(),
+                ),
             };
-            let result = pipeline
-                .evaluate_alerts(&tenant, &source, unit.payload.clone(), &opts)
-                .await;
-            // A multi-alert payload is re-evaluated as a whole, so alerts that
-            // were already scored still cost money: charge them too.
-            let unrecorded: Vec<UsageLite> = match &result {
-                Ok(evaluations) => evaluations
-                    .iter()
-                    .filter(|e| !pending.iter().any(|p| p.alert_id == e.alert.id))
-                    .map(|e| UsageLite {
-                        input_tokens: e.usage.input_tokens,
-                        output_tokens: e.usage.output_tokens,
-                        cost_usd: e.usage.cost,
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
-            };
-            let records = convert_results(result, &pending, arm);
-            let costs: Vec<f64> = {
-                let mut budget = lock(&budget);
-                for usage in &unrecorded {
-                    budget.charge(usage);
-                }
-                records.iter().map(|r| budget.charge(&r.usage)).collect()
-            };
-            {
-                let mut sink = lock(&sink);
-                for (record, cost) in records.into_iter().zip(costs) {
-                    sink.push(record, cost)?;
-                }
-            }
+            let usage = (record.status == ScoreStatus::Scored).then_some(&record.usage);
+            record.charged_usd = lock(&budget).settle(estimate, calls, usage);
+            record.run_id = run_id;
+            let cost = record.charged_usd;
+            lock(&sink).push(record, cost)?;
             if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
             }
@@ -721,48 +720,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn convert_results(
-    result: Result<Vec<AlertEvaluation>, triage_server::pipeline::PipelineError>,
-    pending: &[AlertFeatures],
-    arm: ScoringArm,
-) -> Vec<ScoredRecord> {
-    match result {
-        Ok(evaluations) => {
-            let mut by_id: HashMap<&str, &AlertEvaluation> = HashMap::new();
-            for evaluation in &evaluations {
-                by_id
-                    .entry(evaluation.alert.id.as_str())
-                    .or_insert(evaluation);
-            }
-            pending
-                .iter()
-                .map(|base| match by_id.get(base.alert_id.as_str()) {
-                    Some(evaluation) => record_from_evaluation(evaluation, base, arm),
-                    None => unscored_record(
-                        base,
-                        arm,
-                        ScoreStatus::ProviderError,
-                        "pipeline",
-                        "alert missing from pipeline evaluation".into(),
-                    ),
-                })
-                .collect()
-        }
-        Err(error) => pending
-            .iter()
-            .map(|base| {
-                unscored_record(
-                    base,
-                    arm,
-                    ScoreStatus::ProviderError,
-                    "pipeline",
-                    error.to_string(),
-                )
-            })
-            .collect(),
-    }
 }
 
 /// Collapse records to one per `(alert_id, arm)`: a `Scored` record wins,
@@ -821,6 +778,7 @@ pub fn models_observed(records: &[ScoredRecord]) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use triage_providers::MockProvider;
 
     #[tokio::test]
     async fn content_hash_ignores_ids_and_timestamps_but_not_content() {
@@ -880,60 +838,91 @@ mod tests {
             input_tokens: 1_000_000,
             output_tokens: 0,
             cost_usd: Some(0.01),
+            ..UsageLite::default()
         };
         assert_eq!(record_cost(&usage, 0.30), 0.01);
         let usage = UsageLite {
             input_tokens: 600_000,
             output_tokens: 400_000,
             cost_usd: None,
+            ..UsageLite::default()
         };
         assert!((record_cost(&usage, 0.30) - 0.30).abs() < 1e-12);
         let usage = UsageLite {
             input_tokens: 1000,
             output_tokens: 0,
             cost_usd: Some(f64::NAN),
+            ..UsageLite::default()
         };
         assert!((record_cost(&usage, 2.0) - 0.002).abs() < 1e-12);
+        let usage = UsageLite {
+            input_tokens: 1_000_000,
+            output_tokens: 0,
+            cost_usd: Some(0.01),
+            cost_complete: false,
+            unpriced_tokens: 100_000,
+            unknown_cost_calls: 0,
+        };
+        assert!((record_cost(&usage, 0.30) - 0.04).abs() < 1e-12);
     }
 
     #[test]
-    fn cap_stops_scheduling_and_stays_stopped() {
+    fn reservations_include_outstanding_and_errors_keep_the_estimate() {
         let mut budget = Budget::new(Some(0.05), 0.30);
-        assert!(budget.allows_request());
-        budget.charge(&UsageLite {
-            input_tokens: 0,
-            output_tokens: 0,
-            cost_usd: Some(0.03),
-        });
-        assert!(budget.allows_request());
-        budget.charge(&UsageLite {
-            input_tokens: 100_000,
-            output_tokens: 0,
-            cost_usd: None,
-        });
-        // 0.03 + 0.03 = 0.06 >= 0.05
-        assert!(!budget.allows_request());
+        assert!(budget.reserve(0.03));
+        assert!(!budget.reserve(0.03));
         assert!(budget.exhausted());
-        assert!((budget.spent_usd() - 0.06).abs() < 1e-12);
-        assert!(!budget.allows_request());
+        assert_eq!(budget.settle(0.03, 1, None), 0.03);
+        assert!(budget.reserve(0.02));
+        assert_eq!(
+            budget.settle(
+                0.02,
+                1,
+                Some(&UsageLite {
+                    cost_usd: Some(0.01),
+                    ..UsageLite::default()
+                })
+            ),
+            0.01
+        );
+        assert!((budget.spent_usd() - 0.04).abs() < 1e-12);
     }
 
     #[test]
     fn unlimited_budget_never_exhausts() {
         let mut budget = Budget::new(None, 0.30);
-        budget.charge(&UsageLite {
-            input_tokens: u64::MAX,
-            output_tokens: u64::MAX,
-            cost_usd: None,
-        });
-        assert!(budget.allows_request());
+        assert!(budget.reserve(1.0));
+        budget.settle(
+            1.0,
+            1,
+            Some(&UsageLite {
+                input_tokens: u64::MAX,
+                output_tokens: u64::MAX,
+                cost_usd: None,
+                ..UsageLite::default()
+            }),
+        );
+        assert!(budget.reserve(1.0));
         assert!(!budget.exhausted());
     }
 
     #[test]
     fn zero_cap_skips_everything() {
         let mut budget = Budget::new(Some(0.0), 0.30);
-        assert!(!budget.allows_request());
+        assert!(!budget.reserve(0.001));
+    }
+
+    #[test]
+    fn successful_fallback_charges_for_failed_provider_estimate() {
+        let mut budget = Budget::new(Some(1.0), 1.0);
+        assert!(budget.reserve(0.08));
+        let usage = UsageLite {
+            cost_usd: Some(0.01),
+            cost_complete: false,
+            unknown_cost_calls: 1,
+            ..UsageLite::default()
+        };
+        assert!((budget.settle(0.08, 2, Some(&usage)) - 0.05).abs() < 1e-12);
     }
 
     #[test]
@@ -965,12 +954,8 @@ mod tests {
         let units: Vec<PreparedUnit> = ["c", "a", "d", "b", "e"]
             .iter()
             .map(|id| PreparedUnit {
-                unit: ScoringUnit {
-                    origin: id.to_string(),
-                    payload: Value::Null,
-                    trusted_facts: Vec::new(),
-                },
                 alerts: vec![features(id)],
+                states: BTreeMap::new(),
             })
             .collect();
         let keys = |units: Vec<PreparedUnit>| {

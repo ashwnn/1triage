@@ -1751,6 +1751,7 @@ dependencies = [
  "triage-providers",
  "triage-server",
  "triage-sinks",
+ "uuid",
 ]
 
 [[package]]

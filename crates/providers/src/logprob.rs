@@ -401,6 +401,24 @@ impl DecisionProvider for LogprobProvider {
         ProviderCapabilities::full_text("logprob", self.config.model.clone(), false)
     }
 
+    fn reservation_calls(&self, questions: usize) -> usize {
+        questions
+    }
+
+    fn requires_assumed_price(&self) -> bool {
+        let local = reqwest::Url::parse(&self.config.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .is_some_and(|host| {
+                host.eq_ignore_ascii_case("localhost")
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            });
+        !local
+    }
+
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse, ProviderError> {
         let url = self.completions_url();
         let prefix = state_prefix(&request.state);
@@ -437,14 +455,8 @@ impl DecisionProvider for LogprobProvider {
                 }
             }
 
-            if let Some(usage) = payload.get("usage") {
-                let parsed = crate::wire::parse_usage(Some(usage));
-                total_usage.input_tokens =
-                    total_usage.input_tokens.saturating_add(parsed.input_tokens);
-                total_usage.output_tokens = total_usage
-                    .output_tokens
-                    .saturating_add(parsed.output_tokens);
-            }
+            let parsed = crate::wire::parse_usage(payload.get("usage"));
+            total_usage.merge(&parsed);
 
             let top_logprobs = extract_top_logprobs(&payload).ok_or_else(|| {
                 ProviderError::Unsupported(format!(
@@ -465,8 +477,6 @@ impl DecisionProvider for LogprobProvider {
             answers.insert(name.clone(), build_answer(spec, &distribution, &url, name)?);
         }
 
-        // Local/self-hosted endpoints report no cost; never invent one.
-        total_usage.cost = None;
         Ok(DecisionResponse {
             answers,
             model: ModelInfo {

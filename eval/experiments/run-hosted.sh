@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Score one dataset with one hosted OpenRouter decision model under a hard,
-# cumulative spend ceiling.
+# Score one dataset with one hosted OpenRouter decision model under an
+# estimated cumulative spend limit.
 #
 # Usage: eval/experiments/run-hosted.sh <model-id> <dataset> <run-cap-usd>
 #   datasets: corpus oracle mfaks injection secalertbench
 #
 # Spend control (two layers):
-#   1. Per run: 1triage --max-cost-usd <run-cap-usd> stops scheduling requests
-#      once provider-reported cost (or tokens x $0.30/M when cost is not
-#      reported) reaches the cap.
+#   1. Per run: 1triage --max-cost-usd reserves estimated request costs before
+#      scheduling, then settles reported costs (or token estimates).
 #   2. Across runs: target/hosted-spend.json records every run's spend; a run
 #      is refused if prior spend + its cap would exceed TOTAL_CAP_USD
-#      (default 3.00). Check real spend at https://openrouter.ai/activity.
+#      (default 3.00). Real costs can exceed estimates. Set an OpenRouter key
+#      credit limit for a hard guarantee; check real spend at openrouter.ai.
 #
 # Key: OPENROUTER_API_KEY, or OPENROUTER_KEY from ./.env. Never printed.
 set -euo pipefail
@@ -28,6 +28,52 @@ fi
 export OPENROUTER_API_KEY OPENROUTER_MODEL="$model"
 [[ -n "$OPENROUTER_API_KEY" ]] || { echo "no OpenRouter key" >&2; exit 65; }
 
+safe_model="${model//\//_}"; safe_model="${safe_model//:/_}"
+out="eval/results/hosted/$dataset/$safe_model"
+update_ledger() {
+  local run_out="$1" run_model="$2" run_dataset="$3"
+  [[ -f "$run_out/manifest.json" && -f "$run_out/scored.jsonl" ]] || return 0
+  python - "$ledger" "$run_out/manifest.json" "$run_out/scored.jsonl" "$run_model" "$run_dataset" <<'PY'
+import json, sys, os
+ledger, manifest, scored, model, dataset = sys.argv[1:]
+with open(manifest) as f:
+    m = json.load(f)
+run_id = m.get("run_id")
+rows = json.load(open(ledger)) if os.path.exists(ledger) else []
+if not run_id:
+    sys.exit(0)
+charged = 0.0
+with open(scored) as f:
+    for line in f:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            if not line.endswith("\n"):
+                break
+            raise
+        if row.get("run_id") == run_id:
+            charged += row.get("charged_usd", 0.0)
+existing = next((row for row in rows if row.get("run_id") == run_id), None)
+if existing:
+    existing["run_cost_usd"] = max(existing["run_cost_usd"], charged)
+    existing["budget_exhausted"] = m.get("budget_exhausted")
+else:
+    rows.append({"model": model, "dataset": dataset, "run_id": run_id, "run_cost_usd": charged,
+                 "budget_exhausted": m.get("budget_exhausted")})
+with open(ledger + ".tmp", "w") as f:
+    json.dump(rows, f, indent=1)
+os.replace(ledger + ".tmp", ledger)
+print(f"run cost {charged:.4f} USD; cumulative {sum(r['run_cost_usd'] for r in rows):.4f} USD", file=sys.stderr)
+PY
+}
+for previous_manifest in eval/results/hosted/*/*/manifest.json; do
+  [[ -f "$previous_manifest" ]] || continue
+  previous_out="${previous_manifest%/manifest.json}"
+  update_ledger "$previous_out" "$(basename "$previous_out")" "$(basename "$(dirname "$previous_out")")"
+done
+
 prior="$(python - "$ledger" <<'PY'
 import json, sys, os
 p = sys.argv[1]
@@ -41,8 +87,6 @@ print(f"prior spend {prior:.4f} + run cap {cap:.4f} vs total cap {total:.2f}", f
 sys.exit(0 if prior + cap <= total + 1e-9 else 1)
 PY
 
-safe_model="${model//\//_}"; safe_model="${safe_model//:/_}"
-out="eval/results/hosted/$dataset/$safe_model"
 mkdir -p "$out"
 case "$dataset" in
   corpus) args=(--directory eval/alerts --arms unenriched,enriched --split-repeats 50 --evidence-class synthetic) ;;
@@ -61,14 +105,5 @@ set +e
   "${args[@]}" >"$out/stdout.json"
 status=$?
 set -e
-python - "$ledger" "$out/manifest.json" "$model" "$dataset" <<'PY'
-import json, sys, os
-ledger, manifest, model, dataset = sys.argv[1:]
-m = json.load(open(manifest))
-rows = json.load(open(ledger)) if os.path.exists(ledger) else []
-rows.append({"model": model, "dataset": dataset, "run_cost_usd": m.get("run_cost_usd", 0.0),
-             "budget_exhausted": m.get("budget_exhausted")})
-json.dump(rows, open(ledger, "w"), indent=1)
-print(f"run cost {rows[-1]['run_cost_usd']:.4f} USD; cumulative {sum(r['run_cost_usd'] for r in rows):.4f} USD", file=sys.stderr)
-PY
+update_ledger "$out" "$model" "$dataset"
 [[ $status -eq 0 || $status -eq 2 ]] || exit $status

@@ -15,6 +15,7 @@ struct StaticProvider {
     model: String,
     answers: BTreeMap<String, Answer>,
     calls: Arc<AtomicUsize>,
+    usage: Usage,
 }
 
 impl StaticProvider {
@@ -68,6 +69,12 @@ impl StaticProvider {
             model: model.to_string(),
             answers,
             calls: Arc::new(AtomicUsize::new(0)),
+            usage: Usage {
+                input_tokens: 100,
+                output_tokens: 10,
+                cost: Some(0.001),
+                ..Usage::default()
+            },
         }
     }
 }
@@ -87,11 +94,7 @@ impl DecisionProvider for StaticProvider {
                 model: self.model.clone(),
                 version: Some("v1".to_string()),
             },
-            usage: Usage {
-                input_tokens: 100,
-                output_tokens: 10,
-                cost: Some(0.001),
-            },
+            usage: self.usage.clone(),
         })
     }
 }
@@ -132,6 +135,47 @@ fn arc<P: DecisionProvider + 'static>(provider: P) -> Arc<dyn DecisionProvider> 
 }
 
 #[tokio::test]
+async fn cascade_and_ensemble_account_for_each_successful_provider() {
+    let first = StaticProvider::new("first", "a", 0.5);
+    let mut second = StaticProvider::new("second", "b", 0.8);
+    second.usage.cost = None;
+    let cascade = Router::Cascade {
+        first: arc(first),
+        second: arc(second),
+        band: (0.4, 0.6),
+        band_question: Some("is_malicious".into()),
+    };
+    let usage = cascade
+        .decide(&fixture_request())
+        .await
+        .unwrap()
+        .response
+        .usage;
+    assert_eq!((usage.input_tokens, usage.output_tokens), (200, 20));
+    assert_eq!(usage.cost, Some(0.001));
+    assert!(!usage.cost_complete);
+    assert_eq!(usage.unpriced_tokens, 110);
+
+    let first = StaticProvider::new("first", "a", 0.5);
+    let mut second = StaticProvider::new("second", "b", 0.8);
+    second.usage.cost = None;
+    let ensemble = Router::Ensemble {
+        members: vec![arc(first), arc(second)],
+        tolerance: 0.1,
+    };
+    let usage = ensemble
+        .decide(&fixture_request())
+        .await
+        .unwrap()
+        .response
+        .usage;
+    assert_eq!((usage.input_tokens, usage.output_tokens), (200, 20));
+    assert_eq!(usage.cost, Some(0.001));
+    assert!(!usage.cost_complete);
+    assert_eq!(usage.unpriced_tokens, 110);
+}
+
+#[tokio::test]
 async fn single_router_records_selection() {
     let provider = StaticProvider::new("mock", "solo", 0.9);
     let router = Router::Single(arc(provider));
@@ -163,6 +207,8 @@ async fn fallback_uses_first_success_and_records_failures() {
     assert_eq!(routed.routing.failures.len(), 1);
     assert_eq!(routed.routing.failures[0].identity.provider, "openrouter");
     assert_eq!(routed.routing.failures[0].category, "timeout");
+    assert!(!routed.response.usage.cost_complete);
+    assert_eq!(routed.response.usage.unknown_cost_calls, 1);
     assert_eq!(
         failing_calls.load(Ordering::SeqCst),
         1,

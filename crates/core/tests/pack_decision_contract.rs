@@ -120,6 +120,7 @@ fn decision_request_and_response_round_trip_with_probabilities() {
             input_tokens: 700,
             output_tokens: 20,
             cost: Some(0.0002),
+            ..Usage::default()
         },
     };
 

@@ -72,6 +72,8 @@ pub struct BudgetInfo {
 pub struct RunManifest {
     /// Schema marker.
     pub schema: String,
+    /// Identifier of this invocation.
+    pub run_id: String,
     /// `running` or `completed`.
     pub status: String,
     /// CLI version.
@@ -135,9 +137,21 @@ pub struct RunManifest {
 impl RunManifest {
     /// Write as pretty JSON.
     pub fn write(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        std::fs::write(path, text).with_context(|| format!("write {}", path.display()))
+        let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .with_context(|| format!("create {}", temporary.display()))?;
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("write {}", temporary.display()))?;
+        file.sync_all()
+            .with_context(|| format!("sync {}", temporary.display()))?;
+        drop(file);
+        std::fs::rename(&temporary, path).with_context(|| format!("replace {}", path.display()))
     }
 
     /// JSON value form.
@@ -229,6 +243,7 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
     };
     Ok(RunManifest {
         schema: MANIFEST_SCHEMA.into(),
+        run_id: String::new(),
         status: "running".into(),
         cli_version: env!("CARGO_PKG_VERSION").into(),
         git: git_info(),

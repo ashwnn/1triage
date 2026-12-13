@@ -95,6 +95,53 @@ fn fixture() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn prepared_states_are_sent_unchanged_and_do_not_call_the_provider() {
+    let provider = Arc::new(CapturingProvider {
+        states: Mutex::new(Vec::new()),
+    });
+    let pipeline = StandardPipeline::new(
+        Store::open_memory().unwrap(),
+        provider.clone(),
+        "http://localhost",
+    )
+    .unwrap()
+    .with_redaction(RedactionConfig {
+        regexes: vec![RedactionRule {
+            name: "test".into(),
+            pattern: "fixture-1".into(),
+            replacement: Some("[REDACTED]".into()),
+        }],
+        ..RedactionConfig::default()
+    })
+    .unwrap();
+    for enriched in [false, true] {
+        let before = provider.states.lock().unwrap().len();
+        let mut prepared = pipeline
+            .prepare_alerts(
+                "tenant",
+                "generic",
+                fixture(),
+                &EvalOptions {
+                    include_enrichment: enriched,
+                    trusted_facts: Vec::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let expected = prepared[0].state.clone();
+        assert!(!expected.to_string().contains("fixture-1"));
+        assert_eq!(provider.states.lock().unwrap().len(), before);
+        let result = pipeline
+            .evaluate_prepared(prepared.remove(0))
+            .await
+            .unwrap();
+        assert_eq!(provider.states.lock().unwrap().len(), before + 1);
+        assert_eq!(provider.states.lock().unwrap()[before], expected);
+        assert_eq!(result.state, expected);
+    }
+}
+
+#[tokio::test]
 async fn evaluation_does_not_persist_and_scores_duplicates() {
     let store = Store::open_memory().unwrap();
     store.create_tenant("tenant", "Tenant").unwrap();

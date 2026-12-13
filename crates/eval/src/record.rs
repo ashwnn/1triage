@@ -86,7 +86,7 @@ pub struct PolicyDecision {
 }
 
 /// Provider usage data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageLite {
     /// Input tokens.
     pub input_tokens: u64,
@@ -94,6 +94,32 @@ pub struct UsageLite {
     pub output_tokens: u64,
     /// Reported cost, if available.
     pub cost_usd: Option<f64>,
+    /// Whether all contributing providers reported cost.
+    #[serde(default = "cost_complete_default")]
+    pub cost_complete: bool,
+    /// Tokens for which no provider cost was reported.
+    #[serde(default)]
+    pub unpriced_tokens: u64,
+    /// Estimated HTTP calls that failed without returning usage.
+    #[serde(default)]
+    pub unknown_cost_calls: usize,
+}
+
+fn cost_complete_default() -> bool {
+    true
+}
+
+impl Default for UsageLite {
+    fn default() -> Self {
+        Self {
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: None,
+            cost_complete: true,
+            unpriced_tokens: 0,
+            unknown_cost_calls: 0,
+        }
+    }
 }
 
 /// One scored (alert, arm) JSONL record.
@@ -125,6 +151,12 @@ pub struct ScoredRecord {
     pub model: Option<String>,
     /// UTF-8 size of the model-visible state.
     pub state_bytes: usize,
+    /// Amount charged against this invocation's estimated spend limit.
+    #[serde(default)]
+    pub charged_usd: f64,
+    /// Invocation identifier.
+    #[serde(default)]
+    pub run_id: String,
 }
 
 /// Ground truth for one alert.

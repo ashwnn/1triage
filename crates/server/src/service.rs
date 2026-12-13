@@ -43,6 +43,19 @@ pub enum EvaluationStatus {
     ProviderError,
 }
 
+/// Provider-ready state and associated internal facts, prepared without a provider call.
+#[derive(Debug, Clone)]
+pub struct PreparedEvaluation {
+    /// Normalized alert.
+    pub alert: Alert,
+    /// Facts used for policy evaluation.
+    pub facts: Vec<Fact>,
+    /// Exact state to send to the provider.
+    pub state: Value,
+    /// Deterministic injection assessment.
+    pub guard: PromptInjectionAssessment,
+}
+
 /// A normalized alert and all information needed to analyze its evaluation.
 #[derive(Debug, Clone)]
 pub struct AlertEvaluation {
@@ -195,6 +208,26 @@ impl StandardPipeline {
             evaluations.push(result);
         }
         Ok(evaluations)
+    }
+
+    /// Prepare provider-ready states without making any provider calls.
+    pub async fn prepare_alerts(
+        &self,
+        tenant_id: &str,
+        source: &str,
+        payload: Value,
+        opts: &EvalOptions,
+    ) -> Result<Vec<PreparedEvaluation>, PipelineError> {
+        let alerts = normalize_alerts(tenant_id, source, payload, Utc::now(), true)?;
+        let mut prepared = Vec::with_capacity(alerts.len());
+        for alert in alerts {
+            let fingerprint = alert.fingerprint();
+            prepared.push(
+                self.prepare_case(std::slice::from_ref(&alert), &fingerprint, opts)
+                    .await?,
+            );
+        }
+        Ok(prepared)
     }
 
     async fn submit_inner(
@@ -498,6 +531,16 @@ impl StandardPipeline {
         fingerprint: &str,
         opts: &EvalOptions,
     ) -> Result<AlertEvaluation, PipelineError> {
+        let prepared = self.prepare_case(alerts, fingerprint, opts).await?;
+        self.evaluate_prepared(prepared).await
+    }
+
+    async fn prepare_case(
+        &self,
+        alerts: &[Alert],
+        fingerprint: &str,
+        opts: &EvalOptions,
+    ) -> Result<PreparedEvaluation, PipelineError> {
         let guard = assess_prompt_injection(alerts);
         let mut facts = Vec::new();
         if opts.include_enrichment {
@@ -537,6 +580,25 @@ impl StandardPipeline {
         let state = builder
             .build(alerts, &facts)
             .map_err(|e| PipelineError::InvalidInput(e.to_string()))?;
+        Ok(PreparedEvaluation {
+            alert: alerts[0].clone(),
+            facts,
+            state,
+            guard,
+        })
+    }
+
+    /// Score exactly the provider-ready state returned by `prepare_alerts`.
+    pub async fn evaluate_prepared(
+        &self,
+        prepared: PreparedEvaluation,
+    ) -> Result<AlertEvaluation, PipelineError> {
+        let PreparedEvaluation {
+            alert,
+            facts,
+            state,
+            guard,
+        } = prepared;
         let request = DecisionRequest {
             state: state.clone(),
             questions: self.pack.question_map(),
@@ -589,7 +651,7 @@ impl StandardPipeline {
             )
         };
         Ok(AlertEvaluation {
-            alert: alerts[0].clone(),
+            alert,
             status,
             error_kind,
             error,

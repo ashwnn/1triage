@@ -449,6 +449,31 @@ async fn usage_is_aggregated_across_per_question_requests() {
 }
 
 #[tokio::test]
+async fn usage_sums_reported_costs_and_marks_unpriced_calls() {
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let server = spawn_server(move |_req| {
+        let call = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let usage = if call == 1 {
+            json!({"prompt_tokens": 100, "completion_tokens": 2})
+        } else {
+            json!({"prompt_tokens": 100, "completion_tokens": 2, "cost": 0.01})
+        };
+        TestResponse::json(completion(
+            &[("A", -0.1), ("yes", -0.2), ("2", -0.3)],
+            usage,
+        ))
+    })
+    .await;
+    let response = logprob_at(&server.url)
+        .decide(&fixture_request())
+        .await
+        .unwrap();
+    assert_eq!(response.usage.cost, Some(0.02));
+    assert!(!response.usage.cost_complete);
+    assert_eq!(response.usage.unpriced_tokens, 102);
+}
+
+#[tokio::test]
 async fn state_is_an_identical_prefix_across_questions() {
     let server = spawn_server(|_req| {
         TestResponse::json(completion(

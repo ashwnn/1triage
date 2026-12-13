@@ -116,7 +116,8 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
         }
     };
 
-    let prepared = scoring::prepare_units("eval", "generic", units).await?;
+    let pipeline = session::pipeline_under_test(args.scoring.config.as_deref())?;
+    let prepared = scoring::prepare_units("eval", "generic", units, &pipeline.pipeline).await?;
     let selected = scoring::select_units(
         prepared.units,
         args.scoring.sample,
@@ -145,10 +146,10 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
     let corpus = manifest::corpus_info(&args.directory, &paths, labels_path.as_deref())?;
 
     let session = session::run(session::SessionInput {
+        pipeline,
         command: "eval",
         arguments: serde_json::to_value(&args)?,
         scoring: &args.scoring,
-        tenant: "eval",
         source: "generic".into(),
         units: selected,
         corpus,

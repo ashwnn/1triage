@@ -146,7 +146,9 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
         .with_context(|| format!("read {}", input_path.display()))?;
     let (units, malformed) = parse_lines(&text);
     let line_count = units.len() + malformed.len();
-    let prepared = scoring::prepare_units("replay", &args.source, units).await?;
+    let pipeline = session::pipeline_under_test(args.scoring.config.as_deref())?;
+    let prepared =
+        scoring::prepare_units("replay", &args.source, units, &pipeline.pipeline).await?;
     if prepared.units.is_empty() {
         bail!(
             "no alerts parsed from {} ({} malformed lines, {} normalization errors)",
@@ -195,10 +197,10 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
     let evidence_class = args.evidence_class.as_str().to_string();
 
     let session = session::run(session::SessionInput {
+        pipeline,
         command: "replay",
         arguments: serde_json::to_value(&args)?,
         scoring: &args.scoring,
-        tenant: "replay",
         source: args.source.clone(),
         units: selected,
         corpus,

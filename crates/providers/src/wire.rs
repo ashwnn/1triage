@@ -463,6 +463,10 @@ pub fn parse_usage(value: Option<&Value>) -> Usage {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     usage.cost = map.get("cost").and_then(Value::as_f64);
+    usage.cost_complete = usage.cost.is_some();
+    if !usage.cost_complete {
+        usage.unpriced_tokens = usage.total_tokens();
+    }
     usage
 }
 

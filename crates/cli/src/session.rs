@@ -20,6 +20,10 @@ pub struct PipelineUnderTest {
     pub inline_policy: Option<String>,
     /// Whether the built-in mock provider is used.
     pub mock: bool,
+    /// Expected HTTP calls per decision.
+    pub reservation_calls: usize,
+    /// Whether zero assumed pricing is unsafe for this route.
+    pub requires_assumed_price: bool,
 }
 
 /// Build the pipeline from `--config`, or the mock provider (with banner).
@@ -28,6 +32,12 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
         Some(path) => {
             let runtime = crate::config::load(path)?;
             let mock = runtime.provider.capabilities().provider == "mock";
+            let questions = triage_core::QuestionPack::from_yaml(manifest::PACK_YAML)
+                .map_err(|e| anyhow::anyhow!("invalid packaged question pack: {e}"))?
+                .question_map()
+                .len();
+            let reservation_calls = runtime.provider.reservation_calls(questions);
+            let requires_assumed_price = runtime.provider.requires_assumed_price();
             if mock {
                 eprintln!("{MOCK_BANNER}");
             }
@@ -44,6 +54,8 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
                 pipeline: Arc::new(pipeline),
                 inline_policy: runtime.inline_policy_yaml.clone(),
                 mock,
+                reservation_calls,
+                requires_assumed_price,
             })
         }
         None => {
@@ -58,6 +70,8 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
                 pipeline: Arc::new(pipeline),
                 inline_policy: None,
                 mock: true,
+                reservation_calls: 1,
+                requires_assumed_price: false,
             })
         }
     }
@@ -65,14 +79,14 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
 
 /// Inputs to a scoring session.
 pub struct SessionInput<'a> {
+    /// Provider and policy used to prepare and score states.
+    pub pipeline: PipelineUnderTest,
     /// Subcommand name.
     pub command: &'static str,
     /// Serialized flag values.
     pub arguments: Value,
     /// Scoring flags.
     pub scoring: &'a ScoringArgs,
-    /// Tenant.
-    pub tenant: &'static str,
     /// Source normalizer.
     pub source: String,
     /// Selected units.
@@ -102,7 +116,13 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     let args = input.scoring;
     args.validate()?;
     let arms = scoring::parse_arms(&args.arms)?;
-    let put = pipeline_under_test(args.config.as_deref())?;
+    let put = input.pipeline;
+    if args.max_cost_usd.is_some() && put.requires_assumed_price && args.assumed_usd_per_mtok == 0.0
+    {
+        bail!(
+            "--assumed-usd-per-mtok must be positive for a spend limit with a non-local provider"
+        );
+    }
     let mut manifest = manifest::start(ManifestInit {
         command: input.command,
         source: input.source.clone(),
@@ -120,6 +140,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     })?;
     manifest.provider = if put.mock { "mock" } else { "configured" }.into();
     manifest.input = input.input;
+    manifest.run_id = uuid::Uuid::new_v4().to_string();
 
     if args.resume {
         if let Some(out) = &args.out {
@@ -206,13 +227,13 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     }
 
     let settings = ScoringSettings {
-        tenant: input.tenant.into(),
-        source: input.source,
         arms,
         concurrency: args.concurrency,
         request_delay_ms: args.request_delay_ms,
         max_cost_usd: args.max_cost_usd,
         usd_per_mtok: args.assumed_usd_per_mtok,
+        reservation_calls: put.reservation_calls,
+        run_id: manifest.run_id.clone(),
     };
     let already = scoring::scored_keys(&prior.records);
     let outcome = scoring::score_units(

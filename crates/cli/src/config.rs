@@ -317,6 +317,7 @@ fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
         }
     }
     let capabilities = default_provider.capabilities();
+    let reservation_providers = chain.clone();
     let router = if chain.len() == 1 {
         Router::Single(chain.remove(0))
     } else {
@@ -325,6 +326,7 @@ fn build_provider(root: &Value) -> Result<Arc<dyn DecisionProvider>> {
     Ok(Arc::new(RouterProvider {
         router,
         capabilities,
+        reservation_providers,
     }))
 }
 
@@ -608,12 +610,26 @@ fn build_sinks(root: &Value) -> Result<BTreeMap<String, Arc<dyn Sink>>> {
 struct RouterProvider {
     router: Router,
     capabilities: ProviderCapabilities,
+    reservation_providers: Vec<Arc<dyn DecisionProvider>>,
 }
 
 #[async_trait::async_trait]
 impl DecisionProvider for RouterProvider {
     fn capabilities(&self) -> ProviderCapabilities {
         self.capabilities.clone()
+    }
+
+    fn reservation_calls(&self, questions: usize) -> usize {
+        self.reservation_providers
+            .iter()
+            .map(|provider| provider.reservation_calls(questions))
+            .sum()
+    }
+
+    fn requires_assumed_price(&self) -> bool {
+        self.reservation_providers
+            .iter()
+            .any(|provider| provider.requires_assumed_price())
     }
 
     async fn decide(

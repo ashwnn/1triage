@@ -217,10 +217,18 @@ impl Router {
         }
         let mut failures = Vec::new();
         let mut last_error = None;
+        let mut unknown_cost_calls: usize = 0;
         for provider in chain {
             let identity = ProviderIdentity::of(provider);
             match provider.decide(request).await {
-                Ok(response) => {
+                Ok(mut response) => {
+                    if unknown_cost_calls > 0 {
+                        response.usage.cost_complete = false;
+                        response.usage.unknown_cost_calls = response
+                            .usage
+                            .unknown_cost_calls
+                            .saturating_add(unknown_cost_calls);
+                    }
                     return Ok(RoutedDecision {
                         response,
                         routing: RoutingMetadata {
@@ -233,6 +241,8 @@ impl Router {
                     });
                 }
                 Err(error) => {
+                    unknown_cost_calls = unknown_cost_calls
+                        .saturating_add(provider.reservation_calls(request.questions.len()));
                     failures.push(failure(&identity, &error));
                     last_error = Some(error);
                 }
@@ -279,7 +289,12 @@ impl Router {
                 // Cheap provider failed: the strong provider is strictly more
                 // capable, so use it directly rather than erroring out.
                 failures.push(failure(&first_identity, &error));
-                let response = second.decide(request).await?;
+                let mut response = second.decide(request).await?;
+                response.usage.cost_complete = false;
+                response.usage.unknown_cost_calls = response
+                    .usage
+                    .unknown_cost_calls
+                    .saturating_add(first.reservation_calls(request.questions.len()));
                 return Ok(RoutedDecision {
                     response,
                     routing: RoutingMetadata {
@@ -309,7 +324,11 @@ impl Router {
         };
 
         if escalate {
-            let response = second.decide(request).await?;
+            let mut response = second.decide(request).await?;
+            let mut usage = Usage::default();
+            usage.merge(&first_response.usage);
+            usage.merge(&response.usage);
+            response.usage = usage;
             Ok(RoutedDecision {
                 response,
                 routing: RoutingMetadata {
@@ -346,11 +365,16 @@ impl Router {
         }
         let mut successes: Vec<(ProviderIdentity, DecisionResponse)> = Vec::new();
         let mut failures = Vec::new();
+        let mut unknown_cost_calls: usize = 0;
         for member in members {
             let identity = ProviderIdentity::of(member);
             match member.decide(request).await {
                 Ok(response) => successes.push((identity, response)),
-                Err(error) => failures.push(failure(&identity, &error)),
+                Err(error) => {
+                    unknown_cost_calls = unknown_cost_calls
+                        .saturating_add(member.reservation_calls(request.questions.len()));
+                    failures.push(failure(&identity, &error));
+                }
             }
         }
         if successes.is_empty() {
@@ -375,13 +399,11 @@ impl Router {
 
         let mut usage = Usage::default();
         for (_, response) in &successes {
-            usage.input_tokens += response.usage.input_tokens;
-            usage.output_tokens += response.usage.output_tokens;
-            usage.cost = match (usage.cost, response.usage.cost) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, None) => a,
-                (None, b) => b,
-            };
+            usage.merge(&response.usage);
+        }
+        if unknown_cost_calls > 0 {
+            usage.cost_complete = false;
+            usage.unknown_cost_calls = usage.unknown_cost_calls.saturating_add(unknown_cost_calls);
         }
 
         let degraded = successes.len() < members.len();

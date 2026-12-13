@@ -2190,6 +2190,8 @@ mod tests {
             usage: UsageLite::default(),
             model: Some("test".into()),
             state_bytes: 10,
+            charged_usd: 0.0,
+            run_id: String::new(),
         };
         let label = Label {
             alert_id: id,

@@ -12,6 +12,16 @@ pub trait DecisionProvider: Send + Sync {
     /// Static capability declaration validated against packs at startup.
     fn capabilities(&self) -> ProviderCapabilities;
 
+    /// Estimated maximum HTTP calls for one decision.
+    fn reservation_calls(&self, _questions: usize) -> usize {
+        1
+    }
+
+    /// Whether a positive assumed price is required for a spend limit.
+    fn requires_assumed_price(&self) -> bool {
+        !matches!(self.capabilities().provider.as_str(), "mock" | "local")
+    }
+
     /// Evaluate the canonical request and return typed answers.
     ///
     /// Implementations must honor their configured timeout exactly once per

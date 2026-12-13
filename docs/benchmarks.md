@@ -44,12 +44,11 @@ rescore completed records if configuration, corpus, or hashing changes: use a
 fresh output directory for a different experiment. Resume refuses mismatched
 configuration, corpus, pack, policy, arms, or source provenance;
 `--resume-force` overrides this check and records old and new provenance.
-Sample and limit may change. `--max-cost-usd` caps
-spending per invocation and marks unscheduled work as skipped; provider-reported
-cost is preferred, otherwise tokens are estimated with
-`--assumed-usd-per-mtok` (default 0.30). The cap is checked before scheduling:
-in-flight requests can overshoot it, especially at higher concurrency. Review
-the manifest and actual provider billing.
+Sample and limit may change. `--max-cost-usd` is an estimated per-invocation
+spend limit. Scheduling reserves estimated state and output token cost;
+successful requests settle to reported cost or token estimates, and errors
+retain their reservation. Actual in-flight costs can exceed estimates: set a
+provider-side credit limit for a hard guarantee. Review actual provider billing.
 
 ## Offline reanalysis and replay
 

@@ -6,6 +6,72 @@ use common::*;
 use serde_json::Value;
 
 #[test]
+fn reservations_charge_errors_and_write_run_ids() {
+    let root = temp_dir("reservation");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("local.yaml");
+    std::fs::write(&config, "providers:\n  adapters:\n    local:\n      type: local\n      endpoint: http://127.0.0.1:1/decide\n      model: local\n      timeout: 100ms\n").unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "--limit",
+            "1",
+            "--arms",
+            "unenriched,enriched",
+            "--max-cost-usd",
+            "1",
+            "--assumed-usd-per-mtok",
+            "1",
+        ],
+    );
+    assert_success(&output);
+    let manifest = read_json(&out.join("manifest.json"));
+    let records = scored_lines(&out.join("scored.jsonl"));
+    assert_eq!(records.len(), 2);
+    let mut total = 0.0;
+    for record in &records {
+        assert_eq!(record["status"], "provider_error");
+        assert_eq!(record["run_id"], manifest["run_id"]);
+        let expected = (record["state_bytes"].as_u64().unwrap() as f64 / 3.5 + 64.0) / 1_000_000.0;
+        let charged = record["charged_usd"].as_f64().unwrap();
+        assert!((charged - expected).abs() < 1e-12);
+        total += charged;
+    }
+    assert!((manifest["run_cost_usd"].as_f64().unwrap() - total).abs() < 1e-12);
+}
+
+#[test]
+fn remote_provider_requires_positive_assumed_price_for_limit() {
+    let root = temp_dir("remote-zero-price");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("remote.yaml");
+    std::fs::write(&config, "providers:\n  adapters:\n    remote:\n      type: logprob\n      base_url: https://example.invalid/v1\n      model: remote\n").unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "--max-cost-usd",
+            "1",
+            "--assumed-usd-per-mtok",
+            "0",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--assumed-usd-per-mtok must be positive")
+    );
+}
+
+#[test]
 fn configured_mock_is_reported_and_unknown_sections_warn() {
     let root = temp_dir("configured-mock");
     let corpus = corpus(&root);

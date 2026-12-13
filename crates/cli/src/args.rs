@@ -174,7 +174,9 @@ pub struct ScoringArgs {
     /// Seed for --sample.
     #[arg(long, default_value_t = 20261212)]
     pub seed: u64,
-    /// Hard spend cap in USD for provider requests made by this invocation.
+    /// Spend limit: stop scheduling when settled spend plus outstanding estimated reservations
+    /// would exceed this. In-flight requests can exceed it if real cost exceeds the estimate;
+    /// use a provider-side credit limit for a hard guarantee.
     #[arg(long)]
     pub max_cost_usd: Option<f64>,
     /// Price per million tokens when a provider reports tokens but no cost.

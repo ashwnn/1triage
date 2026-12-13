@@ -48,7 +48,7 @@ impl ModelInfo {
 }
 
 /// Token/cost accounting returned by a provider.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     /// Input tokens.
     #[serde(default)]
@@ -59,6 +59,32 @@ pub struct Usage {
     /// Provider-reported cost in credits or USD depending on provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// Whether every contributing request reported cost.
+    #[serde(default = "cost_complete_default")]
+    pub cost_complete: bool,
+    /// Tokens from contributing requests without a reported cost.
+    #[serde(default)]
+    pub unpriced_tokens: u64,
+    /// Estimated HTTP calls that failed without returning usage.
+    #[serde(default)]
+    pub unknown_cost_calls: usize,
+}
+
+fn cost_complete_default() -> bool {
+    true
+}
+
+impl Default for Usage {
+    fn default() -> Self {
+        Self {
+            input_tokens: 0,
+            output_tokens: 0,
+            cost: None,
+            cost_complete: true,
+            unpriced_tokens: 0,
+            unknown_cost_calls: 0,
+        }
+    }
 }
 
 impl Usage {
@@ -66,6 +92,25 @@ impl Usage {
     /// in audit telemetry.
     pub fn total_tokens(&self) -> u64 {
         self.input_tokens.saturating_add(self.output_tokens)
+    }
+
+    /// Merge usage while preserving the tokens whose cost must be estimated.
+    pub fn merge(&mut self, other: &Self) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.unknown_cost_calls = self
+            .unknown_cost_calls
+            .saturating_add(other.unknown_cost_calls);
+        if let Some(cost) = other.cost.filter(|cost| cost.is_finite() && *cost >= 0.0) {
+            self.cost = Some(self.cost.unwrap_or(0.0) + cost);
+            if !other.cost_complete {
+                self.cost_complete = false;
+                self.unpriced_tokens = self.unpriced_tokens.saturating_add(other.unpriced_tokens);
+            }
+        } else {
+            self.cost_complete = false;
+            self.unpriced_tokens = self.unpriced_tokens.saturating_add(other.total_tokens());
+        }
     }
 }
 

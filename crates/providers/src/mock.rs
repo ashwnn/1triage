@@ -510,6 +510,7 @@ impl DecisionProvider for MockProvider {
             input_tokens: (state_bytes / 4) as u64,
             output_tokens: 10 * request.questions.len() as u64,
             cost: Some(0.0),
+            ..Usage::default()
         };
 
         Ok(DecisionResponse {
