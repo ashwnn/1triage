@@ -1,0 +1,108 @@
+{
+  "schema": "1triage.run-manifest/v1",
+  "status": "completed",
+  "cli_version": "0.1.0",
+  "git": {
+    "commit": "cbdf743f36c313425c0dedc3ffdb27e5382f833f",
+    "dirty": true
+  },
+  "command": "eval",
+  "source": "generic",
+  "arguments": {
+    "arms": "unenriched",
+    "assumed_usd_per_mtok": 0.0,
+    "bootstrap": 2000,
+    "bootstrap_seed": null,
+    "calibration_fraction": 0.5,
+    "concurrency": 1,
+    "config": "eval/local/config.phi4-mini.yaml",
+    "dedupe": "off",
+    "dedupe_window": "15m",
+    "directory": "eval/external/generated/oracle",
+    "evidence_class": "benchmark",
+    "fact_rules": null,
+    "labels": null,
+    "limit": null,
+    "max_cost_usd": 0.01,
+    "max_error_rate": null,
+    "max_missed": null,
+    "min_delta_lower": null,
+    "min_injection_recall": null,
+    "min_recall": null,
+    "min_verdict_accuracy": null,
+    "out": "eval/results/local/oracle/phi4-mini",
+    "report": null,
+    "request_delay_ms": 0,
+    "resume": true,
+    "resume_force": false,
+    "sample": null,
+    "seed": 20261212,
+    "split": "predefined",
+    "split_repeats": 0,
+    "split_seed": 20261212,
+    "target_recall": [],
+    "title": null,
+    "uncertainty_confidence": null
+  },
+  "provider": "configured",
+  "config_sha256": "27d809fabf26c1d32097577dbb8aa5109d9905cff0dc178b64d6beee0a5fa12d",
+  "corpus": {
+    "sha256": "0989f6a9cf674c975711bf58922cf9ac8d5ff76ac07e69cbe75bada6d2d647a2",
+    "file_count": 550,
+    "labels_sha256": "c8ac156c01f5a1aa7c04b4bf3cd3a1ed548bbaf5ea8b74234a6c965bebb2c621"
+  },
+  "pack_sha256": "c1420cb9992e198114ac6ccb158fb6c79f711b03fa30d0984d66375e0496675d",
+  "policy_sha256": "a256fd7d18e53951e012385da30070205412be2603e3ec57b33628022af4cab3",
+  "policy_source": "packaged",
+  "fact_rules_sha256": "589d1e97205211ba7666e9e080b8e88f9d7682176f763128063c2c68f6fa3306",
+  "models_observed": [
+    "logprob/phi4-mini@phi4-mini"
+  ],
+  "arms": [
+    "unenriched"
+  ],
+  "started_at": "2026-12-13T02:57:37.808234600Z",
+  "finished_at": "2026-12-13T03:02:16.732892400Z",
+  "records": {
+    "total": 549,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 549,
+      "skipped": 0
+    }
+  },
+  "run_records": {
+    "total": 549,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 549,
+      "skipped": 0
+    }
+  },
+  "prior_records": 0,
+  "truncated_lines_discarded": 0,
+  "run_cost_usd": 0.0,
+  "prior_cost_usd": 0.0,
+  "budget": {
+    "max_cost_usd": 0.01,
+    "assumed_usd_per_mtok": 0.0
+  },
+  "budget_exhausted": false,
+  "evidence_class": "benchmark",
+  "input": {
+    "directory": "eval/external/generated/oracle",
+    "duplicate_alert_ids": [],
+    "fixtures": 549,
+    "json_files": 550,
+    "labels": 549,
+    "labels_rejected": 0,
+    "normalization_errors": [],
+    "selected_alerts": 549,
+    "skipped_non_fixture": 1,
+    "skipped_non_fixture_files": [
+      "CONVERSION_REPORT.json"
+    ]
+  },
+  "resume_forced": false,
+  "resume_provenance": null
+}

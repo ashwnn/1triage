@@ -1,0 +1,107 @@
+{
+  "schema": "1triage.run-manifest/v1",
+  "status": "completed",
+  "cli_version": "0.1.0",
+  "git": {
+    "commit": "cbdf743f36c313425c0dedc3ffdb27e5382f833f",
+    "dirty": true
+  },
+  "command": "eval",
+  "source": "generic",
+  "arguments": {
+    "arms": "unenriched,enriched",
+    "assumed_usd_per_mtok": 0.0,
+    "bootstrap": 2000,
+    "bootstrap_seed": null,
+    "calibration_fraction": 0.5,
+    "concurrency": 1,
+    "config": "eval/local/config.llama3.2-3b.yaml",
+    "dedupe": "on",
+    "dedupe_window": "15m",
+    "directory": "eval/alerts",
+    "evidence_class": "synthetic",
+    "fact_rules": null,
+    "labels": null,
+    "limit": null,
+    "max_cost_usd": 0.01,
+    "max_error_rate": null,
+    "max_missed": null,
+    "min_delta_lower": null,
+    "min_injection_recall": null,
+    "min_recall": null,
+    "min_verdict_accuracy": null,
+    "out": "eval/results/local/corpus/llama3.2-3b",
+    "report": null,
+    "request_delay_ms": 0,
+    "resume": true,
+    "resume_force": false,
+    "sample": null,
+    "seed": 20261212,
+    "split": "stratified",
+    "split_repeats": 50,
+    "split_seed": 20261212,
+    "target_recall": [],
+    "title": null,
+    "uncertainty_confidence": null
+  },
+  "provider": "configured",
+  "config_sha256": "8c7c646ac5b979c91ad5b3b95896d66d98e19221199a577672ff4630f50a83a5",
+  "corpus": {
+    "sha256": "c36404c7f3fe5a26a5b77d5114c9b32915d12f567f08e71fb65e23059495b55e",
+    "file_count": 100,
+    "labels_sha256": "d4bc158b279e6cd30d547a23c2af972558619b95a3a40b4dae81fc5e3b547ec7"
+  },
+  "pack_sha256": "c1420cb9992e198114ac6ccb158fb6c79f711b03fa30d0984d66375e0496675d",
+  "policy_sha256": "a256fd7d18e53951e012385da30070205412be2603e3ec57b33628022af4cab3",
+  "policy_source": "packaged",
+  "fact_rules_sha256": "589d1e97205211ba7666e9e080b8e88f9d7682176f763128063c2c68f6fa3306",
+  "models_observed": [
+    "logprob/llama3.2-3b@llama3.2-3b"
+  ],
+  "arms": [
+    "unenriched",
+    "enriched"
+  ],
+  "started_at": "2026-12-13T02:35:50.932694500Z",
+  "finished_at": "2026-12-13T02:37:21.844958500Z",
+  "records": {
+    "total": 200,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 200,
+      "skipped": 0
+    }
+  },
+  "run_records": {
+    "total": 200,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 200,
+      "skipped": 0
+    }
+  },
+  "prior_records": 0,
+  "truncated_lines_discarded": 0,
+  "run_cost_usd": 0.0,
+  "prior_cost_usd": 0.0,
+  "budget": {
+    "max_cost_usd": 0.01,
+    "assumed_usd_per_mtok": 0.0
+  },
+  "budget_exhausted": false,
+  "evidence_class": "synthetic",
+  "input": {
+    "directory": "eval/alerts",
+    "duplicate_alert_ids": [],
+    "fixtures": 100,
+    "json_files": 100,
+    "labels": 100,
+    "labels_rejected": 0,
+    "normalization_errors": [],
+    "selected_alerts": 100,
+    "skipped_non_fixture": 0,
+    "skipped_non_fixture_files": []
+  },
+  "resume_forced": false,
+  "resume_provenance": null
+}

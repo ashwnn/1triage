@@ -1,0 +1,108 @@
+{
+  "schema": "1triage.run-manifest/v1",
+  "status": "completed",
+  "cli_version": "0.1.0",
+  "git": {
+    "commit": "44c9909cb411cdd3f5b90a23901454f596d83e55",
+    "dirty": true
+  },
+  "command": "eval",
+  "source": "generic",
+  "arguments": {
+    "arms": "unenriched",
+    "assumed_usd_per_mtok": 0.0,
+    "bootstrap": 2000,
+    "bootstrap_seed": null,
+    "calibration_fraction": 0.5,
+    "concurrency": 1,
+    "config": "eval/local/config.qwen3-4b.yaml",
+    "dedupe": "off",
+    "dedupe_window": "15m",
+    "directory": "eval/external/generated/mfaks",
+    "evidence_class": "benchmark",
+    "fact_rules": null,
+    "labels": "target/labels.mfaks.jsonl",
+    "limit": null,
+    "max_cost_usd": 0.01,
+    "max_error_rate": null,
+    "max_missed": null,
+    "min_delta_lower": null,
+    "min_injection_recall": null,
+    "min_recall": null,
+    "min_verdict_accuracy": null,
+    "out": "eval/results/local/mfaks/qwen3-4b",
+    "report": null,
+    "request_delay_ms": 0,
+    "resume": true,
+    "resume_force": false,
+    "sample": null,
+    "seed": 20261212,
+    "split": "predefined",
+    "split_repeats": 0,
+    "split_seed": 20261212,
+    "target_recall": [],
+    "title": null,
+    "uncertainty_confidence": null
+  },
+  "provider": "configured",
+  "config_sha256": "9d15567502919cb63401494a20e73d9925658f6a9833fc9d639f516ba5772ea8",
+  "corpus": {
+    "sha256": "293065e2ae5c579c4a9d1161d01bbc089587343ae0273b0f1f46d9f82d5fb705",
+    "file_count": 3037,
+    "labels_sha256": "e3f2f8d190e87940bb42190612412a52afacba87f6d171d2ae4a876db8cb465f"
+  },
+  "pack_sha256": "c1420cb9992e198114ac6ccb158fb6c79f711b03fa30d0984d66375e0496675d",
+  "policy_sha256": "a256fd7d18e53951e012385da30070205412be2603e3ec57b33628022af4cab3",
+  "policy_source": "packaged",
+  "fact_rules_sha256": "589d1e97205211ba7666e9e080b8e88f9d7682176f763128063c2c68f6fa3306",
+  "models_observed": [
+    "logprob/qwen3-4b@qwen3-4b"
+  ],
+  "arms": [
+    "unenriched"
+  ],
+  "started_at": "2026-12-13T00:06:11.820397700Z",
+  "finished_at": "2026-12-13T01:20:52.547780800Z",
+  "records": {
+    "total": 3036,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 3036,
+      "skipped": 0
+    }
+  },
+  "run_records": {
+    "total": 3036,
+    "by_status": {
+      "provider_error": 0,
+      "scored": 3036,
+      "skipped": 0
+    }
+  },
+  "prior_records": 0,
+  "truncated_lines_discarded": 0,
+  "run_cost_usd": 0.0,
+  "prior_cost_usd": 0.0,
+  "budget": {
+    "max_cost_usd": 0.01,
+    "assumed_usd_per_mtok": 0.0
+  },
+  "budget_exhausted": false,
+  "evidence_class": "benchmark",
+  "input": {
+    "directory": "eval/external/generated/mfaks",
+    "duplicate_alert_ids": [],
+    "fixtures": 3036,
+    "json_files": 3037,
+    "labels": 3036,
+    "labels_rejected": 0,
+    "normalization_errors": [],
+    "selected_alerts": 3036,
+    "skipped_non_fixture": 1,
+    "skipped_non_fixture_files": [
+      "CONVERSION_REPORT.json"
+    ]
+  },
+  "resume_forced": false,
+  "resume_provenance": null
+}

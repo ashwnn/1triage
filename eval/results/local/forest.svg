@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="526" font-family="system-ui,sans-serif" font-size="12">
+<title>Workload-reduction difference, pipeline minus comparator, at the primary recall target</title>
+<text x="260" y="20" font-weight="600">ΔWR (pipeline − best deterministic comparator), 95% cluster-bootstrap CI</text>
+<line x1="540.0" y1="40" x2="540.0" y2="486" stroke="#555" stroke-dasharray="4 3"/>
+<text x="260.0" y="506" text-anchor="middle">-100 pp</text>
+<text x="400.0" y="506" text-anchor="middle">-50 pp</text>
+<text x="540.0" y="506" text-anchor="middle">0 pp</text>
+<text x="680.0" y="506" text-anchor="middle">50 pp</text>
+<text x="820.0" y="506" text-anchor="middle">100 pp</text>
+<text x="250" y="67.0" text-anchor="end">corpus / llama3.2-3b</text>
+<line x1="454.989406779661" y1="63.0" x2="516.1702127659574" y2="63.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="485.0980392156863" cy="63.0" r="4" fill="#D55E00"/>
+<text x="250" y="93.0" text-anchor="end">corpus / phi4-mini</text>
+<line x1="451.85185185185185" y1="89.0" x2="505.01785714285705" y2="89.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="479.6078431372549" cy="89.0" r="4" fill="#D55E00"/>
+<text x="250" y="119.0" text-anchor="end">corpus / qwen3-4b</text>
+<line x1="484.0" y1="115.0" x2="566.4277939042089" y2="115.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="523.5294117647059" cy="115.0" r="4" fill="#D55E00"/>
+<text x="250" y="145.0" text-anchor="end">corpus / qwen3-8b</text>
+<line x1="474.11764705882354" y1="141.0" x2="551.9148936170213" y2="141.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="512.5490196078431" cy="141.0" r="4" fill="#D55E00"/>
+<text x="250" y="171.0" text-anchor="end">injection / qwen3-4b</text>
+<line x1="486.47058823529414" y1="167.0" x2="530.5506730769231" y2="167.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="510.83333333333337" cy="167.0" r="4" fill="#D55E00"/>
+<text x="250" y="197.0" text-anchor="end">mfaks / llama3.2-3b</text>
+<line x1="289.2781862745098" y1="193.0" x2="508.6317209761193" y2="193.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="462.7741935483871" cy="193.0" r="4" fill="#D55E00"/>
+<text x="250" y="223.0" text-anchor="end">mfaks / phi4-mini</text>
+<line x1="283.72631051991704" y1="219.0" x2="506.2270750988142" y2="219.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="458.7096774193549" cy="219.0" r="4" fill="#D55E00"/>
+<text x="250" y="249.0" text-anchor="end">mfaks / qwen3-4b</text>
+<line x1="300.47386358181734" y1="245.0" x2="508.1282189243334" y2="245.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="465.6135770234987" cy="245.0" r="4" fill="#D55E00"/>
+<text x="250" y="275.0" text-anchor="end">mfaks / qwen3-8b</text>
+<line x1="426.23607209737827" y1="271.0" x2="546.0130209670517" y2="271.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="522.3870967741935" cy="271.0" r="4" fill="#D55E00"/>
+<text x="250" y="301.0" text-anchor="end">oracle / llama3.2-3b</text>
+<line x1="540.0" y1="297.0" x2="543.1890660592255" y2="297.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="541.2756264236903" cy="297.0" r="4" fill="#D55E00"/>
+<text x="250" y="327.0" text-anchor="end">oracle / phi4-mini</text>
+<line x1="541.2756264236903" y1="323.0" x2="548.2915717539863" y2="323.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="544.4646924829158" cy="323.0" r="4" fill="#D55E00"/>
+<text x="250" y="353.0" text-anchor="end">oracle / qwen3-4b</text>
+<line x1="547.0159453302962" y1="349.0" x2="557.2369020501138" y2="349.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="552.118451025057" cy="349.0" r="4" fill="#D55E00"/>
+<text x="250" y="379.0" text-anchor="end">oracle / qwen3-8b</text>
+<line x1="621.002277904328" y1="375.0" x2="645.8769931662871" y2="375.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="633.120728929385" cy="375.0" r="4" fill="#D55E00"/>
+<text x="250" y="405.0" text-anchor="end">secalertbench / qwen3-4b</text>
+<line x1="444.188607285612" y1="401.0" x2="464.4635888352427" y2="401.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="454.51451451451453" cy="401.0" r="4" fill="#D55E00"/>
+<text x="250" y="431.0" text-anchor="end">wazuh-lab / qwen3-4b</text>
+<line x1="550.5643867924528" y1="427.0" x2="610.0" y2="427.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="565.4545454545455" cy="427.0" r="4" fill="#D55E00"/>
+<text x="250" y="457.0" text-anchor="end">wazuh-lab / qwen3-8b</text>
+<line x1="546.9957317073171" y1="453.0" x2="591.8518518518518" y2="453.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="560.3636363636364" cy="453.0" r="4" fill="#D55E00"/>
+</svg>
