@@ -152,6 +152,10 @@ fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Inv
     preserve!(
         cli_version,
         git,
+        binary_commit,
+        binary_dirty,
+        workdir_git_commit,
+        workdir_git_dirty,
         command,
         source,
         arguments,
@@ -167,6 +171,14 @@ fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Inv
         started_at,
         evidence_class,
     );
+    if old.get("binary_commit").is_none() {
+        manifest.binary_commit = "unknown".into();
+        manifest.binary_dirty = None;
+    }
+    if old.get("workdir_git_commit").is_none() {
+        manifest.workdir_git_commit = manifest.git.commit.clone();
+        manifest.workdir_git_dirty = manifest.git.dirty;
+    }
     Ok(invocations)
 }
 
@@ -208,6 +220,8 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
         "arms": manifest.arms, "source": manifest.source, "provider": manifest.provider,
         "fact_rules_path": manifest.fact_rules_path, "fact_rules_sha256": manifest.fact_rules_sha256,
         "evidence_class": manifest.evidence_class,
+        "binary_commit": manifest.binary_commit, "binary_dirty": manifest.binary_dirty,
+        "workdir_git_commit": manifest.workdir_git_commit, "workdir_git_dirty": manifest.workdir_git_dirty,
     });
     let mut has_prior_manifest = false;
 

@@ -124,7 +124,7 @@ pub fn sanitize_url(url: &str) -> String {
     }
 }
 
-/// Scrub `userinfo@` credentials from every URL-like token in arbitrary text.
+/// Scrub userinfo, query strings, and fragments from URL-like tokens in text.
 ///
 /// reqwest error messages embed the request URL inside a sentence, so simple
 /// URL sanitizing does not apply; this scans for `scheme://` markers and
@@ -137,20 +137,30 @@ pub fn scrub_urls_in_text(text: &str) -> String {
         let after_scheme = scheme_pos + 3;
         output.push_str(&rest[..after_scheme]);
         rest = &rest[after_scheme..];
-        // The authority ends at the first `/`, whitespace, or delimiter.
-        let authority_len = rest
-            .find(|c: char| {
-                c == '/' || c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'')
-            })
-            .unwrap_or(rest.len());
-        let authority = &rest[..authority_len];
+        let mut token_len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..token_len];
+        if let Some(marker) = token.find("://") {
+            let start = token[..marker]
+                .char_indices()
+                .rev()
+                .find(|(_, c)| !c.is_ascii_alphanumeric() && !matches!(*c, '+' | '-' | '.'))
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            if start < marker && !token[..start].contains(['?', '#']) {
+                token_len = start;
+            }
+        }
+        let token = &rest[..token_len];
+        let clean = token.split(['?', '#']).next().unwrap_or_default();
+        let authority_len = clean.find('/').unwrap_or(clean.len());
+        let authority = &clean[..authority_len];
         if let Some(at) = authority.rfind('@') {
             output.push_str("[redacted]@");
             output.push_str(&authority[at + 1..]);
         } else {
             output.push_str(authority);
         }
-        rest = &rest[authority_len..];
+        output.push_str(&clean[authority_len..]);
+        rest = &rest[token_len..];
     }
     output.push_str(rest);
     output
@@ -223,5 +233,25 @@ mod tests {
         assert!(scrubbed.contains("connection refused"));
         // Text without URLs passes through unchanged.
         assert_eq!(scrub_urls_in_text("plain error"), "plain error");
+    }
+
+    #[test]
+    fn scrub_urls_removes_query_and_fragment_from_each_url() {
+        let text = "failed (https://user:pass@example.com/x?api-key=secret#frag), then https://[::1]:8000?token=other: connection refused";
+        let scrubbed = scrub_urls_in_text(text);
+        for secret in ["user:pass", "api-key", "secret", "frag", "token", "other"] {
+            assert!(!scrubbed.contains(secret), "{scrubbed}");
+        }
+        assert!(scrubbed.contains("https://[redacted]@example.com/x"));
+        assert!(scrubbed.contains("https://[::1]:8000"));
+        assert!(scrubbed.contains("connection refused"));
+        let scrubbed = scrub_urls_in_text("failed https://example.com?api-key=abc)secret: error");
+        assert!(!scrubbed.contains("secret"), "{scrubbed}");
+        let scrubbed = scrub_urls_in_text("https://first/path,https://user:secret@second/path");
+        assert!(!scrubbed.contains("user:secret"), "{scrubbed}");
+        assert!(scrubbed.contains("https://[redacted]@second/path"));
+        let scrubbed = scrub_urls_in_text("https://first?token=secret)leakhttps://second/path");
+        assert!(!scrubbed.contains("secret"), "{scrubbed}");
+        assert!(!scrubbed.contains("leak"), "{scrubbed}");
     }
 }

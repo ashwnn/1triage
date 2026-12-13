@@ -507,6 +507,9 @@ fn verdict(analysis: &Analysis) -> String {
         _ => "cannot be assessed because the interval is unavailable",
     };
     let sentence = match (number(&pipeline["workload_reduction"]), number(&comparator["workload_reduction"])) {
+        (Some(model), Some(baseline)) if number(&delta_ci["upper"]).is_some_and(|upper| upper < 0.0) => format!(
+            "At {:.2} target recall the pipeline removed fewer investigations than {} ({:.1}% versus {:.1}%); the difference {}.",
+            analysis.primary_target, comparator_name, 100.0 * model, 100.0 * baseline, significance),
         (Some(model), Some(baseline)) => format!(
             "At {:.2} target recall the pipeline removed {:.1}% of investigations versus {:.1}% for {}; the difference {}.",
             analysis.primary_target, 100.0 * model, 100.0 * baseline, comparator_name, significance),
@@ -964,11 +967,11 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     if ctx.mock_provider {
         output.push_str("<div class=\"notice strong\">Mock provider: pipeline regression evidence only — not model quality</div>");
     }
-    if analysis.split["test_positive"]
-        .as_u64()
-        .is_some_and(|n| n < 30)
-    {
-        output.push_str("<div class=\"notice\">Small sample: fewer than 30 review-required test alerts. Recall and workload estimates may be unstable.</div>");
+    let positives = &analysis.split["test_positive"];
+    let clusters = &analysis.split["bootstrap_clusters_test"];
+    if positives.as_u64().is_some_and(|n| n < 30) || clusters.as_u64().is_some_and(|n| n < 20) {
+        let _ = write!(output, "<div class=\"notice\">Small sample: {} review-required test alerts and {} bootstrap clusters. Recall and workload estimates may be unstable.</div>",
+            escape(&text(positives)), escape(&text(clusters)));
     }
     output.push_str("</header><section><h2>Decision summary</h2>");
     output.push_str(&verdict(analysis));
@@ -1217,6 +1220,31 @@ mod tests {
             Value::Null;
         let html = render_html(&analysis, &context());
         assert!(html.contains("cannot be assessed because the interval is unavailable"));
+    }
+
+    #[test]
+    fn small_sample_checks_both_positives_and_clusters() {
+        let mut analysis = example();
+        analysis.split["test_positive"] = json!(30);
+        analysis.split["bootstrap_clusters_test"] = json!(19);
+        let html = render_html(&analysis, &context());
+        assert!(
+            html.contains("Small sample: 30 review-required test alerts and 19 bootstrap clusters")
+        );
+        analysis.split["bootstrap_clusters_test"] = json!(20);
+        assert!(!render_html(&analysis, &context()).contains("Small sample"));
+        analysis.split["test_positive"] = json!(29);
+        assert!(render_html(&analysis, &context())
+            .contains("Small sample: 29 review-required test alerts and 20 bootstrap clusters"));
+    }
+
+    #[test]
+    fn negative_delta_interval_says_pipeline_removed_fewer() {
+        let mut analysis = example();
+        analysis.arms.get_mut("pipeline").unwrap()["targets"][0]["delta_bootstrap"]["ci"] =
+            json!({"lower": -0.3, "upper": -0.1});
+        let html = render_html(&analysis, &context());
+        assert!(html.contains("the pipeline removed fewer investigations than Deterministic"));
     }
 
     #[test]

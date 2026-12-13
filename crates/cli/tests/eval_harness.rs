@@ -5,6 +5,60 @@ mod common;
 use common::*;
 use serde_json::Value;
 
+#[allow(dead_code)]
+#[path = "../build.rs"]
+mod build_script;
+
+#[test]
+fn invalid_analysis_and_gate_ranges_fail_before_scoring() {
+    let root = temp_dir("invalid-analysis-ranges");
+    let corpus = corpus(&root);
+    for (flag, value) in [
+        ("--calibration-fraction", "0"),
+        ("--calibration-fraction", "1"),
+        ("--calibration-fraction", "NaN"),
+        ("--uncertainty-confidence", "1.1"),
+        ("--uncertainty-confidence", "NaN"),
+        ("--target-recall", "1.01"),
+        ("--min-recall", "-0.1"),
+        ("--min-delta-lower", "-1.1"),
+        ("--min-delta-lower", "1.1"),
+        ("--max-error-rate", "1.1"),
+        ("--min-verdict-accuracy", "-0.1"),
+        ("--min-injection-recall", "1.1"),
+        ("--min-coverage", "NaN"),
+    ] {
+        let out = root.join("out");
+        let output = eval(&root, &corpus, &out, &[flag, value]);
+        assert!(
+            !output.status.success(),
+            "{flag}={value} unexpectedly passed"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(flag),
+            "{flag}={value}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!out.exists(), "invalid flag created output");
+    }
+    let out = root.join("valid");
+    let valid = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--limit",
+            "1",
+            "--uncertainty-confidence",
+            "0",
+            "--min-delta-lower",
+            "-1",
+        ],
+    );
+    assert!(matches!(valid.status.code(), Some(0 | 2)));
+    assert!(out.join("analysis.json").exists());
+}
+
 #[test]
 fn reservations_charge_errors_and_write_run_ids() {
     let root = temp_dir("reservation");
@@ -236,6 +290,20 @@ fn eval_writes_records_for_both_arms_and_a_clean_manifest() {
     assert_eq!(manifest["schema"], "1triage.run-manifest/v1");
     assert_eq!(manifest["status"], "completed");
     assert_eq!(manifest["command"], "eval");
+    let expected = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_root())
+        .args(["rev-parse", "HEAD"])
+        .output();
+    if let Some(output) = expected.ok().filter(|output| output.status.success()) {
+        assert_eq!(
+            manifest["binary_commit"],
+            String::from_utf8(output.stdout).unwrap().trim()
+        );
+    }
+    assert!(!manifest["binary_commit"].as_str().unwrap().is_empty());
+    assert_eq!(manifest["workdir_git_commit"], Value::Null);
+    assert!(manifest["binary_dirty"].is_boolean() || manifest["binary_dirty"].is_null());
     assert_eq!(manifest["provider"], "mock");
     assert_eq!(manifest["records"]["by_status"]["scored"], 8);
     assert_eq!(manifest["run_records"]["total"], 8);

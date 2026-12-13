@@ -77,6 +77,10 @@ pub fn load(path: &Path) -> Result<RuntimeConfig> {
     let mut yaml: Value =
         serde_yaml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
     interpolate_env(&mut yaml)?;
+    runtime_from_yaml(yaml)
+}
+
+fn runtime_from_yaml(yaml: Value) -> Result<RuntimeConfig> {
     if let Some(map) = yaml.as_mapping() {
         let ignored: Vec<String> = map
             .keys()
@@ -900,10 +904,11 @@ mod tests {
     }
 
     #[test]
-    fn deploy_and_local_runtime_examples_load_with_required_variables() {
+    fn committed_runtime_examples_load_with_dummy_variables() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let lookup = |name: &str| match name {
             "TRIAGE_PUBLIC_BASE_URL" => Some("http://localhost:18080".into()),
+            "OPENROUTER_MODEL" => Some("example/model".into()),
             "TRIAGE_ADMIN_API_KEY"
             | "TRIAGE_INGEST_API_KEY"
             | "TRIAGE_WAZUH_INGEST_API_KEY"
@@ -911,25 +916,87 @@ mod tests {
             | "OPENROUTER_API_KEY"
             | "TRIAGE_LOCAL_DECISION_TOKEN"
             | "TRIAGE_LAB_ADMIN_TOKEN"
-            | "TRIAGE_LAB_INGEST_TOKEN" => Some("test-only".into()),
+            | "TRIAGE_LAB_INGEST_TOKEN"
+            | "TRIAGE_ADMIN_TOKEN"
+            | "TRIAGE_INGEST_BEARER_GENERIC"
+            | "TRIAGE_MCP_KEY_LOCAL"
+            | "TRIAGE_PACKS_DIR"
+            | "GENERIC_WEBHOOK_HMAC_SECRET" => Some("test-only".into()),
             _ => None,
         };
-        for relative in [
+        let mut files: Vec<std::path::PathBuf> = [
             "deploy/config.compose.yaml",
-            "deploy/wazuh-lab/1triage.lab.yaml",
-            "deploy/wazuh-lab/1triage.wazuh.example.yaml",
-            "eval/local/config.llama3.2-3b.yaml",
-            "eval/local/config.phi4-mini.yaml",
-            "eval/local/config.qwen3-4b.yaml",
-        ] {
-            let text = std::fs::read_to_string(root.join(relative)).unwrap();
-            let mut yaml: Value = serde_yaml::from_str(&text).unwrap();
-            interpolate_with(&mut yaml, &lookup)
-                .unwrap_or_else(|error| panic!("{relative}: {error}"));
-            build_provider(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
-            build_sinks(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
-            parse_redaction(&yaml).unwrap_or_else(|error| panic!("{relative}: {error}"));
+            "eval/experiments/openrouter.yaml",
+        ]
+        .into_iter()
+        .map(|name| root.join(name))
+        .collect();
+        files.extend(
+            std::fs::read_dir(root.join("deploy/wazuh-lab"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".yaml") && n != "docker-compose.yaml")
+                }),
+        );
+        files.extend(
+            std::fs::read_dir(root.join("eval/local"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("config.") && n.ends_with(".yaml"))
+                }),
+        );
+        files.sort();
+        let check = |name: &str, text: &str| {
+            let mut yaml: Value =
+                serde_yaml::from_str(text).unwrap_or_else(|error| panic!("{name}: {error}"));
+            interpolate_with(&mut yaml, &lookup).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let runtime =
+                runtime_from_yaml(yaml).unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            if let Some(policy) = runtime.inline_policy_yaml {
+                triage_core::PolicySet::from_yaml(&policy)
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            }
+        };
+        for path in files {
+            check(
+                &path.display().to_string(),
+                &std::fs::read_to_string(&path).unwrap(),
+            );
         }
+        let quickstart = std::fs::read_to_string(root.join("docs/quickstart.md")).unwrap();
+        let snippet = quickstart
+            .split_once("cat > /tmp/1triage-quickstart.yaml <<'YAML'")
+            .unwrap()
+            .1
+            .lines()
+            .skip(1)
+            .take_while(|line| *line != "YAML")
+            .collect::<Vec<_>>()
+            .join("\n");
+        check("docs/quickstart.md runnable YAML", &snippet);
+        let configuration = std::fs::read_to_string(root.join("docs/configuration.md")).unwrap();
+        let redaction = configuration
+            .split_once("```yaml")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0;
+        check(
+            "docs/configuration.md redaction snippet",
+            &format!("{redaction}\nproviders:\n  adapters:\n    mock:\n      type: mock\n"),
+        );
+        let compose =
+            std::fs::read_to_string(root.join("deploy/wazuh-lab/docker-compose.yaml")).unwrap();
+        let mut yaml: Value = serde_yaml::from_str(&compose).unwrap();
+        interpolate_with(&mut yaml, &lookup).unwrap();
+        assert!(yaml["services"].as_mapping().is_some());
     }
 
     #[test]

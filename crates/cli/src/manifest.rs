@@ -104,6 +104,14 @@ pub struct RunManifest {
     pub cli_version: String,
     /// Git provenance.
     pub git: GitInfo,
+    /// Git commit embedded when the binary was compiled.
+    pub binary_commit: String,
+    /// Whether the working tree was dirty at compile time, if known.
+    pub binary_dirty: Option<bool>,
+    /// Git commit of the runtime working directory, if known.
+    pub workdir_git_commit: Option<String>,
+    /// Whether the runtime working directory is dirty, if known.
+    pub workdir_git_dirty: Option<bool>,
     /// Subcommand.
     pub command: String,
     /// Source normalizer.
@@ -269,12 +277,22 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         Some(policy) => (sha256_hex(policy), "inline"),
         None => (sha256_hex(POLICY_YAML), "packaged"),
     };
+    let git = git_info();
+    let binary_dirty = match env!("TRIAGE_BINARY_GIT_DIRTY") {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    };
     Ok(RunManifest {
         schema: MANIFEST_SCHEMA.into(),
         run_id: String::new(),
         status: "running".into(),
         cli_version: env!("CARGO_PKG_VERSION").into(),
-        git: git_info(),
+        binary_commit: env!("TRIAGE_BINARY_GIT_COMMIT").into(),
+        binary_dirty,
+        workdir_git_commit: git.commit.clone(),
+        workdir_git_dirty: git.dirty,
+        git,
         command: init.command.into(),
         source: init.source,
         arguments: init.arguments,

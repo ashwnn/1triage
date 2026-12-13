@@ -70,7 +70,7 @@ impl EvidenceClass {
 #[derive(Debug, Clone, Args, Serialize, Deserialize)]
 pub struct AnalysisArgs {
     /// Fraction of data used for threshold calibration.
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = 0.5, value_parser = parse_calibration_fraction, allow_hyphen_values = true)]
     pub calibration_fraction: f64,
     /// Seed for the group-stratified split.
     #[arg(long, default_value_t = 20261212)]
@@ -85,7 +85,7 @@ pub struct AnalysisArgs {
     #[arg(long)]
     pub bootstrap_seed: Option<u64>,
     /// Recall target; repeatable, first is primary (default 0.99,0.90,0.95,1.0).
-    #[arg(long = "target-recall")]
+    #[arg(long = "target-recall", value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub target_recall: Vec<f64>,
     /// Deduplication window, e.g. `15m`, `900s`, `1h`.
     #[arg(long, default_value = "15m")]
@@ -94,7 +94,7 @@ pub struct AnalysisArgs {
     #[arg(long, value_enum, default_value = "on")]
     pub dedupe: DedupeArg,
     /// Confidence below which uncertainty escalates (defaults to the analysis default).
-    #[arg(long)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub uncertainty_confidence: Option<f64>,
     /// Deterministic fact-rules YAML (default eval/baselines/deterministic-fact-rules.yaml if present).
     #[arg(long)]
@@ -111,25 +111,25 @@ pub struct AnalysisArgs {
 #[derive(Debug, Clone, Args, Serialize)]
 pub struct GateArgs {
     /// Minimum held-out recall of the primary arm.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub min_recall: Option<f64>,
     /// Maximum missed review-required alerts.
     #[arg(long)]
     pub max_missed: Option<usize>,
     /// Minimum lower CI bound of the primary workload-reduction delta.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_delta, allow_hyphen_values = true)]
     pub min_delta_lower: Option<f64>,
     /// Maximum provider error rate.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub max_error_rate: Option<f64>,
     /// Minimum exact verdict accuracy.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub min_verdict_accuracy: Option<f64>,
     /// Minimum prompt-injection recall.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub min_injection_recall: Option<f64>,
     /// Minimum fraction of alerts scored in every requested arm.
-    #[arg(long, value_parser = parse_coverage)]
+    #[arg(long, value_parser = parse_unit_interval, allow_hyphen_values = true)]
     pub min_coverage: Option<f64>,
 }
 
@@ -158,14 +158,30 @@ impl GateArgs {
     }
 }
 
-fn parse_coverage(text: &str) -> std::result::Result<f64, String> {
-    let value: f64 = text
-        .parse()
-        .map_err(|_| "coverage must be between 0 and 1")?;
+fn parse_unit_interval(text: &str) -> std::result::Result<f64, String> {
+    let value: f64 = text.parse().map_err(|_| "value must be between 0 and 1")?;
     if (0.0..=1.0).contains(&value) {
         Ok(value)
     } else {
-        Err("coverage must be between 0 and 1".into())
+        Err("value must be between 0 and 1".into())
+    }
+}
+
+fn parse_delta(text: &str) -> std::result::Result<f64, String> {
+    let value: f64 = text.parse().map_err(|_| "delta must be between -1 and 1")?;
+    if (-1.0..=1.0).contains(&value) {
+        Ok(value)
+    } else {
+        Err("delta must be between -1 and 1".into())
+    }
+}
+
+fn parse_calibration_fraction(text: &str) -> std::result::Result<f64, String> {
+    let value = parse_unit_interval(text)?;
+    if value > 0.0 && value < 1.0 {
+        Ok(value)
+    } else {
+        Err("calibration fraction must be strictly between 0 and 1".into())
     }
 }
 
@@ -282,8 +298,8 @@ pub fn analysis_config(
     split: SplitArg,
     fact_rules: Vec<FactRule>,
 ) -> Result<AnalysisConfig> {
-    if !(0.0..=1.0).contains(&args.calibration_fraction) {
-        bail!("--calibration-fraction must be within [0, 1]");
+    if !(0.0 < args.calibration_fraction && args.calibration_fraction < 1.0) {
+        bail!("--calibration-fraction must be within (0, 1)");
     }
     for target in &args.target_recall {
         if !(0.0..=1.0).contains(target) {
@@ -317,6 +333,9 @@ pub fn analysis_config(
         config.seed = seed;
     }
     if let Some(confidence) = args.uncertainty_confidence {
+        if !(0.0..=1.0).contains(&confidence) {
+            bail!("--uncertainty-confidence must be within [0, 1]");
+        }
         config.uncertainty_confidence = confidence;
     }
     Ok(config)

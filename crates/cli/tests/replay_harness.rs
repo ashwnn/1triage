@@ -122,6 +122,47 @@ fn integration_evidence_is_recorded_and_labeled_in_report() {
 }
 
 #[test]
+fn wazuh_lab_replay_reports_dedupe_sensitivity_in_verdict() {
+    let root = temp_dir("replay-dedupe-note");
+    let fixture_dir = repo_root().join("eval/operational/wazuh-lab");
+    let input = fixture_dir.join("alerts.jsonl");
+    let labels = fixture_dir.join("dispositions.jsonl");
+    let out = root.join("out");
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            input.to_str().unwrap(),
+            "--labels",
+            labels.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--bootstrap",
+            "10",
+            "--evidence-class",
+            "integration",
+        ],
+    );
+    assert_success(&output);
+    let analysis = read_json(&out.join("analysis.json"));
+    let merged = analysis["data_quality"]["dedupe_merged_alerts_test"]
+        .as_u64()
+        .unwrap();
+    let total = analysis["split"]["test_alerts"].as_u64().unwrap();
+    assert!(merged as f64 / total as f64 > 0.2);
+    let expected = format!(
+        "Deduplication merged {:.1}% of test alerts; see dedupe sensitivity.",
+        100.0 * merged as f64 / total as f64
+    );
+    assert!(std::fs::read_to_string(out.join("report.html"))
+        .unwrap()
+        .contains(&expected));
+}
+
+#[test]
 fn replay_without_labels_fails_automatic_coverage_when_budget_skips() {
     let root = temp_dir("replay-coverage");
     let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wazuh-replay.jsonl");
