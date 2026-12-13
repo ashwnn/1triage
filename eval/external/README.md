@@ -5,6 +5,10 @@ into the native `1triage eval` fixture format, so the exact same harness,
 metrics, and quality gates that run the project-owned 100-fixture corpus also
 run external data — with zero changes to the Rust code.
 
+1triage is source-available under the
+[PolyForm Noncommercial License 1.0.0](../../LICENSE); the external datasets
+below retain their own licences.
+
 ```
 eval/external/
   README.md          this file

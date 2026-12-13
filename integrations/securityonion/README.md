@@ -1,6 +1,6 @@
 # Security Onion integration
 
-The tested OSS-friendly path uses a custom ElastAlert 2 rule on the Security Onion manager and posts generic-normalized alert objects to:
+The tested community-compatible path uses a custom ElastAlert 2 rule on the Security Onion manager and posts generic-normalized alert objects to:
 
 ```http
 POST /v1/ingest/generic

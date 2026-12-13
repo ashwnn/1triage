@@ -44,6 +44,10 @@ same question on their own alerts.
 - CI: evaluation/replay smoke tests with offline reanalysis diff, MSRV 1.85,
   Python plugin tests.
 
+### Changed
+
+- Relicensed from Apache-2.0 to PolyForm Noncommercial License 1.0.0.
+
 ### Fixed
 
 - Provider failures now fail open (escalate unscored) instead of aborting

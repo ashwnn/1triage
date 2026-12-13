@@ -5,6 +5,10 @@ This directory makes small, free, open-weight chat models usable as
 under llama.cpp's `llama-server` and connect through the existing
 `logprob` adapter (`crates/providers/src/logprob.rs`).
 
+1triage is source-available under the
+[PolyForm Noncommercial License 1.0.0](../../LICENSE); the models below retain
+their own licences.
+
 > **Caveat: this is emulation, not a decision model.** These are general
 > instruction-tuned LLMs. Each typed question becomes one chat request
 > (`max_tokens: 1`, `temperature: 0`) whose **first-token logprobs** are read

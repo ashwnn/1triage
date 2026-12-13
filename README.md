@@ -213,6 +213,13 @@ outbound webhooks are HMAC-signed; unset secret references fail startup. Read
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). External benchmark datasets keep their own
-licences and are never redistributed by this repository
+1triage is source-available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE); see also [NOTICE](NOTICE).
+It is free for noncommercial use, including personal, research, academic,
+nonprofit and noncommercial evaluation uses, as defined by the licence.
+Commercial use requires a separate licence from the author; contact the author
+through [GitHub issues](https://github.com/ashwnn/1triage/issues).
+
+Third-party dependencies and external datasets keep their own licences.
+External benchmark datasets are never redistributed by this repository
 ([eval/external/README.md](eval/external/README.md)).

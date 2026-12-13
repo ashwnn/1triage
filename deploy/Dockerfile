@@ -36,11 +36,12 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 LABEL org.opencontainers.image.title="1triage" \
       org.opencontainers.image.description="First-pass triage of SIEM alerts with decision models" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 
 COPY --from=busybox /bin/busybox /bin/busybox
 COPY --from=builder /out/1triage /usr/local/bin/1triage
 COPY --from=builder --chown=65532:65532 /out/data /var/lib/1triage
+COPY LICENSE NOTICE /usr/share/licenses/1triage/
 
 USER 65532:65532
 EXPOSE 8080

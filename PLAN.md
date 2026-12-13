@@ -27,7 +27,7 @@ SIEMs produce more alerts than analysts or LLM agents can afford to read. 1triag
 | A1 | 1triage is model-agnostic: any decision model (hosted or self-hosted) plugs in behind one interface, and no provider is privileged in the core | Decides the provider abstraction and config shape |
 | A2 | Input is primarily SIEM **alerts** (already rule-matched); raw log scoring is an opt-in, sampled mode | Raw logs at full volume need heavy pre-filtering and cost controls |
 | A3 | Implementation language is Rust, single static binary | Matches `q` and `wagwan`; easy to ship as container, sidecar, or SIEM-side binary |
-| A4 | Licence is Apache-2.0 | Needed for OSS SIEM plugin distribution |
+| A4 | Licence is PolyForm Noncommercial 1.0.0 | Source-available distribution; commercial use requires a separate licence |
 
 ## 3. System One decision models and Decisions APIs
 

@@ -11,7 +11,7 @@ deviations are listed in §9.*
 
 We test whether small decision models reduce SOC investigation workload
 beyond conventional deterministic filtering while preserving detection
-coverage. Using an open-source triage gate (1triage) and a pre-registered
+coverage. Using a source-available triage gate (1triage) and a pre-registered
 protocol, we compare escalate-all, SIEM-severity, rule-history suppression,
 structured fact rules, decision models with and without enrichment, the
 complete pipeline and a stacked hybrid, measuring held-out workload reduction
