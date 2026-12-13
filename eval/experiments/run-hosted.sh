@@ -36,14 +36,14 @@ update_ledger() {
   python - "$ledger" "$run_out/manifest.json" "$run_out/scored.jsonl" "$run_model" "$run_dataset" <<'PY'
 import json, sys, os
 ledger, manifest, scored, model, dataset = sys.argv[1:]
-with open(manifest) as f:
+with open(manifest, encoding="utf-8") as f:
     m = json.load(f)
 run_id = m.get("run_id")
-rows = json.load(open(ledger)) if os.path.exists(ledger) else []
+rows = json.load(open(ledger, encoding="utf-8")) if os.path.exists(ledger) else []
 if not run_id:
     sys.exit(0)
 charged = 0.0
-with open(scored) as f:
+with open(scored, encoding="utf-8") as f:
     for line in f:
         if not line.strip():
             continue
@@ -62,7 +62,7 @@ if existing:
 else:
     rows.append({"model": model, "dataset": dataset, "run_id": run_id, "run_cost_usd": charged,
                  "budget_exhausted": m.get("budget_exhausted")})
-with open(ledger + ".tmp", "w") as f:
+with open(ledger + ".tmp", "w", encoding="utf-8") as f:
     json.dump(rows, f, indent=1)
 os.replace(ledger + ".tmp", ledger)
 print(f"run cost {charged:.4f} USD; cumulative {sum(r['run_cost_usd'] for r in rows):.4f} USD", file=sys.stderr)
@@ -77,7 +77,7 @@ done
 prior="$(python - "$ledger" <<'PY'
 import json, sys, os
 p = sys.argv[1]
-print(sum(r["run_cost_usd"] for r in json.load(open(p))) if os.path.exists(p) else 0.0)
+print(sum(r["run_cost_usd"] for r in json.load(open(p, encoding="utf-8"))) if os.path.exists(p) else 0.0)
 PY
 )"
 python - "$prior" "$run_cap" "$total_cap" <<'PY' || { echo "refusing: would exceed total cap" >&2; exit 66; }
