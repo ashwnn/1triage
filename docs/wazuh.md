@@ -443,6 +443,19 @@ enforce decision. For a historical export:
   --out target/wazuh-replay
 ```
 
+Replay reads local JSONL; it does not fetch from Wazuh or deliver decisions to
+SIEMs or agent sinks. It defaults to a temporal split by alert timestamp. With
+labels, it writes `scored.jsonl`, `manifest.json`, `analysis.json`,
+`report.html`, and `charts/` under `--out`. Without `--labels`, it writes
+only the scored records and manifest, and reports action counts on stdout
+instead of labelled metrics. The configured provider may still receive alert data;
+without `--config`, the mock provider is regression evidence only.
+
+Historical replay is retrospective and can use enrichment unavailable at the
+original alert time. Missing or incomplete analyst dispositions, group leakage,
+and small test sets limit its conclusions; it is not a substitute for
+prospective shadow evaluation.
+
 The lab produced a complete example pair:
 [`eval/operational/wazuh-lab/alerts.jsonl`](../eval/operational/wazuh-lab/alerts.jsonl) and
 [`dispositions.jsonl`](../eval/operational/wazuh-lab/dispositions.jsonl).
@@ -543,16 +556,16 @@ Emit one line per alert, keyed by the Wazuh `id`:
 | Field | Meaning |
 | --- | --- |
 | `alert_id` | Exactly the Wazuh alert `id` from `alerts.jsonl` |
-| `disposition` | `true_positive` (malicious or policy-violating activity correctly detected), `benign_positive` (correct detection of authorised/expected activity), `false_positive` (the rule matched something it should not have) |
-| `review_required` | Must agree with the disposition mapping: true for `true_positive`, false for `benign_positive` and `false_positive`; contradictory rows are rejected. |
+| `disposition` | `true_positive`, `needs_review`, `benign_positive`, or `false_positive` (among the accepted disposition values) |
+| `review_required` | Must agree with the disposition mapping: true for `true_positive` and `needs_review`, false for `benign_positive` and `false_positive`; contradictory rows are rejected. |
 | `category` | Your own taxonomy (`brute_force`, `admin_activity`, ...) |
 | `closed_at` | RFC 3339 UTC time the disposition was made (the lab used the alert timestamp) |
 
-The temporal split uses the alert's timestamp, not `closed_at`. A benign alert
-that nevertheless required review cannot be represented by the current mapping;
-do not silently change its outcome just to make a label pass validation.
+The temporal split uses the alert's timestamp, not `closed_at`. When review is
+required, `needs_review` records that requirement without classifying the
+activity as malicious.
 
-Map your tool's states onto the three dispositions before export and keep the
+Map your tool's states onto the supported dispositions before export and keep the
 mapping with the evaluation. Alerts that were never reviewed should be left
 out rather than guessed. If tickets reference groups of alerts, expand them to
 every member alert id.

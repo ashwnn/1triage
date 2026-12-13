@@ -324,8 +324,6 @@ providers:
         type: bearer
         token: "${TRIAGE_LOCAL_DECISION_TOKEN}"
       timeout: "2s"
-      retries: 1
-      concurrency: 2
       calibrated: false
   routing:
     default: local-mock

@@ -52,7 +52,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --workspace --locked
@@ -61,6 +61,8 @@ jobs:
         run: |
           cargo run --locked -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/ci-eval
           cargo run --locked -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --evidence-class integration --out target/ci-replay
+          cargo run --locked -p triage-cli --bin 1triage -- analyze --scored target/ci-eval/scored.jsonl --labels eval/labels.jsonl --manifest target/ci-eval/manifest.json --out target/ci-analyze
+          diff -u target/ci-eval/analysis.json target/ci-analyze/analysis.json
 
       - name: Upload smoke reports
         uses: actions/upload-artifact@v4
@@ -77,6 +79,7 @@ jobs:
   python:
     name: Python plugin and syntax checks
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,3 +89,13 @@ jobs:
           python plugins/wazuh/test_custom_1triage.py
           python plugins/splunk/TA-1triage/bin/test_triage_alert.py
           python -m py_compile eval/external/fetch.py eval/tools/*.py deploy/wazuh-lab/*.py
+
+  msrv:
+    name: Rust 1.85 minimum version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --locked
