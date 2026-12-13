@@ -83,6 +83,9 @@ pub struct PolicyDecision {
     pub rule: Option<String>,
     /// Whether shadow mode altered the action.
     pub shadowed: bool,
+    /// Mode used for the decision, absent for legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// Provider usage data.
@@ -145,6 +148,9 @@ pub struct ScoredRecord {
     pub policy: Option<PolicyDecision>,
     /// Provider request latency.
     pub latency_ms: f64,
+    /// Whether latency was unavailable rather than measured as zero.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub latency_unknown: bool,
     /// Token and cost usage.
     pub usage: UsageLite,
     /// Provider model identity.
@@ -157,6 +163,10 @@ pub struct ScoredRecord {
     /// Invocation identifier.
     #[serde(default)]
     pub run_id: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// Ground truth for one alert.
@@ -426,6 +436,7 @@ mod tests {
         let record = r#"{"schema":"1triage.scored/v1","arm":"unenriched","status":"scored","features":{"alert_id":"a","source":"x","correlation_key":"x","content_hash":"x","guard_detected":false,"guard_score":0.0,"facts":[]},"raw_answers":{},"effective_answers":{},"latency_ms":0.0,"usage":{"input_tokens":0,"output_tokens":0},"state_bytes":0}"#;
         let loaded = load_scored(record.as_bytes()).unwrap();
         assert_eq!(loaded.records.len(), 1);
+        assert!(!loaded.records[0].latency_unknown);
         assert!(loaded.needs_newline);
         let partial = format!("{record}\n{{");
         let loaded = load_scored(partial.as_bytes()).unwrap();

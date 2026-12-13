@@ -4,6 +4,7 @@ mod analyze_cmd;
 mod args;
 mod config;
 mod eval_cmd;
+mod export_cmd;
 mod manifest;
 mod outputs;
 mod replay_cmd;
@@ -63,6 +64,8 @@ enum Command {
     Analyze(Box<analyze_cmd::AnalyzeArgs>),
     /// Replay historical SIEM alerts (JSONL), optionally with analyst dispositions.
     Replay(Box<replay_cmd::ReplayArgs>),
+    /// Export stored case decisions as scored records for offline analysis.
+    Export(Box<export_cmd::ExportArgs>),
     /// Send a synthetic canary payload to a running server.
     Canary {
         /// Server base URL.
@@ -112,6 +115,10 @@ async fn main() -> Result<()> {
         Command::Eval(args) => eval_cmd::run(*args).await?,
         Command::Analyze(args) => analyze_cmd::run(*args, &explicit_analyze)?,
         Command::Replay(args) => replay_cmd::run(*args).await?,
+        Command::Export(args) => {
+            export_cmd::run(*args)?;
+            0
+        }
         Command::Canary { server, api_key } => {
             canary(server, api_key).await?;
             0

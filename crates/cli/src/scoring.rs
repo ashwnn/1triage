@@ -263,7 +263,7 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_string())
 }
 
-fn features_from_parts(
+pub fn features_from_parts(
     alert: &Alert,
     facts: &[Fact],
     guard: &PromptInjectionAssessment,
@@ -314,8 +314,10 @@ pub fn record_from_evaluation(
             requested_action: policy.requested_action.to_string(),
             rule: non_empty(&policy.policy_name),
             shadowed: policy.shadowed,
+            mode: None,
         }),
         latency_ms: evaluation.latency_ms,
+        latency_unknown: false,
         usage: UsageLite {
             input_tokens: evaluation.usage.input_tokens,
             output_tokens: evaluation.usage.output_tokens,
@@ -350,6 +352,7 @@ pub fn unscored_record(
         effective_answers: BTreeMap::new(),
         policy: None,
         latency_ms: 0.0,
+        latency_unknown: false,
         usage: UsageLite::default(),
         model: None,
         state_bytes: 0,

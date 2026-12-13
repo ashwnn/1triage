@@ -710,8 +710,11 @@ impl StandardPipeline {
             "policy": outcome.policy_name,
             "reason": outcome.reason,
             "shadowed": outcome.shadowed,
+            "mode": if self.policy.shadow_mode() { "shadow" } else { "enforce" },
             "unscored": evaluation.status == EvaluationStatus::ProviderError,
             "answers": answers,
+            "raw_answers": evaluation.raw_answers,
+            "facts": facts,
             "model": model,
             "usage": usage,
             "prompt_injection_guard": {

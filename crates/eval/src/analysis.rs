@@ -1002,8 +1002,8 @@ fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
 fn runtime(records: &[&ScoredRecord]) -> Value {
     let mut errors = BTreeMap::new();
     let mut latencies = Vec::new();
-    let (mut input, mut output, mut cost, mut missing_cost, mut count) =
-        (0u64, 0u64, 0.0, 0usize, 0usize);
+    let (mut input, mut output, mut cost, mut missing_cost, mut count, mut unknown_latency) =
+        (0u64, 0u64, 0.0, 0usize, 0usize, 0usize);
     for record in records {
         if record.status == ScoreStatus::Skipped {
             continue;
@@ -1014,7 +1014,9 @@ fn runtime(records: &[&ScoredRecord]) -> Value {
                 .entry(record.error_kind.as_deref().unwrap_or("other"))
                 .or_insert(0usize) += 1;
         }
-        if record.latency_ms.is_finite() && record.latency_ms >= 0.0 {
+        if record.latency_unknown {
+            unknown_latency += 1;
+        } else if record.latency_ms.is_finite() && record.latency_ms >= 0.0 {
             latencies.push(record.latency_ms);
         }
         input = input.saturating_add(record.usage.input_tokens);
@@ -1027,7 +1029,7 @@ fn runtime(records: &[&ScoredRecord]) -> Value {
     let mean =
         (!latencies.is_empty()).then(|| latencies.iter().sum::<f64>() / latencies.len() as f64);
     json!({"count": count, "errors_by_kind": errors,
-        "latency_ms": {"mean": mean, "p50": percentile(&mut latencies, 0.50), "p95": percentile(&mut latencies, 0.95), "p99": percentile(&mut latencies, 0.99)},
+        "latency_ms": {"mean": mean, "p50": percentile(&mut latencies, 0.50), "p95": percentile(&mut latencies, 0.95), "p99": percentile(&mut latencies, 0.99), "unknown_count": unknown_latency},
         "input_tokens": input, "output_tokens": output, "reported_cost_usd": cost,
         "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then(|| cost * 1000.0 / count as f64)})
 }
@@ -2204,6 +2206,7 @@ mod tests {
             effective_answers: BTreeMap::new(),
             policy: None,
             latency_ms: 1.0,
+            latency_unknown: false,
             usage: UsageLite::default(),
             model: Some("test".into()),
             state_bytes: 10,
@@ -2425,6 +2428,22 @@ mod tests {
             analysis.arms["pipeline"]["targets"][0]["forced_counts"]["provider_error"],
             1
         );
+    }
+
+    #[test]
+    fn unknown_export_latency_does_not_bias_runtime_statistics() {
+        let (mut first, _) = item(0, true);
+        let (mut second, _) = item(1, false);
+        first.latency_ms = 0.0;
+        first.latency_unknown = true;
+        second.latency_ms = 25.0;
+        let stats = runtime(&[&first, &second]);
+        assert_eq!(stats["latency_ms"]["mean"], 25.0);
+        assert_eq!(stats["latency_ms"]["unknown_count"], 1);
+        second.latency_unknown = true;
+        let stats = runtime(&[&first, &second]);
+        assert!(stats["latency_ms"]["mean"].is_null());
+        assert_eq!(stats["latency_ms"]["unknown_count"], 2);
     }
 
     #[test]
