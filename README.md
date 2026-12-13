@@ -22,39 +22,51 @@ The question this project is built to answer — on public benchmarks and on
 ## What we found so far
 
 <!-- RESULTS-SUMMARY:BEGIN -->
-Small open-weight models (Qwen3 4B/8B, Phi-4-mini, Llama-3.2-3B, run locally
-as emulated decision models) on five datasets plus a Wazuh lab, at a 0.99
-recall target with thresholds fitted on a separate calibration split:
+Two model classes, five datasets plus a Wazuh lab, at a 0.99 recall target
+with thresholds fitted on a separate calibration split.
 
-| dataset | best deterministic baseline | 1triage pipeline (best model) | verdict |
+**Purpose-built hosted decision models** (typesafe/jev-1.14, liquid/d1.2,
+microsoft-decision-1.1 — total API cost US$1.81, zero provider errors):
+
+| dataset | best deterministic baseline | 1triage pipeline (best hosted model) | verdict |
 | --- | --- | --- | --- |
-| mfaks, cross-network | 28.7–29.7% fewer investigations, recall ≈99% | 23.4% (Qwen3-8B), ΔWR −6.3 pp [−40.6, 2.1] | no gain |
-| SecAlertBench (real SOC alerts) | 31.5%, recall 100% (rule history, AUROC 0.97) | 1.0%; model at chance (AUROC 0.51) | rules win |
-| mfaks prompt-injection set | 12.9%, recall 100% | 2.5%; hybrid 14.7% (+1.8 pp [0.5, 3.4], 4 misses) | rules beat the pipeline; hybrid slightly ahead |
-| ORACLE (no rule identity) | 0% (nothing to filter on) | 33.3% (Qwen3-8B), recall 96.4% | model helps, below target recall |
-| synthetic context-contrast corpus | 21.6%, recall 96.8% | 15.7% (Qwen3-4B), recall 87.1% | no gain |
+| synthetic context-contrast corpus | 21.6%, recall 96.8% | 37.3% (jev), ΔWR +12 to +16 pp for all three — but recall 84–97%, below target | **models win, short of target recall** |
+| mfaks, cross-network | 28.7%, recall 99.2% | swept pipeline 8.9–14.0%; but model-only score 34.5% (jev) at 98.9% recall | model-only matches rules cross-network |
+| ORACLE (no rule identity) | 0% | ≈0% realised — yet the best ranking (AUROC 0.977) would permit 63% at 99% recall | discrimination yes; thresholds can't be certified from 30 positives |
+| SecAlertBench (real SOC alerts) | 31.5%, recall 100% (rule history, AUROC 0.97) | 0.4–1.8%; models at/below chance (AUROC 0.25–0.49) | rules win decisively |
+| mfaks prompt-injection set | 12.9%, recall 100% | 1.1–1.2% | rules win |
 
+**Local open-weight chat models** (Qwen3 4B/8B, Phi-4-mini, Llama-3.2-3B, as
+logprob-emulated decision models): never beat deterministic filtering at
+fixed recall anywhere; see the research report for the full tables.
+
+Headline findings:
+
+- **The answer is conditional.** Purpose-built decision models discriminate
+  well enough to matter — far better than chat models — but realised workload
+  reduction is bounded by threshold certification, not model quality. Where
+  calibration data is plentiful (500+ positives) transfer nearly closes the
+  gap; where it is scarce (30 positives) almost everything is lost.
 - **Deterministic filtering is a strong competitor.** Per-rule historical
-  suppression captured most achievable reduction whenever a rule identity
-  existed; the models helped only where deterministic filtering had no signal.
-  Stacking the model with rule history (`hybrid`) roughly matched the rules,
-  occasionally a few points better (mfaks, Qwen3-8B: +3.2 pp [0.0, 5.5]).
-- **Context helps ranking, not workload.** With enrichment, Qwen3-4B ranked the
-  review-required twin of an otherwise identical alert higher in 92% of pairs
-  (38% without; fact rules 73%), but this did not lower fixed-recall workload.
+  suppression captured 13–32% of investigations at ≈99–100% recall wherever a
+  rule identity existed; on real SOC alerts it dominates (AUROC 0.97).
+- **Enrichment is the strongest lever — and the least tested.** With
+  enrichment, every hosted model ordered all 24 context-contrast pairs
+  correctly (fact rules: 73%); without it, 42–54%. But all external
+  benchmarks lack point-in-time enrichment, so the enrichment hypothesis for
+  real alert streams is untested, not refuted.
 - **Thresholds are the real risk.** Calibration-selected thresholds missed
   the recall target on new data in most configurations, and the shipped
-  default policy (scored by Qwen3-4B) would have cut mfaks workload by 85%
-  while missing 65% of review-required windows. Fit and verify thresholds on your own history.
-- **Guardrails need work.** The deterministic prompt-injection guardrail caught
-  6.7% of planted payloads; four injected variants of review-required windows
-  were de-escalated by planted "this is routine" text.
-- **Not yet tested:** purpose-built hosted decision models. The budget-capped
-  runner is ready (`eval/experiments/run-hosted.sh`).
+  default policy (scored by a local model) would have cut mfaks workload by
+  85% while missing 65% of review-required windows. Fit and verify thresholds
+  on your own history — the replay workflow below exists for exactly that.
+- **Guardrails need work.** The deterministic prompt-injection guardrail
+  caught 6.7% of planted payloads; injected variants of review-required
+  windows were de-escalated for every model class.
 <!-- RESULTS-SUMMARY:END -->
 
 Every number above is copied from a committed `analysis.json`
-(`eval/results/local/`); the full methodology, deviations and limitations are
+(`eval/results/local/` and `eval/results/hosted/`); the full methodology, deviations and limitations are
 in the [research report](docs/research/report.md) and the
 [pre-registered protocol](docs/research/protocol.md).
 
@@ -170,7 +182,7 @@ Details: [docs/architecture.md](docs/architecture.md),
 | Normalisers: Wazuh, Sentinel, Elastic, Splunk, OpenSearch, Graylog, generic | implemented, fixture-tested |
 | Wazuh integration (`plugins/wazuh`) | validated end to end against a real Wazuh 4.14.11 manager with scripted events ([evidence](eval/operational/wazuh-lab/RUN.md)) |
 | Other SIEM plugins (Sentinel, Elastic, Splunk, OpenSearch, Graylog) | artifacts and examples; not validated against live products |
-| Providers: OpenRouter, Foundry, Azure OpenAI, local, logprob, mock with fallback routing in runtime config; custom-mapping adapter and cascade/ensemble routing as library code | implemented; hosted adapters contract-tested, not benchmarked in this release (see report) |
+| Providers: OpenRouter, Foundry, Azure OpenAI, local, logprob, mock with fallback routing in runtime config; custom-mapping adapter and cascade/ensemble routing as library code | implemented; hosted adapters benchmarked on five datasets (see report); not yet load-tested in production |
 | Enrichment | the runtime uses local tier-0 facts and trusted fixture snapshots; external enrichment adapters (VirusTotal, AbuseIPDB, GreyNoise, MISP, GeoIP, …) exist as a library but are not yet wired into runtime configuration |
 | Provider-state redaction | implemented (`redaction:` config) |
 | Helm chart, Sentinel solution | skeletons |

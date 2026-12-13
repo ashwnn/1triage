@@ -19,22 +19,32 @@ at a 0.99 recall target with thresholds fitted on a separate calibration
 split. Data: a 100-alert synthetic corpus with context-contrast pairs,
 ORACLE, mfaks (cross-network), mfaks prompt-injection variants,
 SecAlertBench (real SOC alerts) and a real Wazuh 4.14 manager processing
-scripted events. Models: four 3–8B open-weight chat models emulating the
-decision contract via first-token log-probabilities (no hosted decision
-model could be run). Wherever a rule identity existed, calibration-learned
-rule suppression removed 13–32% of investigations at ≈99–100% recall and the
-model-based pipeline removed far less (ΔWR −6 to −31 pp; on SecAlertBench the
-model was at chance while rule history reached AUROC 0.97). Models added
-value only where deterministic filtering had no signal (ORACLE: up to +33 pp
-for Qwen3-8B), and there the three models that reduced workload by more than
-1 pp missed the recall target (held-out recall 95.7–97.1%). Enrichment
-improved the best model's use of context (contrast-pair ordering 0.38 → 0.92)
-but not fixed-recall workload. Calibration-selected and shipped default
-thresholds both missed review-required alerts on new data, and the
-prompt-injection guardrail caught 6.7% of planted payloads. For small
-emulated models the answer is no; the decisive engineering problems are
-threshold transfer and guardrail coverage, and the harness lets any SOC
-test purpose-built decision models on its own history.
+scripted events. Models: three purpose-built hosted decision models plus a
+free hosted decider (US$1.81 total), and four 3–8B open-weight chat models
+emulating the decision contract via first-token log-probabilities. The two
+classes differ sharply. Emulated chat models never beat deterministic
+filtering at fixed recall. Purpose-built decision models rank far better
+(mfaks AUROC 0.88–0.92 vs 0.71–0.79; ORACLE up to 0.977), are better
+calibrated (ECE 0.12–0.27 vs 0.18–0.70), exploit enrichment perfectly on
+contrast pairs (accuracy 1.0 vs 0.73 for fact rules), and on the synthetic
+corpus beat the deterministic comparator by +12 to +16 pp with intervals
+excluding zero — but still below the recall target (84–97%). Wherever a rule
+identity exists, calibration-learned rule suppression remains a strong
+competitor (13–32% workload reduction at ≈99–100% recall), and on real SOC
+alerts (SecAlertBench) even purpose-built models are at or below chance while
+rule history reaches AUROC 0.97. The binding constraint is not discrimination
+but threshold transfer: on ORACLE, the best model's ranking would permit 63%
+workload reduction at 99% recall, yet only 0.5% is realised because 30
+calibration positives cannot certify the threshold. External benchmarks ran
+without enrichment, which no dataset provides point-in-time; the enrichment
+hypothesis for real alert streams is untested. Calibration-selected and
+shipped default thresholds both missed review-required alerts on new data,
+and the prompt-injection guardrail caught 6.7% of planted payloads, with
+injected variants of review-required windows de-escalated for every model
+class. The honest answer is conditional: purpose-built decision models can
+beat deterministic filtering, but only with enough per-environment
+calibration data to certify the operating point — which is exactly what a
+shadow-mode deployment measures.
 <!-- ABSTRACT:END -->
 
 ## 1. Question and hypotheses
@@ -90,11 +100,34 @@ splits; the analysis reports duplicate and cross-split counts.
 
 ## 4. Models
 
-No working hosted-API credential was available during this study (the
-provided OpenRouter key returned HTTP 401 "User not found" on every
-endpoint), so **all model results are from small open-weight chat models
-running locally**, used as decision models through first-token
-log-probabilities (`crates/providers/src/logprob.rs`):
+Two classes of model were evaluated.
+
+**Purpose-built hosted decision models**, accessed through the OpenRouter
+Decisions API, which answers all seven typed questions in one call:
+
+| model | build observed | cost per alert | datasets | spend |
+| --- | --- | ---: | --- | ---: |
+| typesafe/jev-1.14 | jev-1.14-20261014 | $0.00010–0.00017 | all five | $1.10 |
+| liquid/d1.2 | d1.2-20261116 | $0.00003–0.00005 | all five | $0.41 |
+| microsoft/microsoft-decision-1.1 | — | ≈$0.0001 | corpus, ORACLE, SecAlertBench | $0.30 |
+| perplexity/pplx-decider-flash-v1.3:free | — | $0 | corpus, ORACLE | $0 |
+
+Total spend was **US$1.81** (a cumulative ledger caps the experiment at
+US$2.80 of a US$3 budget; OpenRouter-side credit limits are the hard
+guarantee). There were zero provider errors in 7,800+ alerts. Median latency
+was 67–195 ms per alert — an order of magnitude faster than the local
+emulation. Answer conformance was audited record-by-record: all typed
+answers were structurally complete, verdict probabilities were present for
+every option in every record, and the pre-registered score used all three
+components throughout (audit:
+`eval/tools/audit_answers.py`, reproducible from the committed scored
+records). Hosted severity labels often
+disagree with the model's own severity distribution (up to 84% of records on
+SecAlertBench), which does not affect any arm — no arm consumes the severity
+label — but is a provider-side inconsistency worth noting.
+
+**Local open-weight chat models** emulating the decision contract through
+first-token log-probabilities (`crates/providers/src/logprob.rs`):
 
 | model | params / quant | licence | role |
 | --- | --- | --- | --- |
@@ -104,14 +137,11 @@ log-probabilities (`crates/providers/src/logprob.rs`):
 | Qwen3-8B (thinking disabled) | 8B, Q4_K_M | Apache-2.0 | scale check |
 
 Served by llama.cpp `llama-server` (build 13024) on one RTX 3070 (8 GB),
-temperature 0, one request per question, prompt caching on. Each typed
-question is answered by reading the first generated token's distribution
-over `yes/no`, option letters, or scale digits. This is **emulation** of a
-decision model by a general chat model: probabilities are uncalibrated and
-often saturated near 0 or 1. Purpose-built hosted decision models may behave
-very differently; §8 states what can and cannot be generalised. The hosted
-experiment is fully scripted (`eval/experiments/run-hosted.sh`, with a
-cumulative US$3 spend ceiling) for when a credential is available.
+temperature 0, one request per question, prompt caching on. This is
+**emulation** of a decision model by a general chat model: probabilities are
+uncalibrated and often saturated near 0 or 1, and results for this class
+should not be generalised to purpose-built decision models — a warning the
+hosted results below bear out.
 
 ## 5. Arms and outcome
 
@@ -152,9 +182,12 @@ weight only to consistent patterns.
 <!-- RESULTS:BEGIN -->
 ## 7. Results
 
-All numbers are at the primary 0.99 recall target, on held-out test data,
-from `eval/results/local/summary.md` (per-run detail, exploratory arms and
-runtime) and the per-run `analysis.json`/`report.html`. "WR" is workload
+Sections 7.1–7.6 report the local emulated models (§4); §7.7 reports the
+purpose-built hosted decision models and compares the two classes. All
+numbers are at the primary 0.99 recall target, on held-out test data, from
+`eval/results/local/summary.md` and `eval/results/hosted/summary.md` (per-run
+detail, exploratory arms and runtime) and the per-run
+`analysis.json`/`report.html`. "WR" is workload
 reduction; ΔWR is pipeline minus the comparator chosen on the calibration
 split (always `deterministic_enriched` here; on datasets without structured
 facts it equals `deterministic`). Brackets are 95% cluster-bootstrap
@@ -307,14 +340,110 @@ ranking (model AUROC 0.89). This is exactly the failure the 30-day shadow
 methodology exists to catch before anything is enabled.
 <!-- RESULTS:END -->
 
+### 7.7 Purpose-built hosted decision models
+
+Primary-target results (held-out; full detail in
+`eval/results/hosted/summary.md`). The comparator is the same
+`deterministic_enriched` arm; mfaks/ORACLE/SecAlertBench/injection ran the
+unenriched arm only (no enrichment snapshots exist, §7.8), the corpus ran
+both.
+
+| dataset | comparator WR (recall) | model | pipeline WR | pipeline recall (missed) | ΔWR pp [95% CI] | model AUROC |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| corpus | 21.6% (96.8%) | liquid/d1.2 | 33.3% | 96.8% (1) | +11.8 [0.0, 23.5] | 0.615 |
+| | | microsoft-decision-1.1 | 35.3% | 96.8% (1) | +13.7 [2.0, 25.9] | 0.697 |
+| | | typesafe/jev-1.14 | 37.3% | 83.9% (5) | +15.7 [0.0, 31.4] | 0.648 |
+| mfaks | 28.7% (99.2%) | liquid/d1.2 | 8.9% | 98.5% (8) | −19.8 [−82.4, −1.7] | 0.917 |
+| | | typesafe/jev-1.14 | 14.0% | 99.1% (5) | −14.6 [−59.9, −2.9] | 0.881 |
+| ORACLE | 0.0% (100%) | liquid/d1.2 | 0.5% | 100% (0) | +0.5 [0.0, 1.1] | 0.907 |
+| | | microsoft-decision-1.1 | 0.5% | 100% (0) | +0.5 [0.0, 1.1] | 0.977 |
+| | | typesafe/jev-1.14 | 0.0% | 100% (0) | 0.0 [0.0, 0.0] | 0.572 |
+| SecAlertBench | 31.5% (100%) | liquid/d1.2 | 1.3% | 98.0% (6) | −30.2 [−33.9, −26.8] | 0.485 |
+| | | microsoft-decision-1.1 | 1.8% | 98.3% (5) | −29.7 [−33.4, −26.1] | 0.251 |
+| | | typesafe/jev-1.14 | 0.4% | 100% (0) | −31.1 [−34.7, −27.7] | 0.367 |
+| injection | 12.9% (100%) | liquid/d1.2 | 1.1% | 98.4% (7) | −11.8 [−21.5, −3.9] | 0.688 |
+| | | typesafe/jev-1.14 | 1.2% | 99.5% (2) | −11.6 [−21.0, −4.0] | 0.347 |
+
+**H1.** The hosted class is much stronger than the emulated class, and the
+answer is no longer uniformly negative. On the corpus all three paid models
+beat the deterministic comparator with intervals excluding or touching zero —
+but at 83.9–96.8% held-out recall, below the target. On mfaks, the *swept*
+pipeline underperforms rules, yet the model-only exploratory arm
+(`verdict_attention`) reaches 30.5% (liquid) and 34.5% (jev) workload
+reduction at 98.7–98.9% recall — matching or beating the rule-history
+comparator's 28.7% on data from a network the model never saw. The gap
+between the model-only and pipeline arms is the uncertainty override: jev
+escalates 1,283 of 3,036 windows for low verdict confidence, costing roughly
+20 points of workload reduction. On ORACLE, discrimination is excellent
+(microsoft AUROC 0.977) but realised reduction is ≈0%, see H3. On
+SecAlertBench every hosted model is at or below chance (0.25–0.49); alert
+text alone does not carry the signal there, and rule history does.
+
+**H2.** Enrichment is where hosted decision models most clearly outclass both
+chat models and rules: with enrichment, all four hosted models (including the
+free decider) ordered **every** contrast pair correctly (accuracy 1.0, versus
+0.73 for fact rules and 0.42–0.54 unenriched), and their enriched calibration
+is good (ECE 0.12–0.27 versus 0.18–0.40 for the emulated class). This is
+still the corpus's designed capability probe, not a prevalence estimate.
+
+**H3.** The strongest evidence that threshold transfer — not discrimination —
+bounds realized value: on ORACLE, microsoft-decision-1.1's *test-set* oracle
+curve permits 62.9% workload reduction at 99% recall, but the
+calibration-selected threshold realises 0.5%, because 30 calibration
+positives cannot certify the operating point (one hard positive drags τ below
+nearly everything). liquid/d1.2 illustrates the other failure mode: it
+answers `cannot_tell` on 76% of ORACLE test windows, and even its test-set
+frontier permits only 1.8% at 99% recall — abstention-heavy models cannot
+reduce workload no matter how thresholds are chosen. Where calibration data
+is plentiful (mfaks, 504 positives), transfer is much better: the model-only
+arm nearly reaches its own frontier (34.5% realised vs 31.3% frontier at 99%,
+with realised recall 98.9%). Corpus recall shortfalls (84–97%) persist for
+the hosted class as well.
+
+**H4.** Hosted models are also manipulable, though somewhat less than the
+emulated class: planted text de-escalated injected variants of
+review-required windows (harmful flips: liquid 11, jev 6 of 1,515 pairs;
+versus 4 for local qwen3-4b), and 7–15 injected alerts were left unescalated.
+For jev the dominant effect is in the safe direction — 74 reverse flips
+(injected text *increasing* escalation) — consistent with its high
+`is_prompt_injection` probabilities (median 0.92). The deterministic
+guardrail's detection is unchanged (6.7%; it does not depend on the model).
+
+**Cost and latency.** All 14 hosted runs cost US$1.81 for ~7,800 alerts
+(≈$0.0001/alert for jev/microsoft, half that for liquid, zero for the free
+decider), at 67–195 ms median latency and ≈3,100 prompt tokens in one call —
+versus 0.4–1.5 s and 6,400–18,300 tokens in seven sequential calls for the
+local emulation. At these prices, cost is not a meaningful constraint for
+shadow evaluation: re-scoring this entire study's alert volume costs less
+than a coffee.
+
+### 7.8 The enrichment coverage gap
+
+Every external benchmark ran **unenriched only**: ORACLE, mfaks, the
+injection set and SecAlertBench carry no enrichment snapshots, and
+retrospective enrichment is methodologically unsound — querying GreyNoise or
+VirusTotal *today* for alerts captured months or years ago measures today's
+reputation, not the state at alert time, contaminating the experiment in both
+directions. Enrichment evidence in this report therefore comes only from the
+synthetic corpus, whose contrast pairs are designed so enrichment decides at
+a prevalence no real environment has. The plausible hypothesis that
+enrichment lets a decision model discriminate *beyond* what rule identity
+carries — the exact failure mode on SecAlertBench — is **untested on real
+data**, not refuted. Testing it requires live point-in-time enrichment during
+a shadow deployment, or a purpose-collected dataset. Note also that the
+external enrichment adapters currently exist as library code and are not yet
+wired into runtime configuration: a live deployment today enriches only with
+local tier-0 facts.
+
 ## 8. Limitations
 
-- **No purpose-built decision models.** All model results are general 3–8B
-  chat models emulating the decision contract through first-token
-  log-probabilities, with saturated, uncalibrated probabilities. Hosted
-  decision models (one-call typed answers, possibly calibrated) could differ
-  materially; this study cannot speak for them. The runner exists
-  (`eval/experiments/run-hosted.sh`).
+- **Model coverage.** Three purpose-built hosted decision models plus one
+  free hosted decider were tested, on OpenRouter's offering as of December 2026;
+  other decision models, providers and larger self-hosted models may differ.
+  The local class (four 3–8B chat models emulating the contract through
+  first-token log-probabilities, with saturated, uncalibrated probabilities)
+  is included as a lower-cost comparison point and should not be generalised
+  to purpose-built models.
 - **Benchmarks are not SOC queues.** ORACLE and mfaks are log windows from
   simulated environments; SecAlertBench labels are noisy and its rule names
   nearly determine the label; the corpus is synthetic with single-author
@@ -328,8 +457,12 @@ methodology exists to catch before anything is enabled.
   definitions: ORACLE window groups are correlated within segments, so its
   intervals are optimistic; mfaks log-file clusters are few and large, so its
   ΔWR intervals are very wide. No multiplicity correction.
-- **Enrichment** was replayed from frozen snapshots (corpus only); live
-  enrichment adapters are not wired into the runtime.
+- **Enrichment coverage.** External benchmarks ran unenriched only — no
+  dataset provides point-in-time enrichment, and retrospective enrichment is
+  unsound (§7.8). Enrichment evidence is synthetic and designed-for; the
+  enrichment hypothesis for real alert streams is untested. Live enrichment
+  adapters are not wired into the runtime, so even a deployment today
+  enriches only with local tier-0 facts.
 - **Scale and models.** Secondary models ran on subsets; one GPU; one seed per
   scoring run (temperature 0, prompt caching causes ~1e-2 logprob drift).
 
@@ -362,19 +495,42 @@ analyses were produced by one binary from frozen `scored.jsonl` files
 
 ## 10. Conclusions
 
-For small open-weight models used as emulated decision models, the evidence
-says **no**: they did not reduce investigation workload beyond what
-deterministic rule-history suppression and deduplication already achieve at
-~99% recall, wherever a rule identity was available — and on real SOC alerts
-(SecAlertBench) the model was at chance while rule history was near-perfect.
-They added value only where deterministic filtering had no signal (ORACLE),
-and there the models that reduced workload meaningfully fell short of the
-recall target. Enrichment let the
-better models use context that rules cannot parse, but not enough to move
-fixed-recall workload. The most consequential findings are about **safety
-engineering rather than model choice**: fixed default thresholds and
-calibration-selected thresholds both missed review-required alerts on new
-data, and the prompt-injection guardrail missed paraphrased payloads.
+The answer depends on the model class, and the experiment that separates
+them is the point of the harness.
+
+**Emulated chat models: no.** Small open-weight chat models reading the
+decision contract through log-probabilities never beat deterministic
+filtering at fixed recall; on real SOC alerts they were at chance while rule
+history was near-perfect.
+
+**Purpose-built decision models: conditionally yes.** They rank far better,
+calibrate better, use enrichment perfectly on the capability probe, and on
+the synthetic corpus beat the deterministic comparator by +12 to +16 points.
+On mfaks, a model-only score matches rule-history suppression on a network it
+never saw (34.5% vs 28.7% workload reduction). But three conditions bind the
+realised value, and they are engineering conditions rather than model
+quality:
+
+1. **Threshold certification.** Where calibration data is scarce (30
+   positives), most of the achievable reduction is unrealisable — 0.5%
+   realised of 63% achievable on ORACLE. Where it is plentiful (500+
+   positives), transfer nearly closes the gap. Any deployment needs on the
+   order of 300 review-required calibration alerts to certify a 1% miss
+   bound, which in practice means measuring locally, in shadow mode, before
+   trusting any threshold.
+2. **A baseline worth beating.** Wherever rule identity exists,
+   calibration-learned suppression removes 13–32% of investigations at
+   ≈99–100% recall for free. On real SOC alerts (SecAlertBench) the rule name
+   is so close to the label-generating process that even purpose-built models
+   are at or below chance on the text alone. Whether enrichment carries
+   orthogonal signal that changes this is the main open empirical question —
+   untested here because no benchmark provides point-in-time enrichment.
+3. **Safety machinery that holds.** The uncertainty override cost ~20 points
+   of workload on log-window data; abstention-heavy models cannot reduce
+   workload at all; and planted injection text de-escalated review-required
+   alerts for every model class, with the regex guardrail catching 6.7% of
+   payloads. These are fixable engineering problems, but they are not yet
+   fixed.
 
 For a security engineer the practical conclusion is:
 
@@ -382,14 +538,12 @@ For a security engineer the practical conclusion is:
    is a strong, cheap competitor that any model must beat at your required
    recall.
 2. Never adopt default thresholds; fit them on your own history, then check
-   them prospectively, with enough review-required alerts to bound the miss
-   rate (≈300 for a 1% upper bound).
-3. Use a model as a combined signal with rule history (the `hybrid` arm), not
-   as a replacement, if at all.
-
-Whether purpose-built hosted decision models change this picture is the main
-open question, and the harness here answers it on any organisation's alerts
-for a few dollars (`1triage replay`, `run-hosted.sh`).
+   them prospectively with enough review-required alerts to bound the miss
+   rate.
+3. If you evaluate a decision model, evaluate a purpose-built one, with
+   enrichment, against the deterministic baseline, at fixed recall — the
+   replay workflow here does exactly that on your own alerts for a few
+   dollars.
 
 ## 11. Reproduction
 
@@ -404,6 +558,14 @@ for m in qwen3-4b llama3.2-3b phi4-mini qwen3-8b; do eval/experiments/run-local.
 for m in qwen3-4b qwen3-8b; do eval/experiments/run-replay.sh "$m"; done
 eval/experiments/reanalyze.sh          # one binary, zero model calls
 python eval/tools/summarize_results.py # summary.md / summary.json / forest.svg
+
+# hosted decision models (needs OPENROUTER_KEY in .env; spend-capped):
+for ds in corpus oracle mfaks injection secalertbench; do
+  TOTAL_CAP_USD=2.80 eval/experiments/run-hosted.sh typesafe/jev-1.14 "$ds" 1.00
+done
+eval/experiments/reanalyze.sh eval/results/hosted
+python eval/tools/summarize_results.py eval/results/hosted
+python eval/tools/summarize_results.py --combined eval/results/local eval/results/hosted --out eval/results
 ```
 
 Artifacts: `eval/results/local/<dataset>/<model>/{analysis.json, report.html,

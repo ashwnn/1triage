@@ -34,7 +34,8 @@ same question on their own alerts.
   benchmark converters with split provenance and leakage self-checks
   (ORACLE, mfaks, mfaks-injection, SecAlertBench), local open-weight model
   harness (llama.cpp + `logprob` adapter), budget-capped hosted runner, and
-  committed result artifacts.
+  committed result artifacts covering four local open-weight chat models and
+  four hosted decision models (US$1.81 total API spend).
 - **Wazuh reference integration** validated against a real Wazuh 4.14.11
   manager (`deploy/wazuh-lab`, `eval/operational/wazuh-lab`), deployment
   guide (`docs/wazuh.md`) and 30-day shadow methodology
@@ -67,5 +68,5 @@ same question on their own alerts.
 ### Known limitations
 
 See "What is implemented, and what is not" in the README and §8 of the
-research report. Hosted decision models were not benchmarked in this
-release; enrichment adapters are not yet wired into runtime configuration.
+research report. Enrichment adapters are not yet wired into runtime
+configuration, so live deployments enrich only with local tier-0 facts.
