@@ -3,8 +3,10 @@
 This is the practical procedure for deciding, on your own alerts, whether
 1triage is worth enabling. It assumes the reference Wazuh integration
 ([docs/wazuh.md](wazuh.md)) but applies to any supported SIEM. Nothing in
-this procedure drops an alert or changes SIEM state: 1triage runs in
-`mode: shadow` throughout.
+this procedure drops an alert or sends an escalation to an agent: 1triage
+runs in `mode: shadow` throughout. Annotations reach the SIEM only if you
+configure a `siem_writeback` sink; leave it unconfigured for a strictly
+read-only evaluation.
 
 The question you are answering is the project's research question applied
 to your environment: **at the recall you require, how many investigations
@@ -55,13 +57,20 @@ captures real enrichment timing, provider latency/outages and alert bursts.
 
 - Run `1triage serve` in `mode: shadow` with the frozen configuration. Every
   decision (raw answers, effective answers, requested action, model id and
-  version) is stored; nothing is dropped or delivered.
-- Run the drift canary daily and after any provider/model/pack change
-  (`eval/canary/`). A provider-side model update during the window splits
-  the evaluation into before/after segments.
-- Export alerts and dispositions weekly. Allow a **maturation lag** (default
-  7 days) before treating a disposition as final; alerts still open at
-  analysis time are reported as unlabelled, not as negatives.
+  version) is stored; nothing is dropped and no escalation is delivered
+  (shadowed escalations are recorded as annotations, which go only to a
+  configured `siem_writeback` sink).
+- Check for model drift weekly and after any provider/model/pack change by
+  re-running the frozen configuration on the fixed project corpus
+  (`1triage eval --directory eval/alerts --config config.yaml --out drift-<date>`)
+  and comparing `analysis.json` with the week-0 run (scored records carry the
+  backend-reported model identity). A dedicated `--canary` mode is not
+  implemented. A provider-side model update during the window splits the
+  evaluation into before/after segments.
+- Export dispositions weekly. Allow a **maturation lag** (we suggest 7 days)
+  before treating a disposition as final: the tool does not enforce it, so
+  leave alerts younger than the lag, or still open, out of the dispositions
+  file. Unlabelled alerts are reported as unlabelled, never as negatives.
 - **Label audit.** Every week, send a random sample of 25 alerts that the
   candidate policy would *not* have escalated for an independent second
   review. Disagreements size label noise and are the only way to discover
@@ -70,10 +79,20 @@ captures real enrichment timing, provider latency/outages and alert bursts.
 
 ## Day 30+: analysis
 
-Use a temporal split: days 1–15 calibrate the threshold, days 16–30 test it
-(the replay default `--split temporal --calibration-fraction 0.5`). Report
-the test half only. Re-run the shadow decisions through `1triage analyze`
-so the comparison against deterministic baselines uses identical alerts.
+Export the decisions 1triage recorded during the window and analyse them
+against the matured dispositions:
+
+```bash
+1triage export --database /var/lib/1triage/1triage.db --out shadow/scored.jsonl
+1triage analyze --scored shadow/scored.jsonl --labels dispositions.jsonl   --split temporal --calibration-fraction 0.5   --evidence-class operational --out shadow --report shadow/report.html
+```
+
+The temporal split orders alerts by alert time and puts the earlier half
+(by alert count, not by calendar day) in calibration and the later half in
+test. Report the test half only. The deterministic baselines are computed on
+exactly the same alerts. Exported shadow decisions contain the enriched
+pipeline arm only; to compare against the model without enrichment, replay
+the same exported alerts with `1triage replay --arms unenriched,enriched`.
 
 ### How many review-required alerts do you need?
 
