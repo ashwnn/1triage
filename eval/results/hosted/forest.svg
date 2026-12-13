@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="474" font-family="system-ui,sans-serif" font-size="12">
+<title>Workload-reduction difference, pipeline minus comparator, at the primary recall target</title>
+<text x="260" y="20" font-weight="600">ΔWR (pipeline − best deterministic comparator), 95% cluster-bootstrap CI</text>
+<line x1="540.0" y1="40" x2="540.0" y2="434" stroke="#555" stroke-dasharray="4 3"/>
+<text x="260.0" y="454" text-anchor="middle">-100 pp</text>
+<text x="400.0" y="454" text-anchor="middle">-50 pp</text>
+<text x="540.0" y="454" text-anchor="middle">0 pp</text>
+<text x="680.0" y="454" text-anchor="middle">50 pp</text>
+<text x="820.0" y="454" text-anchor="middle">100 pp</text>
+<text x="250" y="67.0" text-anchor="end">corpus / liquid_d1.2</text>
+<line x1="540.0" y1="63.0" x2="605.8823529411765" y2="63.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="572.9411764705883" cy="63.0" r="4" fill="#D55E00"/>
+<text x="250" y="93.0" text-anchor="end">corpus / microsoft_microsoft-decision-1.1</text>
+<line x1="545.5972549019608" y1="89.0" x2="612.5977777777778" y2="89.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="578.4313725490197" cy="89.0" r="4" fill="#D55E00"/>
+<text x="250" y="119.0" text-anchor="end">corpus / perplexity_pplx-decider-flash-v1.3_free</text>
+<line x1="492.45002007226014" y1="115.0" x2="578.4505882352939" y2="115.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="534.5098039215686" cy="115.0" r="4" fill="#D55E00"/>
+<text x="250" y="145.0" text-anchor="end">corpus / typesafe_jev-1.14</text>
+<line x1="540.0" y1="141.0" x2="627.8431372549019" y2="141.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="583.9215686274509" cy="141.0" r="4" fill="#D55E00"/>
+<text x="250" y="171.0" text-anchor="end">injection / liquid_d1.2</text>
+<line x1="479.8" y1="167.0" x2="529.1069484760523" y2="167.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="507.05882352941177" cy="167.0" r="4" fill="#D55E00"/>
+<text x="250" y="197.0" text-anchor="end">injection / typesafe_jev-1.14</text>
+<line x1="481.3204411764706" y1="193.0" x2="528.6764705882354" y2="193.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="507.4019607843137" cy="193.0" r="4" fill="#D55E00"/>
+<text x="250" y="223.0" text-anchor="end">mfaks / liquid_d1.2</text>
+<line x1="309.1427625354778" y1="219.0" x2="535.1882110298191" y2="219.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="484.621409921671" cy="219.0" r="4" fill="#D55E00"/>
+<text x="250" y="249.0" text-anchor="end">mfaks / typesafe_jev-1.14</text>
+<line x1="372.41625228715964" y1="245.0" x2="531.7595947313064" y2="245.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="499.06005221932116" cy="245.0" r="4" fill="#D55E00"/>
+<text x="250" y="275.0" text-anchor="end">oracle / liquid_d1.2</text>
+<line x1="540.0" y1="271.0" x2="543.1890660592255" y2="271.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="541.2756264236903" cy="271.0" r="4" fill="#D55E00"/>
+<text x="250" y="301.0" text-anchor="end">oracle / microsoft_microsoft-decision-1.1</text>
+<line x1="540.0" y1="297.0" x2="543.1890660592255" y2="297.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="541.2756264236903" cy="297.0" r="4" fill="#D55E00"/>
+<text x="250" y="327.0" text-anchor="end">oracle / typesafe_jev-1.14</text>
+<line x1="540.0" y1="323.0" x2="540.0" y2="323.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="540.0" cy="323.0" r="4" fill="#D55E00"/>
+<text x="250" y="353.0" text-anchor="end">secalertbench / liquid_d1.2</text>
+<line x1="445.05957925787925" y1="349.0" x2="465.0902703729275" y2="349.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="455.35535535535536" cy="349.0" r="4" fill="#D55E00"/>
+<text x="250" y="379.0" text-anchor="end">secalertbench / microsoft_microsoft-decision-1.1</text>
+<line x1="446.57091361959965" y1="375.0" x2="466.8125075375907" y2="375.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="456.7567567567568" cy="375.0" r="4" fill="#D55E00"/>
+<text x="250" y="405.0" text-anchor="end">secalertbench / typesafe_jev-1.14</text>
+<line x1="442.8848116832601" y1="401.0" x2="462.36528620400514" y2="401.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="452.8328328328329" cy="401.0" r="4" fill="#D55E00"/>
+</svg>

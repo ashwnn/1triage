@@ -1,0 +1,248 @@
+{
+  "input": {
+    "contradictory_labels": 0,
+    "directory": "eval/external/generated/oracle",
+    "duplicate_alert_ids": [],
+    "duplicate_label_ids": 0,
+    "fixtures": 549,
+    "json_files": 550,
+    "labels": 549,
+    "labels_rejected": 0,
+    "normalization_errors": [],
+    "selected_alerts": 549,
+    "skipped_non_fixture": 1,
+    "skipped_non_fixture_files": [
+      "CONVERSION_REPORT.json"
+    ]
+  },
+  "out": "eval/results/hosted/oracle/liquid_d1.2",
+  "quality_gates": {
+    "failures": [],
+    "passed": true
+  },
+  "report": "eval/results/hosted/oracle/liquid_d1.2\\report.html",
+  "run": {
+    "arms": [
+      "unenriched"
+    ],
+    "budget_exhausted": false,
+    "models_observed": [
+      "openrouter/liquid/d1.2@liquid/d1.2-20261116"
+    ],
+    "prior_cost_usd": 0.0,
+    "provider": "configured",
+    "records": {
+      "by_status": {
+        "provider_error": 0,
+        "scored": 549,
+        "skipped": 0
+      },
+      "total": 549
+    },
+    "run_cost_usd": 0.018417000000000048,
+    "run_records": {
+      "by_status": {
+        "provider_error": 0,
+        "scored": 549,
+        "skipped": 0
+      },
+      "total": 549
+    }
+  },
+  "schema": "1triage.eval-result/v3",
+  "summary": {
+    "classification": {
+      "enriched": {
+        "injection_recall": null,
+        "verdict_accuracy": null
+      },
+      "unenriched": {
+        "injection_recall": null,
+        "verdict_accuracy": 0.21493624772313297
+      }
+    },
+    "data_quality": {
+      "conflicting_label_groups_counterfactual": 0,
+      "conflicting_label_groups_other": 0,
+      "content_hash_duplicates": 0,
+      "contradictory_labels": 0,
+      "cross_split_duplicates": 0,
+      "dedupe_cases_test": 439,
+      "dedupe_excluded_counterfactual": 0,
+      "dedupe_merged_alerts_test": 0,
+      "duplicate_arm_lines": 0,
+      "duplicate_label_ids": 0,
+      "labelled_alerts": 549,
+      "labels_rejected": 0,
+      "labels_without_records": 0,
+      "predefined_invalid_labels": 0,
+      "predefined_split_conflicts": 0,
+      "predefined_split_excluded": 0,
+      "records": 549,
+      "skipped": 0,
+      "skipped_only_alerts": 0,
+      "unlabelled_records": 0
+    },
+    "primary_table": {
+      "deterministic": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 439,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      },
+      "deterministic_enriched": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 439,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      },
+      "escalate_all": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 439,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      },
+      "hybrid": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": 0.0,
+            "upper": 0.011389521640091117
+          },
+          "probability_nonpositive": 0.132
+        },
+        "delta_workload_reduction": 0.004555808656036442,
+        "investigations": 437,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.004555808656036442,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.011389521640091105
+        }
+      },
+      "model": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": 0.0,
+            "upper": 0.00683371298405467
+          },
+          "probability_nonpositive": 0.381
+        },
+        "delta_workload_reduction": 0.002277904328018221,
+        "investigations": 438,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.002277904328018221,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.006833712984054663
+        }
+      },
+      "model_enriched": {
+        "available": false,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": null,
+        "missed_count": null,
+        "recall": null,
+        "workload_reduction": null,
+        "workload_reduction_ci": null
+      },
+      "pipeline": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": 0.0,
+            "upper": 0.011389521640091117
+          },
+          "probability_nonpositive": 0.132
+        },
+        "delta_workload_reduction": 0.004555808656036442,
+        "investigations": 437,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.004555808656036442,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.011389521640091105
+        }
+      },
+      "pipeline_default_policy": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": 0.0,
+            "upper": 0.011389521640091117
+          },
+          "probability_nonpositive": 0.132
+        },
+        "delta_workload_reduction": 0.004555808656036442,
+        "investigations": 437,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.004555808656036442,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.011389521640091105
+        }
+      },
+      "siem_severity": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 439,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      }
+    },
+    "primary_target": 0.99,
+    "split": {
+      "bootstrap_clusters_test": 439,
+      "bootstrap_clusters_test_no_dedupe": 439,
+      "calibration_alerts": 110,
+      "calibration_positive": 30,
+      "cross_split_duplicates": 0,
+      "invalid_split": false,
+      "predefined_split_conflicts": 0,
+      "test_alerts": 439,
+      "test_positive": 140
+    }
+  }
+}

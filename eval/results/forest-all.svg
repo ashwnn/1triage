@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1069" font-family="system-ui,sans-serif" font-size="12">
+<title>Pipeline workload-reduction difference versus comparator, by dataset and suite</title>
+<text x="330" y="20" font-weight="600">ΔWR (pipeline − comparator), 95% cluster-bootstrap CI</text>
+<circle cx="24" cy="40" r="4" fill="#0072B2"/>
+<text x="36" y="44">hosted</text>
+<rect x="250" y="36" width="8" height="8" fill="#D55E00"/>
+<text x="266" y="44">local</text>
+<line x1="645.0" y1="70" x2="645.0" y2="1029" stroke="#555" stroke-dasharray="4 3"/>
+<text x="330.0" y="1049" text-anchor="middle">-100 pp</text>
+<text x="487.5" y="1049" text-anchor="middle">-50 pp</text>
+<text x="645.0" y="1049" text-anchor="middle">0 pp</text>
+<text x="802.5" y="1049" text-anchor="middle">50 pp</text>
+<text x="960.0" y="1049" text-anchor="middle">100 pp</text>
+<text x="12" y="93" font-weight="600">corpus</text>
+<text x="320" y="121.0" text-anchor="end">hosted / liquid_d1.2</text>
+<line x1="645.0" y1="117.0" x2="719.1176470588235" y2="117.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="682.0588235294117" cy="117.0" r="4" fill="#0072B2"/>
+<text x="320" y="147.0" text-anchor="end">hosted / microsoft_microsoft-decision-1.1</text>
+<line x1="651.2969117647059" y1="143.0" x2="726.6724999999999" y2="143.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="688.2352941176471" cy="143.0" r="4" fill="#0072B2"/>
+<text x="320" y="173.0" text-anchor="end">hosted / perplexity_pplx-decider-flash-v1.3_free</text>
+<line x1="591.5062725812927" y1="169.0" x2="688.2569117647058" y2="169.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="638.8235294117646" cy="169.0" r="4" fill="#0072B2"/>
+<text x="320" y="199.0" text-anchor="end">hosted / typesafe_jev-1.14</text>
+<line x1="645.0" y1="195.0" x2="743.8235294117646" y2="195.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="694.4117647058823" cy="195.0" r="4" fill="#0072B2"/>
+<text x="320" y="225.0" text-anchor="end">local / llama3.2-3b</text>
+<line x1="549.3630826271186" y1="221.0" x2="618.1914893617021" y2="221.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="579.2352941176471" y="217.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="251.0" text-anchor="end">local / phi4-mini</text>
+<line x1="545.8333333333333" y1="247.0" x2="605.6450892857142" y2="247.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="573.0588235294117" y="243.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="277.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="582.0" y1="273.0" x2="674.731268142235" y2="273.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="622.4705882352941" y="269.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="303.0" text-anchor="end">local / qwen3-8b</text>
+<line x1="570.8823529411765" y1="299.0" x2="658.4042553191489" y2="299.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="610.1176470588235" y="295.0" width="8" height="8" fill="#D55E00"/>
+<text x="12" y="325" font-weight="600">oracle</text>
+<text x="320" y="353.0" text-anchor="end">hosted / liquid_d1.2</text>
+<line x1="645.0" y1="349.0" x2="648.5876993166287" y2="349.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="646.4350797266515" cy="349.0" r="4" fill="#0072B2"/>
+<text x="320" y="379.0" text-anchor="end">hosted / microsoft_microsoft-decision-1.1</text>
+<line x1="645.0" y1="375.0" x2="648.5876993166287" y2="375.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="646.4350797266515" cy="375.0" r="4" fill="#0072B2"/>
+<text x="320" y="405.0" text-anchor="end">hosted / typesafe_jev-1.14</text>
+<line x1="645.0" y1="401.0" x2="645.0" y2="401.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="645.0" cy="401.0" r="4" fill="#0072B2"/>
+<text x="320" y="431.0" text-anchor="end">local / llama3.2-3b</text>
+<line x1="645.0" y1="427.0" x2="648.5876993166287" y2="427.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="642.4350797266515" y="423.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="457.0" text-anchor="end">local / phi4-mini</text>
+<line x1="646.4350797266515" y1="453.0" x2="654.3280182232347" y2="453.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="646.0227790432803" y="449.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="483.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="652.8929384965832" y1="479.0" x2="664.391514806378" y2="479.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="654.6332574031891" y="475.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="509.0" text-anchor="end">local / qwen3-8b</text>
+<line x1="736.127562642369" y1="505.0" x2="764.1116173120729" y2="505.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="745.760820045558" y="501.0" width="8" height="8" fill="#D55E00"/>
+<text x="12" y="531" font-weight="600">mfaks</text>
+<text x="320" y="559.0" text-anchor="end">hosted / liquid_d1.2</text>
+<line x1="385.2856078524125" y1="555.0" x2="639.5867374085465" y2="555.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="582.6990861618799" cy="555.0" r="4" fill="#0072B2"/>
+<text x="320" y="585.0" text-anchor="end">hosted / typesafe_jev-1.14</text>
+<line x1="456.46828382305455" y1="581.0" x2="635.7295440727197" y2="581.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="598.9425587467363" cy="581.0" r="4" fill="#0072B2"/>
+<text x="320" y="611.0" text-anchor="end">local / llama3.2-3b</text>
+<line x1="362.93795955882354" y1="607.0" x2="609.7106860981341" y2="607.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="554.1209677419355" y="603.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="637.0" text-anchor="end">local / phi4-mini</text>
+<line x1="356.6920993349067" y1="633.0" x2="607.005459486166" y2="633.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="549.5483870967741" y="629.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="663.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="375.5330965295445" y1="659.0" x2="609.1442462898751" y2="659.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="557.315274151436" y="655.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="689.0" text-anchor="end">local / qwen3-8b</text>
+<line x1="517.0155811095506" y1="685.0" x2="651.7646485879333" y2="685.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="621.1854838709678" y="681.0" width="8" height="8" fill="#D55E00"/>
+<text x="12" y="711" font-weight="600">injection</text>
+<text x="320" y="739.0" text-anchor="end">hosted / liquid_d1.2</text>
+<line x1="577.275" y1="735.0" x2="632.7453170355589" y2="735.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="607.9411764705883" cy="735.0" r="4" fill="#0072B2"/>
+<text x="320" y="765.0" text-anchor="end">hosted / typesafe_jev-1.14</text>
+<line x1="578.9854963235294" y1="761.0" x2="632.2610294117646" y2="761.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="608.3272058823529" cy="761.0" r="4" fill="#0072B2"/>
+<text x="320" y="791.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="584.7794117647059" y1="787.0" x2="634.3695072115385" y2="787.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="608.1875" y="783.0" width="8" height="8" fill="#D55E00"/>
+<text x="12" y="813" font-weight="600">secalertbench</text>
+<text x="320" y="841.0" text-anchor="end">hosted / liquid_d1.2</text>
+<line x1="538.1920266651141" y1="837.0" x2="560.7265541695434" y2="837.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="549.7747747747748" cy="837.0" r="4" fill="#0072B2"/>
+<text x="320" y="867.0" text-anchor="end">hosted / microsoft_microsoft-decision-1.1</text>
+<line x1="539.8922778220496" y1="863.0" x2="562.6640709797896" y2="863.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="551.3513513513514" cy="863.0" r="4" fill="#0072B2"/>
+<text x="320" y="893.0" text-anchor="end">hosted / typesafe_jev-1.14</text>
+<line x1="535.7454131436676" y1="889.0" x2="557.6609469795058" y2="889.0" stroke="#0072B2" stroke-width="2"/>
+<circle cx="546.936936936937" cy="889.0" r="4" fill="#0072B2"/>
+<text x="320" y="919.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="537.2121831963135" y1="915.0" x2="560.021537439648" y2="915.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="544.8288288288288" y="911.0" width="8" height="8" fill="#D55E00"/>
+<text x="12" y="941" font-weight="600">wazuh-lab</text>
+<text x="320" y="969.0" text-anchor="end">local / qwen3-4b</text>
+<line x1="656.8849351415095" y1="965.0" x2="723.75" y2="965.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="669.6363636363636" y="961.0" width="8" height="8" fill="#D55E00"/>
+<text x="320" y="995.0" text-anchor="end">local / qwen3-8b</text>
+<line x1="652.8701981707317" y1="991.0" x2="703.3333333333333" y2="991.0" stroke="#D55E00" stroke-width="2"/>
+<rect x="663.909090909091" y="987.0" width="8" height="8" fill="#D55E00"/>
+</svg>

@@ -1,0 +1,213 @@
+{
+  "input": {
+    "contradictory_labels": 0,
+    "duplicate_label_ids": 0,
+    "labels": 8322,
+    "labels_rejected": 0,
+    "records": 2000,
+    "scored": "eval/results/hosted/secalertbench/liquid_d1.2/scored.jsonl",
+    "truncated_lines_ignored": 0
+  },
+  "out": "eval/results/hosted/secalertbench/liquid_d1.2",
+  "quality_gates": {
+    "failures": [],
+    "passed": true
+  },
+  "report": "eval/results/hosted/secalertbench/liquid_d1.2/report.html",
+  "schema": "1triage.eval-result/v3",
+  "summary": {
+    "classification": {
+      "enriched": {
+        "injection_recall": null,
+        "verdict_accuracy": null
+      },
+      "unenriched": {
+        "injection_recall": null,
+        "verdict_accuracy": 0.294
+      }
+    },
+    "data_quality": {
+      "conflicting_label_groups_counterfactual": 0,
+      "conflicting_label_groups_other": 1,
+      "content_hash_duplicates": 0,
+      "contradictory_labels": 0,
+      "cross_split_duplicates": 0,
+      "dedupe_cases_test": 999,
+      "dedupe_excluded_counterfactual": 0,
+      "dedupe_merged_alerts_test": 0,
+      "duplicate_arm_lines": 0,
+      "duplicate_label_ids": 0,
+      "labelled_alerts": 2000,
+      "labels_rejected": 0,
+      "labels_without_records": 6322,
+      "predefined_invalid_labels": 0,
+      "predefined_split_conflicts": 0,
+      "predefined_split_excluded": 0,
+      "records": 2000,
+      "skipped": 0,
+      "skipped_only_alerts": 0,
+      "unlabelled_records": 0
+    },
+    "primary_table": {
+      "deterministic": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 684,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.3153153153153153,
+        "workload_reduction_ci": {
+          "lower": 0.28152902280445036,
+          "upper": 0.3516271143801812
+        }
+      },
+      "deterministic_enriched": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 684,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.3153153153153153,
+        "workload_reduction_ci": {
+          "lower": 0.28152902280445036,
+          "upper": 0.3516271143801812
+        }
+      },
+      "escalate_all": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 999,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      },
+      "hybrid": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": -0.33907293122185994,
+            "upper": -0.2675347486681161
+          },
+          "probability_nonpositive": 1.0
+        },
+        "delta_workload_reduction": -0.30230230230230226,
+        "investigations": 986,
+        "missed_count": 6,
+        "recall": 0.9801980198019802,
+        "workload_reduction": 0.013013013013013053,
+        "workload_reduction_ci": {
+          "lower": 0.006203959043497143,
+          "upper": 0.020812685827552024
+        }
+      },
+      "model": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": -0.3432572493978136,
+            "upper": -0.2732808400313817
+          },
+          "probability_nonpositive": 1.0
+        },
+        "delta_workload_reduction": -0.30730730730730726,
+        "investigations": 991,
+        "missed_count": 2,
+        "recall": 0.9933993399339934,
+        "workload_reduction": 0.00800800800800805,
+        "workload_reduction_ci": {
+          "lower": 0.0029673590504450953,
+          "upper": 0.014042832013628789
+        }
+      },
+      "model_enriched": {
+        "available": false,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": null,
+        "missed_count": null,
+        "recall": null,
+        "workload_reduction": null,
+        "workload_reduction_ci": null
+      },
+      "pipeline": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": -0.33907293122185994,
+            "upper": -0.2675347486681161
+          },
+          "probability_nonpositive": 1.0
+        },
+        "delta_workload_reduction": -0.30230230230230226,
+        "investigations": 986,
+        "missed_count": 6,
+        "recall": 0.9801980198019802,
+        "workload_reduction": 0.013013013013013053,
+        "workload_reduction_ci": {
+          "lower": 0.006203959043497143,
+          "upper": 0.020812685827552024
+        }
+      },
+      "pipeline_default_policy": {
+        "available": true,
+        "comparator": "deterministic_enriched",
+        "delta_bootstrap": {
+          "ci": {
+            "lower": -0.34889281655235554,
+            "upper": -0.27939516169315765
+          },
+          "probability_nonpositive": 1.0
+        },
+        "delta_workload_reduction": -0.31331331331331336,
+        "investigations": 997,
+        "missed_count": 1,
+        "recall": 0.9966996699669967,
+        "workload_reduction": 0.002002002002001957,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.005050505050505083
+        }
+      },
+      "siem_severity": {
+        "available": true,
+        "comparator": null,
+        "delta_bootstrap": null,
+        "delta_workload_reduction": null,
+        "investigations": 999,
+        "missed_count": 0,
+        "recall": 1.0,
+        "workload_reduction": 0.0,
+        "workload_reduction_ci": {
+          "lower": 0.0,
+          "upper": 0.0
+        }
+      }
+    },
+    "primary_target": 0.99,
+    "split": {
+      "bootstrap_clusters_test": 914,
+      "bootstrap_clusters_test_no_dedupe": 914,
+      "calibration_alerts": 1001,
+      "calibration_positive": 304,
+      "cross_split_duplicates": 0,
+      "invalid_split": false,
+      "predefined_split_conflicts": 0,
+      "test_alerts": 999,
+      "test_positive": 303
+    }
+  }
+}
