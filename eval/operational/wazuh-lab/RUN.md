@@ -152,3 +152,12 @@ classes.
   (rule 5760, `root`) grouped into one case.
 - Wazuh frequency rules are timing-dependent; between two otherwise identical
   lab runs 31151 fired 3 vs 2 times and 31101 32 vs 33 times.
+
+## Label correction (2026-12-12)
+
+The scripted `sudo_failed_password` scenario (event `lab-0076`, Wazuh alert
+`1797116089.318193`) was exported with disposition `benign_positive` but
+`review_required: true`. The stricter disposition loader rejects such
+contradictions, so the disposition was corrected to `needs_review` (which maps
+to review-required) in the generator, the event manifest and
+`dispositions.jsonl`. The alerts themselves are unchanged.

@@ -100,7 +100,7 @@ SCENARIOS = {
         "expect": ["5402", "5403"],
     },
     "sudo_failed_password": {
-        "disposition": "benign_positive",
+        "disposition": "needs_review",
         "review_required": True,
         "category": "admin_activity",
         "description": "Administrator fumbles the sudo password; benign but worth a glance.",

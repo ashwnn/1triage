@@ -43,7 +43,7 @@
 {"alert_id": "1797116087.316671", "category": "brute_force", "closed_at": "2026-12-12T22:54:47.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
 {"alert_id": "1797116089.317163", "category": "brute_force", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
 {"alert_id": "1797116089.317655", "category": "privilege_escalation", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
-{"alert_id": "1797116089.318193", "category": "admin_activity", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "benign_positive", "review_required": true, "schema": "1triage.disposition/v1"}
+{"alert_id": "1797116089.318193", "category": "admin_activity", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "needs_review", "review_required": true, "schema": "1triage.disposition/v1"}
 {"alert_id": "1797116089.318740", "category": "privilege_escalation", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
 {"alert_id": "1797116089.319276", "category": "credential_compromise", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
 {"alert_id": "1797116089.319926", "category": "web_attack", "closed_at": "2026-12-12T22:54:49.446Z", "disposition": "true_positive", "review_required": true, "schema": "1triage.disposition/v1"}
