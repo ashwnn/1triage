@@ -52,8 +52,8 @@ provider-side credit limit for a hard guarantee. Review actual provider billing.
 
 ## Offline reanalysis and replay
 
-Reanalysis makes no provider calls. Match the original split, targets, and
-other analysis options to reproduce a run:
+Reanalysis makes no provider calls. `--manifest` restores the original analysis
+settings by default; explicit analysis flags override them:
 
 ```bash
 cargo run -p triage-cli --bin 1triage -- analyze --scored target/benchmarks-corpus/scored.jsonl --labels eval/labels.jsonl --manifest target/benchmarks-corpus/manifest.json --out target/benchmarks-reanalysis
@@ -64,7 +64,7 @@ writes the same comparative analysis; without labels stdout is
 `1triage.replay-result/v1` and no labelled analysis is produced:
 
 ```bash
-cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --out target/benchmarks-replay
+cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --evidence-class integration --out target/benchmarks-replay
 ```
 
 Replay defaults to a temporal split. `--compare-baselines` displays baselines
@@ -73,6 +73,9 @@ in the report; they remain in `analysis.json` either way.
 ## Quality gates
 
 Gates are optional; a failed or unmeasurable configured gate exits 2.
+`--min-coverage` sets the minimum fraction of alerts scored in every arm.
+Any budget exhaustion or skipped record automatically requires full coverage.
+Replay without labels rejects explicit gate flags as unmeasurable.
 `--min-recall`, `--max-missed`, and `--min-delta-lower` apply to the pipeline
 at the primary target (the last uses the paired ΔWR lower confidence bound).
 `--max-error-rate` covers provider errors across scoring arms.

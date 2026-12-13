@@ -103,7 +103,7 @@ cargo run -p triage-cli --bin 1triage -- replay \
   --source wazuh \
   --input eval/operational/wazuh-lab/alerts.jsonl \
   --labels eval/operational/wazuh-lab/dispositions.jsonl \
-  --compare-baselines --out target/benchmarks-replay
+  --compare-baselines --evidence-class integration --out target/benchmarks-replay
 ```
 
 Evaluate the synthetic fixture corpus separately:

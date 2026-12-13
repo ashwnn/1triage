@@ -431,8 +431,7 @@ Found during the lab run at the commit recorded in
 
 Offline replay runs 1triage over alerts you already have, with your analysts'
 outcomes as labels, and compares against baselines before any shadow or
-enforce decision. The intended command (being implemented separately; not
-available at the commit this guide was written against):
+enforce decision. For a historical export:
 
 ```bash
 1triage replay --source wazuh \
@@ -440,12 +439,22 @@ available at the commit this guide was written against):
   --labels dispositions.jsonl \
   --config config.yaml \
   --compare-baselines \
-  --report report.html
+  --evidence-class replay \
+  --out target/wazuh-replay
 ```
 
 The lab produced a complete example pair:
 [`eval/operational/wazuh-lab/alerts.jsonl`](../eval/operational/wazuh-lab/alerts.jsonl) and
 [`dispositions.jsonl`](../eval/operational/wazuh-lab/dispositions.jsonl).
+For that scripted lab data, use the integration evidence class:
+
+```bash
+1triage replay --source wazuh \
+  --input eval/operational/wazuh-lab/alerts.jsonl \
+  --labels eval/operational/wazuh-lab/dispositions.jsonl \
+  --compare-baselines --evidence-class integration --out target/wazuh-lab-replay
+```
+
 How to use those numbers, and the 30-day shadow methodology, is in
 [`docs/shadow-evaluation.md`](shadow-evaluation.md).
 
@@ -535,9 +544,13 @@ Emit one line per alert, keyed by the Wazuh `id`:
 | --- | --- |
 | `alert_id` | Exactly the Wazuh alert `id` from `alerts.jsonl` |
 | `disposition` | `true_positive` (malicious or policy-violating activity correctly detected), `benign_positive` (correct detection of authorised/expected activity), `false_positive` (the rule matched something it should not have) |
-| `review_required` | Whether an analyst would need to look at it (true for every true positive; analyst judgement otherwise) |
+| `review_required` | Must agree with the disposition mapping: true for `true_positive`, false for `benign_positive` and `false_positive`; contradictory rows are rejected. |
 | `category` | Your own taxonomy (`brute_force`, `admin_activity`, ...) |
 | `closed_at` | RFC 3339 UTC time the disposition was made (the lab used the alert timestamp) |
+
+The temporal split uses the alert's timestamp, not `closed_at`. A benign alert
+that nevertheless required review cannot be represented by the current mapping;
+do not silently change its outcome just to make a label pass validation.
 
 Map your tool's states onto the three dispositions before export and keep the
 mapping with the evaluation. Alerts that were never reviewed should be left

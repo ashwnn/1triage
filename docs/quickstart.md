@@ -27,7 +27,7 @@ No service is needed for these mock-provider checks:
 ```bash
 cargo run -p triage-cli --bin 1triage -- score --source generic integrations/generic/examples/canonical-alert.json
 cargo run -p triage-cli --bin 1triage -- eval --directory eval/alerts --out target/benchmarks-corpus
-cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --out target/benchmarks-replay
+cargo run -p triage-cli --bin 1triage -- replay --source wazuh --input eval/operational/wazuh-lab/alerts.jsonl --labels eval/operational/wazuh-lab/dispositions.jsonl --compare-baselines --evidence-class integration --out target/benchmarks-replay
 ```
 
 Use a new output directory, or `--resume` for an interrupted run. These are
