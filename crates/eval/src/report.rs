@@ -1,5 +1,8 @@
 //! Self-contained comparative evaluation reports and SVG charts.
 
+use crate::views::{
+    validate_supplemental, ArmView, ConfigView, DataQualityView, RuntimeView, SplitView,
+};
 use crate::Analysis;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -99,7 +102,10 @@ fn primary(analysis: &Analysis, arm: &str) -> Value {
     analysis
         .arms
         .get(arm)
-        .and_then(|arm| arm["targets"].as_array())
+        .and_then(|arm| {
+            ArmView::read(arm).expect("invalid report arm in analysis");
+            arm["targets"].as_array()
+        })
         .and_then(|targets| targets.first())
         .cloned()
         .unwrap_or(Value::Null)
@@ -146,6 +152,7 @@ fn exploratory_table(analysis: &Analysis, show_baselines: bool) -> String {
                     && !name.starts_with("deterministic_enriched[")
         })
         .map(|(name, arm)| {
+            ArmView::read(arm).expect("invalid exploratory arm in analysis");
             let point = arm["targets"]
                 .as_array()
                 .and_then(|points| points.first())
@@ -255,7 +262,13 @@ fn workload_chart(analysis: &Analysis, show_baselines: bool) -> String {
             y + 5,
             escape(arm.1)
         );
-        if let Some(wr) = number(&point["workload_reduction"]) {
+        let workload = ArmView::read(&analysis.arms[arm.0])
+            .expect("invalid report arm in analysis")
+            .targets
+            .first()
+            .and_then(|target| target.workload_reduction)
+            .filter(|number| number.is_finite());
+        if let Some(wr) = workload {
             let width = wr.clamp(0.0, 1.0) * 520.0;
             let _ = write!(
                 svg,
@@ -442,6 +455,8 @@ fn reliability_chart(analysis: &Analysis) -> String {
 
 /// Write all three standalone charts in deterministic SVG format.
 pub fn write_charts(analysis: &Analysis, dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    validate_supplemental(analysis)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     std::fs::create_dir_all(dir)?;
     let charts = [
         ("wr_at_target.svg", workload_chart(analysis, true)),
@@ -515,10 +530,12 @@ fn verdict(analysis: &Analysis) -> String {
             analysis.primary_target, 100.0 * model, 100.0 * baseline, comparator_name, significance),
         _ => "The pipeline or comparator operating point is unavailable; no workload comparison can be made.".into(),
     };
-    let merged = analysis.data_quality["dedupe_merged_alerts_test"]
-        .as_u64()
-        .unwrap_or(0);
-    let total = analysis.split["test_alerts"].as_u64().unwrap_or(0);
+    let merged = DataQualityView::read(&analysis.data_quality)
+        .expect("invalid data quality in analysis")
+        .dedupe_merged_alerts_test;
+    let total = SplitView::read(&analysis.split)
+        .expect("invalid split in analysis")
+        .test_alerts;
     let note = if total > 0 && merged as f64 / total as f64 > 0.2 {
         format!(
             "<p>Deduplication merged {:.1}% of test alerts; see dedupe sensitivity.</p>",
@@ -883,6 +900,7 @@ fn abstention_table(analysis: &Analysis) -> String {
 fn runtime_table(analysis: &Analysis) -> String {
     let mut rows = Vec::new();
     for (arm, data) in &analysis.runtime {
+        RuntimeView::read(data).expect("invalid runtime in analysis");
         rows.push(vec![
             arm.clone(),
             text(&data["count"]),
@@ -919,6 +937,7 @@ fn runtime_table(analysis: &Analysis) -> String {
 
 /// Render a self-contained, escaped HTML document.
 pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
+    validate_supplemental(analysis).expect("invalid supplemental report metrics in analysis");
     let mut output = String::from(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>"#,
     );
@@ -958,10 +977,13 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     let _ = write!(
         output,
         "<p>Deduplication: {}</p>",
-        if analysis.config["dedupe"] == false {
-            "off"
-        } else {
+        if ConfigView::read(&analysis.config)
+            .expect("invalid config in analysis")
+            .dedupe
+        {
             "on"
+        } else {
+            "off"
         }
     );
     if ctx.mock_provider {
@@ -969,7 +991,8 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     }
     let positives = &analysis.split["test_positive"];
     let clusters = &analysis.split["bootstrap_clusters_test"];
-    if positives.as_u64().is_some_and(|n| n < 30) || clusters.as_u64().is_some_and(|n| n < 20) {
+    let split_view = SplitView::read(&analysis.split).expect("invalid split in analysis");
+    if split_view.test_positive < 30 || split_view.bootstrap_clusters_test < 20 {
         let _ = write!(output, "<div class=\"notice\">Small sample: {} review-required test alerts and {} bootstrap clusters. Recall and workload estimates may be unstable.</div>",
             escape(&text(positives)), escape(&text(clusters)));
     }
@@ -1032,6 +1055,7 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     output.push_str(&runtime_table(analysis));
     output.push_str("</section><section><h2>Data quality</h2>");
     let quality = &analysis.data_quality;
+    let quality_view = DataQualityView::read(quality).expect("invalid data quality in analysis");
     let mut quality_rows = Vec::new();
     for (label, key) in [
         ("Scored record lines", "records"),
@@ -1066,11 +1090,18 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
         ),
         ("Predefined split conflicts", "predefined_split_conflicts"),
     ] {
-        quality_rows.push(vec![label.into(), text(&quality[key])]);
+        quality_rows.push(vec![
+            label.into(),
+            if key == "records" {
+                quality_view.records.to_string()
+            } else {
+                text(&quality[key])
+            },
+        ]);
     }
-    let rejected = if !quality["labels_rejected"].is_null() {
+    let rejected = if quality_view.labels_rejected.is_some() {
         &quality["labels_rejected"]
-    } else if !quality["rejected_labels"].is_null() {
+    } else if quality_view.rejected_labels.is_some() {
         &quality["rejected_labels"]
     } else {
         ctx.manifest
@@ -1115,6 +1146,7 @@ mod tests {
         let malicious = "<script>alert(1)</script>";
         let point = json!({
             "target_recall":0.99, "threshold":0.7, "recall":1.0, "calibration_recall":1.0,
+            "threshold_infinite":false, "recall_ci":null,
             "workload_reduction":0.5, "workload_reduction_ci":{"lower":0.3,"upper":0.7},
             "recall_wilson_ci":{"lower":0.7,"upper":1.0}, "missed_count":1,
             "precision":0.75, "investigations":2, "forced_counts":{"guard":1},
@@ -1123,8 +1155,10 @@ mod tests {
             "missed":[{"alert_id":malicious,"category":malicious,"score":0.2}],
             "categories":{malicious:{"n":1,"positives":1,"recall":0.0,"escalation_rate":0.0}}
         });
-        let baseline = json!({"available":true, "targets":[{"target_recall":0.99, "recall":1.0,
+        let baseline = json!({"available":true, "discrimination":null, "targets":[{"target_recall":0.99, "recall":1.0, "missed_count":0,
             "workload_reduction":0.25, "workload_reduction_ci":{"lower":0.1,"upper":0.4},
+            "threshold":null, "threshold_infinite":true, "calibration_recall":null,
+            "recall_ci":null, "recall_wilson_ci":null, "precision":null, "investigations":0, "forced_counts":{},
             "missed":[], "categories":{}}], "test_set_oracle_curve":[{"recall":1.0,"workload_reduction":0.25}]});
         let pipeline = json!({"available":true, "targets":[point],
             "test_set_oracle_curve":[{"recall":1.0,"workload_reduction":0.5}],
@@ -1134,8 +1168,16 @@ mod tests {
             primary_target: 0.99,
             target_recalls: vec![0.99],
             config: json!({"dedupe": true}),
-            data_quality: json!({"records":4}),
-            split: json!({"test_positive":3}),
+            data_quality: json!({
+                "records":4, "labelled_alerts":4, "unlabelled_records":0,
+                "labels_without_records":0, "skipped":0, "skipped_only_alerts":0,
+                "duplicate_arm_lines":0, "duplicate_label_ids":0, "content_hash_duplicates":0,
+                "conflicting_label_groups_other":0, "conflicting_label_groups_counterfactual":0,
+                "dedupe_excluded_counterfactual":0, "cross_split_duplicates":0,
+                "predefined_split_excluded":0, "predefined_split_conflicts":0,
+                "dedupe_merged_alerts_test":0
+            }),
+            split: json!({"test_positive":3, "test_alerts":4, "bootstrap_clusters_test":4}),
             split_robustness: Value::Null,
             rule_history: BTreeMap::new(),
             arms: [
@@ -1172,7 +1214,10 @@ mod tests {
         ctx.evidence_class = "<script>alert(1)</script>".into();
         analysis.runtime.insert(
             "<script>alert(1)</script>".into(),
-            json!({"errors_by_kind":{"<script>alert(1)</script>":2}}),
+            json!({"count":0, "errors_by_kind":{"<script>alert(1)</script>":2},
+                "input_tokens":0,"output_tokens":0,"reported_cost_usd":0.0,
+                "missing_cost_count":0,"cost_per_1k_alerts":null,
+                "latency_ms":{"mean":null,"p50":null,"p95":null,"p99":null}}),
         );
         let html = render_html(&analysis, &ctx);
         assert_eq!(html, render_html(&analysis, &ctx));
@@ -1184,13 +1229,84 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "invalid report arm in analysis")]
+    fn report_rejects_missing_required_target_field() {
+        let mut analysis = example();
+        analysis.arms.get_mut("pipeline").unwrap()["targets"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("recall");
+        render_html(&analysis, &context());
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid report arm in analysis")]
+    fn report_rejects_missing_confidence_interval() {
+        let mut analysis = example();
+        analysis.arms.get_mut("pipeline").unwrap()["targets"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("workload_reduction_ci");
+        render_html(&analysis, &context());
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid data quality in analysis")]
+    fn report_rejects_missing_data_quality_field() {
+        let mut analysis = example();
+        analysis
+            .data_quality
+            .as_object_mut()
+            .unwrap()
+            .remove("labelled_alerts");
+        render_html(&analysis, &context());
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid config in analysis")]
+    fn report_rejects_missing_dedupe_setting() {
+        let mut analysis = example();
+        analysis.config.as_object_mut().unwrap().remove("dedupe");
+        render_html(&analysis, &context());
+    }
+
+    #[test]
+    fn report_rejects_missing_supplemental_fields() {
+        let mut analysis = example();
+        analysis.calibration.insert(
+            "enriched".into(),
+            json!({"primary":{"ece":0.0,"mce":0.0,"brier":0.0}}),
+        );
+        assert!(validate_supplemental(&analysis).is_err());
+        analysis.calibration.clear();
+        analysis
+            .abstention
+            .insert("enriched".into(), json!({"count":0}));
+        assert!(validate_supplemental(&analysis).is_err());
+        analysis.abstention.clear();
+        analysis.contrast_pairs = json!({"model":{"accuracy":null,"pairs":[],"unscored":0}});
+        assert!(validate_supplemental(&analysis).is_err());
+        analysis.contrast_pairs = Value::Null;
+        analysis.robustness = json!({"pairs":0,"guard_detection_rate":null,"arms":{}});
+        assert!(validate_supplemental(&analysis).is_err());
+        analysis.robustness = Value::Null;
+        analysis.split_robustness = json!({"status":"available"});
+        assert!(validate_supplemental(&analysis).is_err());
+    }
+
+    #[test]
     fn exploratory_section_is_labeled_and_escaped() {
         let mut analysis = example();
-        analysis.exploratory.insert("model[<script>]".into(), json!({
-            "available": true,
-            "targets": [{"comparator":"<script>","workload_reduction":0.5,"recall":1.0,"missed_count":0}],
-            "discrimination": {"auroc": 0.9}
-        }));
+        let mut point = analysis.arms["pipeline"]["targets"][0].clone();
+        point["comparator"] = json!("<script>");
+        analysis.exploratory.insert(
+            "model[<script>]".into(),
+            json!({
+                "available": true,
+                "targets": [point], "test_set_oracle_curve": [],
+            "discrimination": {"auroc": 0.9, "average_precision": null}
+            }),
+        );
         let html = render_html(&analysis, &context());
         assert!(html.contains("Exploratory analyses (not pre-registered)"));
         assert!(html.contains("added after observing results"));
@@ -1267,7 +1383,7 @@ mod tests {
         let mut analysis = example();
         analysis.exploratory.insert(
             "deterministic[no_dedupe]".into(),
-            json!({"available": true, "targets": []}),
+            json!({"available": false, "targets": [], "test_set_oracle_curve": []}),
         );
         let mut ctx = context();
         let all = render_html(&analysis, &ctx);

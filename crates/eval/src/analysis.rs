@@ -8,6 +8,7 @@ use crate::partition::{
 };
 use crate::record::{Label, ScoreStatus, ScoredRecord, ScoringArm};
 use crate::score::{primary_score, score_components};
+use crate::views::{ArmView, ClassificationView, RuntimeView};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1229,100 +1230,88 @@ fn robustness(
         "guard_detection_rate": ratio(detected, injected_all.len()), "arms": outcomes, "by_category": by_category})
 }
 
-fn split_robustness(
+const MAIN_ARMS: [&str; 9] = [
+    "escalate_all",
+    "siem_severity",
+    "deterministic",
+    "deterministic_enriched",
+    "model",
+    "model_enriched",
+    "pipeline",
+    "hybrid",
+    "pipeline_default_policy",
+];
+
+fn split_repeat_points(
     units: &[Unit<'_>],
     split_units: &[SplitUnit],
     config: &AnalysisConfig,
     primary: f64,
     enriched_available: bool,
     unenriched_available: bool,
-) -> Value {
-    let Split::GroupStratified {
-        calibration_fraction,
-        seed,
-    } = config.split
-    else {
-        return json!({"status": "not_applicable", "reason": "split is not stratified"});
-    };
-    if config.split_repeats == 0 {
-        return json!({"status": "disabled", "repeats": 0});
+    repeat_split: Split,
+) -> BTreeMap<&'static str, Value> {
+    let assignment = split(split_units, repeat_split).unwrap_or_default();
+    let mut repeat_units = units.to_vec();
+    for unit in &mut repeat_units {
+        unit.calibration = assignment
+            .get(&unit.label.alert_id)
+            .copied()
+            .unwrap_or(false);
     }
-    let names = [
-        "escalate_all",
-        "siem_severity",
-        "deterministic",
-        "deterministic_enriched",
-        "model",
-        "model_enriched",
-        "pipeline",
-        "hybrid",
-        "pipeline_default_policy",
-    ];
-    let mut repeats = Vec::with_capacity(config.split_repeats);
-    for offset in 0..config.split_repeats {
-        let assignment = split(
-            split_units,
-            Split::GroupStratified {
-                calibration_fraction,
-                seed: seed.wrapping_add(offset as u64),
-            },
-        )
-        .unwrap_or_default();
-        let mut repeat_units = units.to_vec();
-        for unit in &mut repeat_units {
-            unit.calibration = assignment
-                .get(&unit.label.alert_id)
-                .copied()
-                .unwrap_or(false);
-        }
-        let history = rule_history(
-            repeat_units
-                .iter()
-                .filter(|unit| unit.calibration)
-                .map(|unit| (unit.feature.rule_id.as_deref(), unit.label.review_required)),
-        );
-        let coefficients = fit_hybrid(&repeat_units, &history, enriched_available);
-        let mut points = BTreeMap::new();
-        for name in names {
-            let available = match name {
-                "model" => unenriched_available,
-                "model_enriched" => enriched_available,
-                "pipeline" | "hybrid" | "pipeline_default_policy" => {
-                    enriched_available || unenriched_available
-                }
-                _ => true,
-            };
-            if !available {
-                continue;
+    let history = rule_history(
+        repeat_units
+            .iter()
+            .filter(|unit| unit.calibration)
+            .map(|unit| (unit.feature.rule_id.as_deref(), unit.label.review_required)),
+    );
+    let coefficients = fit_hybrid(&repeat_units, &history, enriched_available);
+    let mut points = BTreeMap::new();
+    for name in MAIN_ARMS {
+        let available = match name {
+            "model" => unenriched_available,
+            "model_enriched" => enriched_available,
+            "pipeline" | "hybrid" | "pipeline_default_policy" => {
+                enriched_available || unenriched_available
             }
-            let scores = predictions(
-                name,
-                &repeat_units,
-                &history,
-                config,
-                enriched_available,
-                coefficients.as_deref(),
-            );
-            let calibration = observations(&repeat_units, &scores, true);
-            let test = observations(&repeat_units, &scores, false);
-            let dedupe = arm_dedupes(name, config);
-            let threshold = if name == "pipeline_default_policy" {
-                Some(0.5)
-            } else {
-                choose_threshold(&calibration, primary, dedupe, config.dedupe_window_secs)
-            };
-            let cal = evaluate(&calibration, threshold, dedupe, config.dedupe_window_secs).0;
-            let test = evaluate(&test, threshold, dedupe, config.dedupe_window_secs).0;
-            points.insert(name, json!({"calibration_recall": cal.recall(), "calibration_workload_reduction": cal.workload_reduction(),
-                "recall": test.recall(), "workload_reduction": test.workload_reduction(), "missed_count": test.positive - test.covered}));
+            _ => true,
+        };
+        if !available {
+            continue;
         }
-        repeats.push(points);
+        let scores = predictions(
+            name,
+            &repeat_units,
+            &history,
+            config,
+            enriched_available,
+            coefficients.as_deref(),
+        );
+        let calibration = observations(&repeat_units, &scores, true);
+        let test = observations(&repeat_units, &scores, false);
+        let dedupe = arm_dedupes(name, config);
+        let threshold = if name == "pipeline_default_policy" {
+            Some(0.5)
+        } else {
+            choose_threshold(&calibration, primary, dedupe, config.dedupe_window_secs)
+        };
+        let cal = evaluate(&calibration, threshold, dedupe, config.dedupe_window_secs).0;
+        let test = evaluate(&test, threshold, dedupe, config.dedupe_window_secs).0;
+        points.insert(name, json!({"calibration_recall": cal.recall(), "calibration_workload_reduction": cal.workload_reduction(),
+                "recall": test.recall(), "workload_reduction": test.workload_reduction(), "missed_count": test.positive - test.covered}));
     }
+    points
+}
+
+fn aggregate_split_repeats(
+    repeats: &[BTreeMap<&'static str, Value>],
+    primary: f64,
+) -> BTreeMap<&'static str, Value> {
     let mut arms = BTreeMap::new();
-    for name in names {
+    for name in MAIN_ARMS {
         let (mut recalls, mut wrs, mut deltas, mut missed) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for repeat in &repeats {
+        for repeat in repeats {
             let Some(point) = repeat.get(name) else {
                 continue;
             };
@@ -1367,22 +1356,90 @@ fn split_robustness(
         arms.insert(name, json!({"test_recall": stats(&mut recalls), "workload_reduction": stats(&mut wrs),
             "delta_workload_reduction": stats(&mut deltas), "fraction_below_target": below, "mean_missed": missed_mean}));
     }
+    arms
+}
+
+fn split_robustness(
+    units: &[Unit<'_>],
+    split_units: &[SplitUnit],
+    config: &AnalysisConfig,
+    primary: f64,
+    enriched_available: bool,
+    unenriched_available: bool,
+) -> Value {
+    let Split::GroupStratified {
+        calibration_fraction,
+        seed,
+    } = config.split
+    else {
+        return json!({"status": "not_applicable", "reason": "split is not stratified"});
+    };
+    if config.split_repeats == 0 {
+        return json!({"status": "disabled", "repeats": 0});
+    }
+    let repeats: Vec<_> = (0..config.split_repeats)
+        .map(|offset| {
+            split_repeat_points(
+                units,
+                split_units,
+                config,
+                primary,
+                enriched_available,
+                unenriched_available,
+                Split::GroupStratified {
+                    calibration_fraction,
+                    seed: seed.wrapping_add(offset as u64),
+                },
+            )
+        })
+        .collect();
+    let arms = aggregate_split_repeats(&repeats, primary);
     json!({"status": "available", "repeats": config.split_repeats, "seed": seed, "arms": arms})
 }
 
-/// Analyze scored records without provider calls or side effects.
-pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConfig) -> Analysis {
-    let targets: Vec<f64> = config
-        .target_recalls
-        .iter()
-        .copied()
-        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-        .collect();
-    let targets = if targets.is_empty() {
-        vec![0.99]
-    } else {
-        targets
-    };
+type UniqueRecords<'a> = BTreeMap<(&'a str, ScoringArm), &'a ScoredRecord>;
+type Predictions = BTreeMap<String, Vec<Prediction>>;
+type ArmResults = BTreeMap<String, Value>;
+
+struct JoinStats {
+    duplicate_label_ids: usize,
+    duplicate_lines: usize,
+    unlabelled: usize,
+    skipped: usize,
+    labels_without_records: usize,
+    skipped_only_alerts: usize,
+}
+
+struct Joined<'a> {
+    labels: BTreeMap<&'a str, &'a Label>,
+    unique: UniqueRecords<'a>,
+    units: Vec<Unit<'a>>,
+    stats: JoinStats,
+}
+
+struct SplitStage<'a> {
+    unique: UniqueRecords<'a>,
+    units: Vec<Unit<'a>>,
+    split_units: Vec<SplitUnit>,
+    join: JoinStats,
+    excluded_predefined: usize,
+    invalid_predefined_labels: usize,
+    invalid_split: bool,
+    predefined_conflicts: usize,
+}
+
+struct SplitDiagnostics {
+    content_duplicates: usize,
+    conflicting_counterfactual: usize,
+    conflicting_other: usize,
+    dedupe_excluded_counterfactual: usize,
+    cross_split: usize,
+    calibration_count: usize,
+    calibration_positive: usize,
+    test_positive: usize,
+}
+
+fn join_records<'a>(records: &'a [ScoredRecord], labels: &'a [Label]) -> Joined<'a> {
     let mut label_counts = BTreeMap::<&str, usize>::new();
     for label in labels {
         *label_counts.entry(label.alert_id.as_str()).or_default() += 1;
@@ -1449,6 +1506,28 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             }
         }
     }
+    Joined {
+        labels,
+        unique,
+        units,
+        stats: JoinStats {
+            duplicate_label_ids,
+            duplicate_lines,
+            unlabelled,
+            skipped,
+            labels_without_records,
+            skipped_only_alerts,
+        },
+    }
+}
+
+fn assign_split<'a>(joined: Joined<'a>, config: &AnalysisConfig) -> SplitStage<'a> {
+    let Joined {
+        labels,
+        unique,
+        mut units,
+        stats,
+    } = joined;
     let split_units: Vec<SplitUnit> = units
         .iter()
         .map(|unit| SplitUnit {
@@ -1507,8 +1586,21 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     if predefined {
         units.retain(|unit| assignments.contains_key(&unit.label.alert_id));
     }
+    SplitStage {
+        unique,
+        units,
+        split_units,
+        join: stats,
+        excluded_predefined,
+        invalid_predefined_labels,
+        invalid_split,
+        predefined_conflicts,
+    }
+}
+
+fn split_diagnostics(units: &[Unit<'_>]) -> SplitDiagnostics {
     let mut hashes: BTreeMap<&str, Vec<&Unit<'_>>> = BTreeMap::new();
-    for unit in &units {
+    for unit in units {
         hashes
             .entry(&unit.feature.content_hash)
             .or_default()
@@ -1519,7 +1611,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         .map(|group| group.len().saturating_sub(1))
         .sum();
     let mut clusters: BTreeMap<&str, Vec<&Unit<'_>>> = BTreeMap::new();
-    for unit in &units {
+    for unit in units {
         clusters.entry(&unit.cluster).or_default().push(unit);
     }
     let conflicting = clusters
@@ -1553,6 +1645,31 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         .iter()
         .filter(|u| !u.calibration && u.label.review_required)
         .count();
+    SplitDiagnostics {
+        content_duplicates,
+        conflicting_counterfactual,
+        conflicting_other,
+        dedupe_excluded_counterfactual,
+        cross_split,
+        calibration_count,
+        calibration_positive,
+        test_positive,
+    }
+}
+
+struct FitStage {
+    history: BTreeMap<String, f64>,
+    enriched_available: bool,
+    unenriched_available: bool,
+    coefficients: Option<Vec<f64>>,
+    bootstrap_groups: BootstrapGroups,
+    dedupe_cases_test: usize,
+    test_alerts: usize,
+}
+
+fn fit_and_bootstrap(stage: &SplitStage<'_>, config: &AnalysisConfig) -> FitStage {
+    let units = &stage.units;
+    let unique = &stage.unique;
     let history = rule_history(
         units
             .iter()
@@ -1565,16 +1682,16 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     let unenriched_available = unique.iter().any(|((_, arm), record)| {
         *arm == ScoringArm::Unenriched && record.status != ScoreStatus::Skipped
     });
-    let coefficients = fit_hybrid(&units, &history, enriched_available);
+    let coefficients = fit_hybrid(units, &history, enriched_available);
     let grouping_scores = predictions(
         "deterministic",
-        &units,
+        units,
         &history,
         config,
         enriched_available,
         coefficients.as_deref(),
     );
-    let grouping_items = observations(&units, &grouping_scores, false);
+    let grouping_items = observations(units, &grouping_scores, false);
     // All dedupe arms use the same alert-feature-derived case membership.
     let dedupe_cases = cases(
         &grouping_items,
@@ -1586,195 +1703,268 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         dedupe: bootstrap_groups(&grouping_items, &dedupe_cases),
         no_dedupe: bootstrap_groups(&grouping_items, &[]),
     };
-    let names = [
-        "escalate_all",
-        "siem_severity",
-        "deterministic",
-        "deterministic_enriched",
-        "model",
-        "model_enriched",
-        "pipeline",
-        "hybrid",
-        "pipeline_default_policy",
-    ];
+    FitStage {
+        history,
+        enriched_available,
+        unenriched_available,
+        coefficients,
+        bootstrap_groups,
+        dedupe_cases_test: dedupe_cases.len(),
+        test_alerts: grouping_items.len(),
+    }
+}
+
+struct ArmEvaluation<'a, 'b> {
+    name: &'a str,
+    variant: Option<&'a str>,
+    calibration: &'a [Observation<'b>],
+    test: &'a [Observation<'b>],
+    dedupe: bool,
+    config: &'a AnalysisConfig,
+    bootstrap_groups: &'a BootstrapGroups,
+}
+
+fn evaluate_target(arm: &ArmEvaluation<'_, '_>, target: f64) -> Value {
+    let ArmEvaluation {
+        name,
+        variant,
+        calibration,
+        test,
+        dedupe,
+        config,
+        bootstrap_groups,
+    } = arm;
+    let (threshold, margin_unattainable) = if *name == "pipeline_default_policy" {
+        (Some(0.5), false)
+    } else if *variant == Some("wilson_margin") {
+        choose_wilson_threshold(calibration, target, *dedupe, config.dedupe_window_secs)
+    } else {
+        (
+            choose_threshold(calibration, target, *dedupe, config.dedupe_window_secs),
+            false,
+        )
+    };
+    let calibration_point = point(calibration, threshold, *dedupe, config.dedupe_window_secs);
+    let mut test_point = point(test, threshold, *dedupe, config.dedupe_window_secs);
+    let (counts, decisions, investigations) =
+        evaluate(test, threshold, *dedupe, config.dedupe_window_secs);
+    let (wr_ci, recall_ci, precision_ci, _) = bootstrap(
+        BootstrapArm {
+            items: test,
+            decisions: &decisions,
+            investigations: &investigations,
+            dedupe: *dedupe,
+        },
+        None,
+        bootstrap_groups,
+        config.bootstrap_resamples,
+        config.seed,
+    );
+    test_point["target_recall"] = json!(target);
+    if *variant == Some("wilson_margin") {
+        test_point["margin_unattainable"] = json!(margin_unattainable);
+    }
+    test_point["calibration_recall"] = calibration_point["recall"].clone();
+    test_point["calibration_workload_reduction"] = calibration_point["workload_reduction"].clone();
+    test_point["workload_reduction_ci"] = json!(wr_ci);
+    test_point["recall_ci"] = json!(recall_ci);
+    test_point["precision_ci"] = json!(precision_ci);
+    test_point["recall_wilson_ci"] = json!(wilson_95(counts.covered, counts.positive));
+    test_point["forced_counts"] = json!(forced_counts(test));
+    test_point["categories"] = categories(test, &decisions);
+    test_point
+}
+
+fn oracle_curve(test: &[Observation<'_>], dedupe: bool, window: u64) -> Vec<Value> {
+    let mut scores: Vec<f64> = test.iter().filter_map(|o| o.prediction.score).collect();
+    scores.sort_by(|a, b| b.total_cmp(a));
+    scores.dedup_by(|a, b| *a == *b);
+    std::iter::once(None)
+        .chain(scores.into_iter().map(Some))
+        .map(|threshold| {
+            let (counts, _, _) = evaluate(test, threshold, dedupe, window);
+            json!({"threshold": threshold, "threshold_infinite": threshold.is_none(),
+                "recall": counts.recall(), "workload_reduction": counts.workload_reduction(),
+                "precision": counts.precision()})
+        })
+        .collect()
+}
+
+fn secondary_discrimination(name: &str, units: &[Unit<'_>], enriched: bool) -> Value {
+    let mut malicious = Vec::new();
+    let mut human = Vec::new();
+    let mut verdict = Vec::new();
+    for unit in units.iter().filter(|unit| !unit.calibration) {
+        let record = match name {
+            "model" => unit.unenriched,
+            "model_enriched" => unit.enriched,
+            _ => pipeline_record(unit, enriched),
+        };
+        if let Some(record) = record.filter(|record| record.status == ScoreStatus::Scored) {
+            let components = score_components(&record.raw_answers);
+            if let Some(score) = components.is_malicious {
+                malicious.push((score, unit.label.review_required));
+            }
+            if let Some(score) = components.needs_human {
+                human.push((score, unit.label.review_required));
+            }
+            if let Some(score) = components.verdict_attention {
+                verdict.push((score, unit.label.review_required));
+            }
+        }
+    }
+    json!({"is_malicious": discrimination(&malicious),
+        "needs_human": discrimination(&human), "verdict_attention": discrimination(&verdict)})
+}
+
+fn default_policy_actions(
+    units: &[Unit<'_>],
+    enriched: bool,
+) -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    let mut requested = BTreeMap::new();
+    let mut effective = BTreeMap::new();
+    for record in units
+        .iter()
+        .filter_map(|unit| pipeline_record(unit, enriched))
+    {
+        if let Some(policy) = &record.policy {
+            *requested
+                .entry(policy.requested_action.clone())
+                .or_insert(0usize) += 1;
+            *effective.entry(policy.action.clone()).or_insert(0usize) += 1;
+        }
+    }
+    (requested, effective)
+}
+
+fn evaluate_arms(
+    units: &[Unit<'_>],
+    fit: &FitStage,
+    config: &AnalysisConfig,
+    targets: &[f64],
+) -> (Predictions, ArmResults, Vec<&'static str>) {
     let mut prediction_map = BTreeMap::new();
     let mut arm_results = BTreeMap::new();
     let exploratory_names: Vec<&str> = EXPLORATORY_ARMS
         .into_iter()
         .filter(|name| config.dedupe || !name.ends_with("[no_dedupe]"))
         .collect();
-    for name in names.into_iter().chain(exploratory_names.iter().copied()) {
-        let (base, variant) = arm_variant(name);
-        let available = match base {
-            "model" => unenriched_available,
-            "model_enriched" => enriched_available,
-            "pipeline" | "hybrid" | "pipeline_default_policy" => {
-                unenriched_available || enriched_available
-            }
-            _ => true,
-        };
-        if !available {
+    for name in MAIN_ARMS
+        .into_iter()
+        .chain(exploratory_names.iter().copied())
+    {
+        if let Some((scores, result)) = evaluate_arm(name, units, fit, config, targets) {
+            prediction_map.insert(name.to_string(), scores);
+            arm_results.insert(name.to_string(), result);
+        } else {
             arm_results.insert(
                 name.to_string(),
                 json!({"available": false, "targets": [], "test_set_oracle_curve": []}),
             );
-            continue;
         }
-        let scores = predictions(
-            name,
-            &units,
-            &history,
-            config,
-            enriched_available,
-            coefficients.as_deref(),
-        );
-        let dedupe = arm_dedupes(name, config);
-        let calibration_items = observations(&units, &scores, true);
-        let test_items = observations(&units, &scores, false);
-        let mut metrics = Vec::new();
-        let target_slice: &[f64] = if name == "pipeline_default_policy" {
-            &targets[..1]
-        } else {
-            &targets
-        };
-        for &target in target_slice {
-            let (threshold, margin_unattainable) = if name == "pipeline_default_policy" {
-                (Some(0.5), false)
-            } else if variant == Some("wilson_margin") {
-                choose_wilson_threshold(
-                    &calibration_items,
-                    target,
-                    dedupe,
-                    config.dedupe_window_secs,
-                )
-            } else {
-                (
-                    choose_threshold(
-                        &calibration_items,
-                        target,
-                        dedupe,
-                        config.dedupe_window_secs,
-                    ),
-                    false,
-                )
-            };
-            let calibration_point = point(
-                &calibration_items,
-                threshold,
-                dedupe,
-                config.dedupe_window_secs,
-            );
-            let mut test_point = point(&test_items, threshold, dedupe, config.dedupe_window_secs);
-            let (counts, decisions, investigations) =
-                evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
-            let (wr_ci, recall_ci, precision_ci, _) = bootstrap(
-                BootstrapArm {
-                    items: &test_items,
-                    decisions: &decisions,
-                    investigations: &investigations,
-                    dedupe,
-                },
-                None,
-                &bootstrap_groups,
-                config.bootstrap_resamples,
-                config.seed,
-            );
-            test_point["target_recall"] = json!(target);
-            if variant == Some("wilson_margin") {
-                test_point["margin_unattainable"] = json!(margin_unattainable);
-            }
-            test_point["calibration_recall"] = calibration_point["recall"].clone();
-            test_point["calibration_workload_reduction"] =
-                calibration_point["workload_reduction"].clone();
-            test_point["workload_reduction_ci"] = json!(wr_ci);
-            test_point["recall_ci"] = json!(recall_ci);
-            test_point["precision_ci"] = json!(precision_ci);
-            test_point["recall_wilson_ci"] = json!(wilson_95(counts.covered, counts.positive));
-            test_point["forced_counts"] = json!(forced_counts(&test_items));
-            test_point["categories"] = categories(&test_items, &decisions);
-            metrics.push(test_point);
+    }
+    (prediction_map, arm_results, exploratory_names)
+}
+
+fn evaluate_arm(
+    name: &str,
+    units: &[Unit<'_>],
+    fit: &FitStage,
+    config: &AnalysisConfig,
+    targets: &[f64],
+) -> Option<(Vec<Prediction>, Value)> {
+    let FitStage {
+        history,
+        enriched_available,
+        unenriched_available,
+        coefficients,
+        bootstrap_groups,
+        ..
+    } = fit;
+    let enriched_available = *enriched_available;
+    let unenriched_available = *unenriched_available;
+    let (base, variant) = arm_variant(name);
+    let available = match base {
+        "model" => unenriched_available,
+        "model_enriched" => enriched_available,
+        "pipeline" | "hybrid" | "pipeline_default_policy" => {
+            unenriched_available || enriched_available
         }
-        let mut test_scores: Vec<f64> = test_items
-            .iter()
-            .filter_map(|o| o.prediction.score)
-            .collect();
-        test_scores.sort_by(|a, b| b.total_cmp(a));
-        test_scores.dedup_by(|a, b| *a == *b);
-        let curve: Vec<Value> = std::iter::once(None)
-            .chain(test_scores.into_iter().map(Some))
-            .map(|threshold| {
-                let (counts, _, _) =
-                    evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
-                json!({"threshold": threshold, "threshold_infinite": threshold.is_none(),
-                    "recall": counts.recall(), "workload_reduction": counts.workload_reduction(),
-                    "precision": counts.precision()})
-            })
-            .collect();
-        let rank_values: Vec<(f64, bool)> = test_items
-            .iter()
-            .filter_map(|o| {
-                o.prediction
-                    .score
-                    .map(|score| (score, o.unit.label.review_required))
-            })
-            .collect();
-        let ranks: BTreeSet<u8> = units
-            .iter()
-            .filter_map(|unit| unit.feature.severity_rank.filter(|&rank| rank <= 5))
-            .collect();
-        let mut result = json!({"available": true, "dedupe": dedupe,
+        _ => true,
+    };
+    if !available {
+        return None;
+    }
+    let scores = predictions(
+        name,
+        units,
+        history,
+        config,
+        enriched_available,
+        coefficients.as_deref(),
+    );
+    let dedupe = arm_dedupes(name, config);
+    let calibration_items = observations(units, &scores, true);
+    let test_items = observations(units, &scores, false);
+    let target_slice: &[f64] = if name == "pipeline_default_policy" {
+        &targets[..1]
+    } else {
+        targets
+    };
+    let arm = ArmEvaluation {
+        name,
+        variant,
+        calibration: &calibration_items,
+        test: &test_items,
+        dedupe,
+        config,
+        bootstrap_groups,
+    };
+    let metrics: Vec<Value> = target_slice
+        .iter()
+        .map(|&target| evaluate_target(&arm, target))
+        .collect();
+    let curve = oracle_curve(&test_items, dedupe, config.dedupe_window_secs);
+    let rank_values: Vec<(f64, bool)> = test_items
+        .iter()
+        .filter_map(|o| {
+            o.prediction
+                .score
+                .map(|score| (score, o.unit.label.review_required))
+        })
+        .collect();
+    let ranks: BTreeSet<u8> = units
+        .iter()
+        .filter_map(|unit| unit.feature.severity_rank.filter(|&rank| rank <= 5))
+        .collect();
+    let mut result = json!({"available": true, "dedupe": dedupe,
             "enrichment_available": enriched_available, "informative": name != "siem_severity" || ranks.len() >= 2,
             "coefficients": if base == "hybrid" { coefficients.clone() } else { None },
             "targets": metrics, "test_set_oracle_curve": curve, "discrimination": discrimination(&rank_values)});
-        if matches!(name, "model" | "model_enriched" | "pipeline" | "hybrid") {
-            let mut malicious = Vec::new();
-            let mut human = Vec::new();
-            let mut verdict = Vec::new();
-            for unit in units.iter().filter(|unit| !unit.calibration) {
-                let record = match name {
-                    "model" => unit.unenriched,
-                    "model_enriched" => unit.enriched,
-                    _ => pipeline_record(unit, enriched_available),
-                };
-                if let Some(record) = record.filter(|record| record.status == ScoreStatus::Scored) {
-                    let components = score_components(&record.raw_answers);
-                    if let Some(score) = components.is_malicious {
-                        malicious.push((score, unit.label.review_required));
-                    }
-                    if let Some(score) = components.needs_human {
-                        human.push((score, unit.label.review_required));
-                    }
-                    if let Some(score) = components.verdict_attention {
-                        verdict.push((score, unit.label.review_required));
-                    }
-                }
-            }
-            result["secondary_discrimination"] = json!({"is_malicious": discrimination(&malicious),
-                "needs_human": discrimination(&human), "verdict_attention": discrimination(&verdict)});
-        }
-        if name == "pipeline_default_policy" {
-            let mut requested = BTreeMap::new();
-            let mut effective = BTreeMap::new();
-            for record in units
-                .iter()
-                .filter_map(|unit| pipeline_record(unit, enriched_available))
-            {
-                if let Some(policy) = &record.policy {
-                    *requested
-                        .entry(policy.requested_action.clone())
-                        .or_insert(0usize) += 1;
-                    *effective.entry(policy.action.clone()).or_insert(0usize) += 1;
-                }
-            }
-            result["requested_actions"] = json!(requested);
-            result["effective_actions"] = json!(effective);
-            result["test_set_oracle_curve"] = json!([]);
-            result["discrimination"] = Value::Null;
-        }
-        prediction_map.insert(name.to_string(), scores);
-        arm_results.insert(name.to_string(), result);
+    if matches!(name, "model" | "model_enriched" | "pipeline" | "hybrid") {
+        result["secondary_discrimination"] =
+            secondary_discrimination(name, units, enriched_available);
     }
+    if name == "pipeline_default_policy" {
+        let (requested, effective) = default_policy_actions(units, enriched_available);
+        result["requested_actions"] = json!(requested);
+        result["effective_actions"] = json!(effective);
+        result["test_set_oracle_curve"] = json!([]);
+        result["discrimination"] = Value::Null;
+    }
+    Some((scores, result))
+}
 
+fn pair_comparators(
+    units: &[Unit<'_>],
+    fit: &FitStage,
+    config: &AnalysisConfig,
+    targets: &[f64],
+    prediction_map: &Predictions,
+    arm_results: &mut ArmResults,
+    exploratory_names: &[&str],
+) {
+    let bootstrap_groups = &fit.bootstrap_groups;
     for name in [
         "model",
         "model_enriched",
@@ -1789,7 +1979,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             continue;
         };
         let dedupe = arm_dedupes(name, config);
-        let test_items = observations(&units, scores, false);
+        let test_items = observations(units, scores, false);
         let target_count = if name == "pipeline_default_policy" {
             1
         } else {
@@ -1815,7 +2005,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             let baseline_threshold =
                 arm_results[baseline]["targets"][target_index]["threshold"].as_f64();
             let baseline_scores = &prediction_map[baseline];
-            let baseline_items = observations(&units, baseline_scores, false);
+            let baseline_items = observations(units, baseline_scores, false);
             let baseline_dedupe = arm_dedupes(baseline, config);
             let (counts, decisions, investigations) =
                 evaluate(&test_items, threshold, dedupe, config.dedupe_window_secs);
@@ -1838,7 +2028,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                     investigations: &base_investigations,
                     dedupe: baseline_dedupe,
                 }),
-                &bootstrap_groups,
+                bootstrap_groups,
                 config.bootstrap_resamples,
                 config.seed,
             );
@@ -1852,7 +2042,17 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             arm["targets"][target_index]["delta_bootstrap"] = json!(paired);
         }
     }
+}
 
+fn pair_no_dedupe(
+    units: &[Unit<'_>],
+    fit: &FitStage,
+    config: &AnalysisConfig,
+    targets: &[f64],
+    prediction_map: &Predictions,
+    arm_results: &mut ArmResults,
+) {
+    let bootstrap_groups = &fit.bootstrap_groups;
     for name in [
         "deterministic[no_dedupe]",
         "deterministic_enriched[no_dedupe]",
@@ -1864,8 +2064,8 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         };
         let comparator_name = "deterministic_enriched[no_dedupe]";
         let comparator_scores = &prediction_map[comparator_name];
-        let items = observations(&units, scores, false);
-        let baseline_items = observations(&units, comparator_scores, false);
+        let items = observations(units, scores, false);
+        let baseline_items = observations(units, comparator_scores, false);
         for index in 0..targets.len() {
             let threshold = arm_results[name]["targets"][index]["threshold"].as_f64();
             let baseline_threshold =
@@ -1891,7 +2091,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                     investigations: &base_investigations,
                     dedupe: false,
                 }),
-                &bootstrap_groups,
+                bootstrap_groups,
                 config.bootstrap_resamples,
                 config.seed,
             );
@@ -1903,7 +2103,20 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 json!({"comparator": comparator_name, "point": delta, "bootstrap": paired});
         }
     }
+}
 
+struct DiagnosticMetrics {
+    classifications: BTreeMap<String, Value>,
+    runtimes: BTreeMap<String, Value>,
+    calibrations: BTreeMap<String, Value>,
+    abstentions: BTreeMap<String, Value>,
+}
+
+fn diagnostic_metrics(
+    units: &[Unit<'_>],
+    unique: &UniqueRecords<'_>,
+    prediction_map: &Predictions,
+) -> DiagnosticMetrics {
     let mut classifications = BTreeMap::new();
     let mut runtimes = BTreeMap::new();
     let mut calibrations = BTreeMap::new();
@@ -1913,14 +2126,14 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             .iter()
             .filter_map(|((_, candidate), record)| (*candidate == arm).then_some(*record))
             .collect();
-        classifications.insert(name.to_string(), classification(&units, arm));
+        classifications.insert(name.to_string(), classification(units, arm));
         runtimes.insert(name.to_string(), runtime(&records));
-        let (cal, abstention) = model_calibration(&units, arm);
+        let (cal, abstention) = model_calibration(units, arm);
         calibrations.insert(name.to_string(), cal);
         abstentions.insert(name.to_string(), abstention);
     }
     if let Some(scores) = prediction_map.get("pipeline") {
-        let test = observations(&units, scores, false);
+        let test = observations(units, scores, false);
         let uncertain: Vec<&Observation<'_>> = test
             .iter()
             .filter(|o| o.prediction.reasons.contains(&"uncertainty"))
@@ -1931,6 +2144,15 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             .count();
         abstentions.insert("pipeline_uncertainty".into(), json!({"count": uncertain.len(), "review_required_fraction": ratio(positive, uncertain.len())}));
     }
+    DiagnosticMetrics {
+        classifications,
+        runtimes,
+        calibrations,
+        abstentions,
+    }
+}
+
+fn contrast_analysis(units: &[Unit<'_>], prediction_map: &Predictions) -> Value {
     let contrast_members: Vec<ContrastMember> = units
         .iter()
         .enumerate()
@@ -1960,7 +2182,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 })
         })
         .collect();
-    let contrast = if contrast_members.is_empty() {
+    if contrast_members.is_empty() {
         Value::Null
     } else {
         json!(contrast_pairs(
@@ -1973,34 +2195,114 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
                 "deterministic_enriched"
             ]
         ))
+    }
+}
+
+struct OutputStage<'a> {
+    targets: Vec<f64>,
+    stage: SplitStage<'a>,
+    diagnostics: SplitDiagnostics,
+    fit: FitStage,
+    metrics: DiagnosticMetrics,
+    prediction_map: Predictions,
+    arm_results: ArmResults,
+    exploratory_names: Vec<&'static str>,
+    contrast: Value,
+}
+
+/// Analyze scored records without provider calls or side effects.
+pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConfig) -> Analysis {
+    let targets: Vec<f64> = config
+        .target_recalls
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        .collect();
+    let targets = if targets.is_empty() {
+        vec![0.99]
+    } else {
+        targets
     };
+    let joined = join_records(records, labels);
+    let stage = assign_split(joined, config);
+    let diagnostics = split_diagnostics(&stage.units);
+    let fit = fit_and_bootstrap(&stage, config);
+    let (prediction_map, mut arm_results, exploratory_names) =
+        evaluate_arms(&stage.units, &fit, config, &targets);
+    pair_comparators(
+        &stage.units,
+        &fit,
+        config,
+        &targets,
+        &prediction_map,
+        &mut arm_results,
+        &exploratory_names,
+    );
+    pair_no_dedupe(
+        &stage.units,
+        &fit,
+        config,
+        &targets,
+        &prediction_map,
+        &mut arm_results,
+    );
+    let metrics = diagnostic_metrics(&stage.units, &stage.unique, &prediction_map);
+    let contrast = contrast_analysis(&stage.units, &prediction_map);
+    assemble_analysis(
+        records.len(),
+        config,
+        OutputStage {
+            targets,
+            stage,
+            diagnostics,
+            fit,
+            metrics,
+            prediction_map,
+            arm_results,
+            exploratory_names,
+            contrast,
+        },
+    )
+}
+
+fn assemble_analysis(
+    record_count: usize,
+    config: &AnalysisConfig,
+    output: OutputStage<'_>,
+) -> Analysis {
+    let OutputStage {
+        targets,
+        stage,
+        diagnostics,
+        fit,
+        metrics,
+        prediction_map,
+        mut arm_results,
+        exploratory_names,
+        contrast,
+    } = output;
+    let DiagnosticMetrics {
+        classifications,
+        runtimes,
+        calibrations,
+        abstentions,
+    } = metrics;
+    let (data_quality, split) = quality_and_split(record_count, &stage, &diagnostics, &fit);
     let robustness = robustness(
-        &units,
+        &stage.units,
         &prediction_map,
         &arm_results,
         config.dedupe,
         config.dedupe_window_secs,
     );
     let split_robustness = split_robustness(
-        &units,
-        &split_units,
+        &stage.units,
+        &stage.split_units,
         config,
         targets[0],
-        enriched_available,
-        unenriched_available,
+        fit.enriched_available,
+        fit.unenriched_available,
     );
-    let dedupe_cases_test = dedupe_cases.len();
-    let dedupe_merged_alerts_test = grouping_items.len().saturating_sub(dedupe_cases_test);
-    let bootstrap_clusters_test = bootstrap_groups
-        .dedupe
-        .values()
-        .collect::<BTreeSet<_>>()
-        .len();
-    let bootstrap_clusters_test_no_dedupe = bootstrap_groups
-        .no_dedupe
-        .values()
-        .collect::<BTreeSet<_>>()
-        .len();
     let exploratory = exploratory_names
         .into_iter()
         .filter_map(|name| arm_results.remove(name).map(|arm| (name.to_string(), arm)))
@@ -2009,36 +2311,11 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         schema: "1triage.analysis/v1".into(),
         primary_target: targets[0],
         target_recalls: targets,
-        config: json!({
-            "dedupe": config.dedupe, "dedupe_window_secs": config.dedupe_window_secs,
-            "split_repeats": config.split_repeats, "target_recalls": config.target_recalls,
-            "bootstrap_resamples": config.bootstrap_resamples, "bootstrap_seed": config.seed,
-            "uncertainty_confidence": config.uncertainty_confidence,
-            "split": match config.split {
-                Split::Predefined => json!({"type": "predefined"}),
-                Split::Temporal { calibration_fraction } => json!({"type": "temporal", "calibration_fraction": calibration_fraction}),
-                Split::GroupStratified { calibration_fraction, seed } => json!({"type": "stratified", "calibration_fraction": calibration_fraction, "seed": seed}),
-            }
-        }),
-        data_quality: json!({
-            "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
-            "duplicate_label_ids": duplicate_label_ids,
-            "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
-            "duplicate_arm_lines": duplicate_lines, "content_hash_duplicates": content_duplicates,
-            "conflicting_label_groups_counterfactual": conflicting_counterfactual,
-            "conflicting_label_groups_other": conflicting_other,
-            "dedupe_excluded_counterfactual": dedupe_excluded_counterfactual, "cross_split_duplicates": cross_split,
-            "predefined_split_excluded": excluded_predefined, "predefined_invalid_labels": invalid_predefined_labels,
-            "predefined_split_conflicts": predefined_conflicts,
-            "dedupe_cases_test": dedupe_cases_test, "dedupe_merged_alerts_test": dedupe_merged_alerts_test
-        }),
-        split: json!({"calibration_alerts": calibration_count, "calibration_positive": calibration_positive,
-            "test_alerts": units.len() - calibration_count, "test_positive": test_positive,
-            "cross_split_duplicates": cross_split, "invalid_split": invalid_split,
-            "predefined_split_conflicts": predefined_conflicts, "bootstrap_clusters_test": bootstrap_clusters_test,
-            "bootstrap_clusters_test_no_dedupe": bootstrap_clusters_test_no_dedupe}),
+        config: analysis_settings(config),
+        data_quality,
+        split,
         split_robustness,
-        rule_history: history,
+        rule_history: fit.history,
         arms: arm_results,
         exploratory,
         classification: classifications,
@@ -2050,17 +2327,75 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     }
 }
 
+fn analysis_settings(config: &AnalysisConfig) -> Value {
+    json!({
+        "dedupe": config.dedupe, "dedupe_window_secs": config.dedupe_window_secs,
+        "split_repeats": config.split_repeats, "target_recalls": config.target_recalls,
+        "bootstrap_resamples": config.bootstrap_resamples, "bootstrap_seed": config.seed,
+        "uncertainty_confidence": config.uncertainty_confidence,
+        "split": match config.split {
+            Split::Predefined => json!({"type": "predefined"}),
+            Split::Temporal { calibration_fraction } => json!({"type": "temporal", "calibration_fraction": calibration_fraction}),
+            Split::GroupStratified { calibration_fraction, seed } => json!({"type": "stratified", "calibration_fraction": calibration_fraction, "seed": seed}),
+        }
+    })
+}
+
+fn quality_and_split(
+    record_count: usize,
+    stage: &SplitStage<'_>,
+    diagnostics: &SplitDiagnostics,
+    fit: &FitStage,
+) -> (Value, Value) {
+    let join = &stage.join;
+    let bootstrap_clusters_test = fit
+        .bootstrap_groups
+        .dedupe
+        .values()
+        .collect::<BTreeSet<_>>()
+        .len();
+    let bootstrap_clusters_test_no_dedupe = fit
+        .bootstrap_groups
+        .no_dedupe
+        .values()
+        .collect::<BTreeSet<_>>()
+        .len();
+    let quality = json!({
+        "records": record_count, "labelled_alerts": stage.units.len(), "unlabelled_records": join.unlabelled,
+        "duplicate_label_ids": join.duplicate_label_ids,
+        "labels_without_records": join.labels_without_records, "skipped": join.skipped, "skipped_only_alerts": join.skipped_only_alerts,
+        "duplicate_arm_lines": join.duplicate_lines, "content_hash_duplicates": diagnostics.content_duplicates,
+        "conflicting_label_groups_counterfactual": diagnostics.conflicting_counterfactual,
+        "conflicting_label_groups_other": diagnostics.conflicting_other,
+        "dedupe_excluded_counterfactual": diagnostics.dedupe_excluded_counterfactual, "cross_split_duplicates": diagnostics.cross_split,
+        "predefined_split_excluded": stage.excluded_predefined, "predefined_invalid_labels": stage.invalid_predefined_labels,
+        "predefined_split_conflicts": stage.predefined_conflicts,
+        "dedupe_cases_test": fit.dedupe_cases_test,
+        "dedupe_merged_alerts_test": fit.test_alerts.saturating_sub(fit.dedupe_cases_test)
+    });
+    let split = json!({"calibration_alerts": diagnostics.calibration_count, "calibration_positive": diagnostics.calibration_positive,
+        "test_alerts": stage.units.len() - diagnostics.calibration_count, "test_positive": diagnostics.test_positive,
+        "cross_split_duplicates": diagnostics.cross_split, "invalid_split": stage.invalid_split,
+        "predefined_split_conflicts": stage.predefined_conflicts, "bootstrap_clusters_test": bootstrap_clusters_test,
+        "bootstrap_clusters_test_no_dedupe": bootstrap_clusters_test_no_dedupe});
+    (quality, split)
+}
+
 /// Evaluate quality gates conservatively: absent metrics do not pass a configured gate.
 pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
-    let point = &analysis
+    let pipeline = analysis
         .arms
         .get("pipeline")
-        .cloned()
-        .unwrap_or(Value::Null)["targets"][0];
+        .map(|value| ArmView::read(value).expect("invalid pipeline arm in analysis"));
+    let point = pipeline.as_ref().and_then(|arm| arm.targets.first());
     let classification_arm = if analysis
         .runtime
         .get("enriched")
-        .and_then(|v| v["count"].as_u64())
+        .map(|value| {
+            RuntimeView::read(value)
+                .expect("invalid enriched runtime in analysis")
+                .count
+        })
         .unwrap_or(0)
         > 0
     {
@@ -2071,35 +2406,35 @@ pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
     let classification = analysis
         .classification
         .get(classification_arm)
-        .cloned()
-        .unwrap_or(Value::Null);
+        .map(|value| ClassificationView::read(value).expect("invalid classification in analysis"));
     let mut total = 0u64;
     let mut errors = 0u64;
     for value in analysis.runtime.values() {
-        total += value["count"].as_u64().unwrap_or(0);
-        errors += value["errors_by_kind"]
-            .as_object()
-            .map(|o| o.values().filter_map(Value::as_u64).sum::<u64>())
-            .unwrap_or(0);
+        let runtime = RuntimeView::read(value).expect("invalid runtime in analysis");
+        total += runtime.count;
+        errors += runtime.errors_by_kind.values().sum::<u64>();
     }
     let mut failures = Vec::new();
     let checks = [
         (
             "min_recall",
             gates.min_recall,
-            point["recall"].as_f64(),
+            point.and_then(|point| point.recall),
             true,
         ),
         (
             "max_missed",
             gates.max_missed.map(|x| x as f64),
-            point["missed_count"].as_f64(),
+            point.map(|point| point.missed_count as f64),
             false,
         ),
         (
             "min_delta_lower",
             gates.min_delta_lower,
-            point["delta_bootstrap"]["ci"]["lower"].as_f64(),
+            point
+                .and_then(|point| point.delta_bootstrap.as_ref())
+                .and_then(|delta| delta.ci.as_ref())
+                .map(|ci| ci.lower),
             true,
         ),
         (
@@ -2111,13 +2446,17 @@ pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
         (
             "min_verdict_accuracy",
             gates.min_verdict_accuracy,
-            classification["verdict"]["accuracy"].as_f64(),
+            classification
+                .as_ref()
+                .and_then(|metrics| metrics.verdict.accuracy),
             true,
         ),
         (
             "min_injection_recall",
             gates.min_injection_recall,
-            classification["is_prompt_injection"]["recall"].as_f64(),
+            classification
+                .as_ref()
+                .and_then(|metrics| metrics.is_prompt_injection.recall),
             true,
         ),
     ];
@@ -2268,6 +2607,52 @@ mod tests {
         );
         let restored: Analysis = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(encoded, serde_json::to_vec(&restored).unwrap());
+    }
+
+    #[test]
+    fn synthetic_temporal_analysis_matches_pre_refactor_golden() {
+        let (records, labels, config) = corpus();
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(
+            result.split,
+            json!({
+                "bootstrap_clusters_test": 4, "bootstrap_clusters_test_no_dedupe": 4,
+                "calibration_alerts": 4, "calibration_positive": 2, "cross_split_duplicates": 0,
+                "invalid_split": false, "predefined_split_conflicts": 0,
+                "test_alerts": 4, "test_positive": 2
+            })
+        );
+        let point = &result.arms["pipeline"]["targets"][0];
+        assert_eq!(point["threshold"], 0.9);
+        assert_eq!(point["recall"], 1.0);
+        assert_eq!(point["workload_reduction"], 0.5);
+        assert_eq!(
+            point["workload_reduction_ci"],
+            json!({"lower":0.0,"upper":1.0})
+        );
+        assert_eq!(point["recall_ci"], json!({"lower":1.0,"upper":1.0}));
+        assert_eq!(point["comparator"], "deterministic_enriched");
+        assert_eq!(point["delta_workload_reduction"], 0.5);
+        assert_eq!(
+            point["delta_bootstrap"],
+            json!({
+                "ci":{"lower":0.0,"upper":1.0}, "probability_nonpositive":0.075
+            })
+        );
+        assert_eq!(point["missed_count"], 0);
+        assert_eq!(point["investigations"], 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid pipeline arm in analysis")]
+    fn gate_rejects_a_missing_required_target_field() {
+        let (records, labels, config) = corpus();
+        let mut analysis = analyze(&records, &labels, &config);
+        analysis.arms.get_mut("pipeline").unwrap()["targets"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("recall");
+        evaluate_gates(&analysis, &Gates::default());
     }
 
     #[test]
