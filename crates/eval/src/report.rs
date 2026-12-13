@@ -945,7 +945,11 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     let _ = write!(
         output,
         "</h1><span class=\"badge\">{}</span><p>{}</p>",
-        escape(&ctx.evidence_class),
+        escape(if ctx.evidence_class == "integration" {
+            "integration test: real SIEM components, scripted events"
+        } else {
+            &ctx.evidence_class
+        }),
         escape(describe_evidence(&ctx.evidence_class))
     );
     let _ = write!(
@@ -1034,6 +1038,8 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
         ("Skipped record lines", "skipped"),
         ("Skipped-only alerts", "skipped_only_alerts"),
         ("Duplicate alert/arm lines", "duplicate_arm_lines"),
+        ("Duplicate label IDs", "duplicate_label_ids"),
+        ("Contradictory label rows", "contradictory_labels"),
         ("Content-hash duplicates", "content_hash_duplicates"),
         (
             "Other conflicting-label groups",
@@ -1059,13 +1065,16 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     ] {
         quality_rows.push(vec![label.into(), text(&quality[key])]);
     }
-    let rejected = if !quality["rejected_labels"].is_null() {
+    let rejected = if !quality["labels_rejected"].is_null() {
+        &quality["labels_rejected"]
+    } else if !quality["rejected_labels"].is_null() {
         &quality["rejected_labels"]
     } else {
         ctx.manifest
             .as_ref()
             .and_then(|m| {
-                m.get("rejected_labels")
+                m.pointer("/input/labels_rejected")
+                    .or_else(|| m.get("rejected_labels"))
                     .or_else(|| m.pointer("/counts/rejected_labels"))
             })
             .unwrap_or(&Value::Null)

@@ -3,7 +3,7 @@
 
 use crate::args::{self, AnalysisArgs, EvidenceClass, GateArgs, ScoringArgs, SplitArg};
 use crate::eval_cmd::run_summary;
-use crate::outputs::{emit, finish, Finish};
+use crate::outputs::{coverage_failures, emit, finish, Finish};
 use crate::scoring::{self, arm_name, ScoringUnit, UnitError};
 use crate::{manifest, session};
 use anyhow::{bail, Context, Result};
@@ -139,6 +139,10 @@ fn action_distribution(records: &[ScoredRecord]) -> Value {
 /// Execute `replay`.
 pub async fn run(args: ReplayArgs) -> Result<i32> {
     args.scoring.validate()?;
+    if args.labels.is_none() && args.gates.enabled() {
+        eprintln!("gate unmeasurable: no labels");
+        return Ok(2);
+    }
     let Some(input_path) = args.input.clone().or(args.input_positional.clone()) else {
         bail!("replay requires --input FILE");
     };
@@ -169,6 +173,14 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
         .as_deref()
         .map(args::load_labels_file)
         .transpose()?;
+    if labels
+        .as_ref()
+        .is_some_and(|labels| labels.labels.is_empty())
+        && args.gates.enabled()
+    {
+        eprintln!("gate unmeasurable: no labels");
+        return Ok(2);
+    }
     let (fact_rules_path, rules) = args::resolve_fact_rules(args.analysis.fact_rules.as_deref())?;
     let config = args::analysis_config(&args.analysis, args.split, rules)?;
     let input = json!({
@@ -184,6 +196,8 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
         "duplicate_alert_ids": prepared.duplicate_alert_ids,
         "labels": labels.as_ref().map(|l| l.labels.len()),
         "labels_rejected": labels.as_ref().map(|l| l.rejected),
+        "duplicate_label_ids": labels.as_ref().map(|l| l.duplicate_label_ids),
+        "contradictory_labels": labels.as_ref().map(|l| l.contradictory_labels),
     });
     let root = input_path
         .parent()
@@ -204,21 +218,34 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
         source: args.source.clone(),
         units: selected,
         corpus,
-        fact_rules: fact_rules_path,
+        fact_rules: fact_rules_path.clone(),
         evidence_class: evidence_class.clone(),
         input: input.clone(),
     })
     .await?;
 
     let Some(labels) = labels else {
-        let value = json!({
+        let failures = coverage_failures(
+            &session.records,
+            None,
+            session.manifest.budget_exhausted
+                || session
+                    .records
+                    .iter()
+                    .any(|r| r.status == triage_eval::record::ScoreStatus::Skipped),
+        );
+        let passed = failures.is_empty();
+        let mut value = json!({
             "schema": REPLAY_SCHEMA,
             "input": input,
             "run": run_summary(&session.manifest),
             "arms": action_distribution(&session.records),
             "out": args.scoring.out.as_ref().map(|p| p.display().to_string()),
         });
-        return emit(&value, true);
+        if !passed {
+            value["quality_gates"] = json!({"passed": false, "failures": failures});
+        }
+        return emit(&value, passed);
     };
 
     let mut extra = Map::new();
@@ -230,6 +257,9 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
         labels: &labels.labels,
         config,
         gates: args.gates.gates(),
+        min_coverage: args.gates.min_coverage,
+        analysis_overrides: Vec::new(),
+        fact_rules_path,
         out: args.scoring.out.as_deref(),
         report: args.analysis.report.as_deref(),
         ctx: ReportContext {

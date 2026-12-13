@@ -2,7 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, ValueEnum};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use triage_eval::fact_rules::{load_fact_rules, FactRule};
 use triage_eval::partition::Split;
@@ -18,7 +18,7 @@ pub const MOCK_BANNER: &str =
     "[1triage] mock provider: pipeline regression evidence only, not model quality";
 
 /// Calibration/test split strategy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitArg {
     /// Use calibration/test assignments from label rows.
@@ -30,7 +30,7 @@ pub enum SplitArg {
 }
 
 /// Whether to merge correlated alerts into cases.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DedupeArg {
     On,
@@ -47,6 +47,8 @@ pub enum EvidenceClass {
     Benchmark,
     /// Historical replay.
     Replay,
+    /// Real integration components driven by scripted events.
+    Integration,
     /// Operational data.
     Operational,
 }
@@ -58,13 +60,14 @@ impl EvidenceClass {
             Self::Synthetic => "synthetic",
             Self::Benchmark => "benchmark",
             Self::Replay => "replay",
+            Self::Integration => "integration",
             Self::Operational => "operational",
         }
     }
 }
 
 /// Analysis and report flags.
-#[derive(Debug, Clone, Args, Serialize)]
+#[derive(Debug, Clone, Args, Serialize, Deserialize)]
 pub struct AnalysisArgs {
     /// Fraction of data used for threshold calibration.
     #[arg(long, default_value_t = 0.5)]
@@ -125,6 +128,9 @@ pub struct GateArgs {
     /// Minimum prompt-injection recall.
     #[arg(long)]
     pub min_injection_recall: Option<f64>,
+    /// Minimum fraction of alerts scored in every requested arm.
+    #[arg(long, value_parser = parse_coverage)]
+    pub min_coverage: Option<f64>,
 }
 
 impl GateArgs {
@@ -138,6 +144,28 @@ impl GateArgs {
             min_verdict_accuracy: self.min_verdict_accuracy,
             min_injection_recall: self.min_injection_recall,
         }
+    }
+
+    /// Whether any quality gate was explicitly requested.
+    pub fn enabled(&self) -> bool {
+        self.min_recall.is_some()
+            || self.max_missed.is_some()
+            || self.min_delta_lower.is_some()
+            || self.max_error_rate.is_some()
+            || self.min_verdict_accuracy.is_some()
+            || self.min_injection_recall.is_some()
+            || self.min_coverage.is_some()
+    }
+}
+
+fn parse_coverage(text: &str) -> std::result::Result<f64, String> {
+    let value: f64 = text
+        .parse()
+        .map_err(|_| "coverage must be between 0 and 1")?;
+    if (0.0..=1.0).contains(&value) {
+        Ok(value)
+    } else {
+        Err("coverage must be between 0 and 1".into())
     }
 }
 
@@ -239,6 +267,8 @@ pub fn resolve_fact_rules(explicit: Option<&Path>) -> Result<(Option<PathBuf>, V
     let Some(path) = path else {
         return Ok((None, Vec::new()));
     };
+    let path =
+        std::fs::canonicalize(&path).with_context(|| format!("resolve {}", path.display()))?;
     let text =
         std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let rules = load_fact_rules(&text)
@@ -299,7 +329,7 @@ pub fn load_labels_file(path: &Path) -> Result<LabelLoad> {
         .with_context(|| format!("read {}", path.display()))?;
     if loaded.rejected > 0 {
         eprintln!(
-            "[1triage] warning: rejected {} malformed or unmappable label rows in {}",
+            "[1triage] warning: rejected {} invalid, duplicate, or contradictory label rows in {}",
             loaded.rejected,
             path.display()
         );

@@ -69,6 +69,83 @@ fn replay_without_labels_reports_action_distribution() {
 }
 
 #[test]
+fn replay_gate_without_labels_exits_unmeasurable() {
+    let root = temp_dir("replay-unmeasurable");
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wazuh-replay.jsonl");
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            input.to_str().unwrap(),
+            "--min-recall",
+            "0.9",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("gate unmeasurable: no labels"));
+}
+
+#[test]
+fn integration_evidence_is_recorded_and_labeled_in_report() {
+    let root = temp_dir("integration-evidence");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let input = fixtures.join("wazuh-replay.jsonl");
+    let labels = fixtures.join("wazuh-dispositions.jsonl");
+    let out = root.join("out");
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            input.to_str().unwrap(),
+            "--labels",
+            labels.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--evidence-class",
+            "integration",
+        ],
+    );
+    assert_success(&output);
+    assert_eq!(
+        read_json(&out.join("manifest.json"))["evidence_class"],
+        "integration"
+    );
+    assert!(std::fs::read_to_string(out.join("report.html"))
+        .unwrap()
+        .contains("integration test: real SIEM components, scripted events"));
+}
+
+#[test]
+fn replay_without_labels_fails_automatic_coverage_when_budget_skips() {
+    let root = temp_dir("replay-coverage");
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wazuh-replay.jsonl");
+    let output = run(
+        &root,
+        &[
+            "replay",
+            "--source",
+            "wazuh",
+            "--input",
+            input.to_str().unwrap(),
+            "--max-cost-usd",
+            "0",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let result = stdout_json(&output);
+    assert_eq!(result["quality_gates"]["passed"], false);
+    assert!(result["quality_gates"]["failures"]
+        .to_string()
+        .contains("coverage: 5 alerts unscored"));
+}
+
+#[test]
 fn replay_with_only_malformed_input_fails() {
     let root = temp_dir("replay-bad");
     let input = root.join("bad.jsonl");

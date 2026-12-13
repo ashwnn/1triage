@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ pub const PACK_YAML: &str = include_str!("../../../packs/soc-triage/v1/pack.yaml
 pub const POLICY_YAML: &str = include_str!("../../../packs/soc-triage/v1/policy.yaml");
 
 /// Git provenance of the working directory.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitInfo {
     /// `git rev-parse HEAD`, if available.
     pub commit: Option<String>,
@@ -29,7 +29,7 @@ pub struct GitInfo {
 }
 
 /// Input corpus digest.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CorpusInfo {
     /// SHA-256 over sorted `(relative path, file sha256)` pairs plus labels.
     pub sha256: String,
@@ -40,7 +40,7 @@ pub struct CorpusInfo {
 }
 
 /// Status counts.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RecordCounts {
     /// Number of records.
     pub total: usize,
@@ -61,10 +61,34 @@ impl RecordCounts {
 /// Budget configuration and outcome.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct BudgetInfo {
-    /// Hard cap for this run.
+    /// Estimated spend limit for this run.
     pub max_cost_usd: Option<f64>,
     /// Price assumption for unreported cost.
     pub assumed_usd_per_mtok: f64,
+}
+
+/// One invocation contributing records to this manifest.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Invocation {
+    /// Invocation identifier.
+    pub run_id: String,
+    /// Arguments of this invocation.
+    pub arguments: Value,
+    /// Invocation start.
+    pub started_at: DateTime<Utc>,
+    /// Invocation completion, if finished.
+    pub finished_at: Option<DateTime<Utc>>,
+    /// Records written by this invocation.
+    pub records: RecordCounts,
+    /// Amount charged during this invocation.
+    pub run_cost_usd: f64,
+    /// Whether scheduling encountered the spend limit.
+    pub budget_exhausted: bool,
+    /// Effective provenance for this invocation.
+    pub provenance: Value,
+    /// Alert IDs selected for this invocation, absent in older manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_alert_ids: Option<Vec<String>>,
 }
 
 /// `1triage.run-manifest/v1`.
@@ -86,7 +110,7 @@ pub struct RunManifest {
     pub source: String,
     /// Flag values (paths only; never file contents).
     pub arguments: Value,
-    /// `mock` or `configured`.
+    /// First invocation's provider classification, `mock` or `configured`.
     pub provider: String,
     /// SHA-256 of the runtime config file, if any.
     pub config_sha256: Option<String>,
@@ -100,6 +124,8 @@ pub struct RunManifest {
     pub policy_source: String,
     /// SHA-256 of the fact-rules file, if any.
     pub fact_rules_sha256: Option<String>,
+    /// Absolute path of the fact-rules file, if used.
+    pub fact_rules_path: Option<PathBuf>,
     /// Distinct provider model identities observed in records.
     pub models_observed: Vec<String>,
     /// Arms scored.
@@ -132,6 +158,8 @@ pub struct RunManifest {
     pub resume_forced: bool,
     /// Old and new provenance when an override was used.
     pub resume_provenance: Value,
+    /// Chronological invocation history.
+    pub invocations: Vec<Invocation>,
 }
 
 impl RunManifest {
@@ -262,6 +290,7 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         policy_sha256,
         policy_source: policy_source.into(),
         fact_rules_sha256: init.fact_rules.as_deref().map(file_sha256).transpose()?,
+        fact_rules_path: init.fact_rules,
         models_observed: Vec::new(),
         arms: init.arms,
         started_at: Utc::now(),
@@ -278,5 +307,6 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         input: Value::Null,
         resume_forced: false,
         resume_provenance: Value::Null,
+        invocations: Vec::new(),
     })
 }

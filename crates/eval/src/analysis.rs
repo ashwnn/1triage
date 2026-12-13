@@ -1381,8 +1381,14 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
     } else {
         targets
     };
+    let mut label_counts = BTreeMap::<&str, usize>::new();
+    for label in labels {
+        *label_counts.entry(label.alert_id.as_str()).or_default() += 1;
+    }
+    let duplicate_label_ids = label_counts.values().filter(|count| **count > 1).count();
     let labels: BTreeMap<&str, &Label> = labels
         .iter()
+        .filter(|label| label_counts[label.alert_id.as_str()] == 1)
         .map(|label| (label.alert_id.as_str(), label))
         .collect();
     let injection_targets: BTreeSet<&str> = labels
@@ -1448,7 +1454,7 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
             group: unit.label.group.clone(),
             content_hash: unit.feature.content_hash.clone(),
             positive: unit.label.review_required,
-            time: unit.label.time.or(unit.feature.time),
+            time: unit.feature.time,
             split: unit.label.split.clone(),
         })
         .collect();
@@ -2001,9 +2007,20 @@ pub fn analyze(records: &[ScoredRecord], labels: &[Label], config: &AnalysisConf
         schema: "1triage.analysis/v1".into(),
         primary_target: targets[0],
         target_recalls: targets,
-        config: json!({"dedupe": config.dedupe, "dedupe_window_secs": config.dedupe_window_secs, "split_repeats": config.split_repeats}),
+        config: json!({
+            "dedupe": config.dedupe, "dedupe_window_secs": config.dedupe_window_secs,
+            "split_repeats": config.split_repeats, "target_recalls": config.target_recalls,
+            "bootstrap_resamples": config.bootstrap_resamples, "bootstrap_seed": config.seed,
+            "uncertainty_confidence": config.uncertainty_confidence,
+            "split": match config.split {
+                Split::Predefined => json!({"type": "predefined"}),
+                Split::Temporal { calibration_fraction } => json!({"type": "temporal", "calibration_fraction": calibration_fraction}),
+                Split::GroupStratified { calibration_fraction, seed } => json!({"type": "stratified", "calibration_fraction": calibration_fraction, "seed": seed}),
+            }
+        }),
         data_quality: json!({
             "records": records.len(), "labelled_alerts": units.len(), "unlabelled_records": unlabelled,
+            "duplicate_label_ids": duplicate_label_ids,
             "labels_without_records": labels_without_records, "skipped": skipped, "skipped_only_alerts": skipped_only_alerts,
             "duplicate_arm_lines": duplicate_lines, "content_hash_duplicates": content_duplicates,
             "conflicting_label_groups_counterfactual": conflicting_counterfactual,
@@ -2202,6 +2219,7 @@ mod tests {
             contrast_group: None,
             split: None,
             time: Some(time),
+            closed_at: None,
             injection_of: None,
             severity: None,
             attack_tactic: None,
@@ -2477,6 +2495,37 @@ mod tests {
         labels[5].time = Some(Utc.timestamp_opt(1_700_100_000, 0).unwrap());
         let result = analyze(&records, &labels, &config);
         assert_eq!(result.arms["pipeline"]["targets"][0]["escalated_alerts"], 3);
+    }
+
+    #[test]
+    fn duplicate_label_ids_are_excluded_even_for_direct_callers() {
+        let (records, mut labels, config) = corpus();
+        labels.push(labels[0].clone());
+        let result = analyze(&records, &labels, &config);
+        assert_eq!(result.data_quality["duplicate_label_ids"], 1);
+        assert_eq!(result.data_quality["labelled_alerts"], 7);
+    }
+
+    #[test]
+    fn temporal_split_uses_alert_time_not_disposition_time() {
+        let (mut first, mut first_label) = item(0, true);
+        let (mut second, mut second_label) = item(1, false);
+        first.features.rule_id = Some("earlier".into());
+        second.features.rule_id = Some("later".into());
+        first_label.time = Some(Utc.timestamp_opt(1_800_000_000, 0).unwrap());
+        second_label.time = Some(Utc.timestamp_opt(1_600_000_000, 0).unwrap());
+        first_label.closed_at = first_label.time;
+        second_label.closed_at = second_label.time;
+        let config = AnalysisConfig {
+            split: Split::Temporal {
+                calibration_fraction: 0.5,
+            },
+            bootstrap_resamples: 10,
+            ..AnalysisConfig::default()
+        };
+        let result = analyze(&[first, second], &[first_label, second_label], &config);
+        assert!(result.rule_history.contains_key("earlier"));
+        assert!(!result.rule_history.contains_key("later"));
     }
 
     #[test]

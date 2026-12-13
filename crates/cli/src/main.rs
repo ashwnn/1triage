@@ -11,7 +11,7 @@ mod scoring;
 mod session;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -79,7 +79,21 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let explicit_analyze = matches
+        .subcommand_matches("analyze")
+        .map(|matches| {
+            matches
+                .ids()
+                .filter(|id| {
+                    matches.value_source(id.as_str())
+                        == Some(clap::parser::ValueSource::CommandLine)
+                })
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let cli = Cli::from_arg_matches(&matches)?;
     let code = match cli.command {
         Command::Serve {
             listen,
@@ -96,7 +110,7 @@ async fn main() -> Result<()> {
             0
         }
         Command::Eval(args) => eval_cmd::run(*args).await?,
-        Command::Analyze(args) => analyze_cmd::run(*args)?,
+        Command::Analyze(args) => analyze_cmd::run(*args, &explicit_analyze)?,
         Command::Replay(args) => replay_cmd::run(*args).await?,
         Command::Canary { server, api_key } => {
             canary(server, api_key).await?;

@@ -3,11 +3,12 @@
 
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
-use std::path::Path;
-use triage_eval::record::{Label, ScoredRecord};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use triage_eval::record::{Label, ScoreStatus, ScoredRecord, ScoringArm};
 use triage_eval::{
-    analyze, evaluate_gates, render_html, summary, write_charts, AnalysisConfig, Gates,
-    ReportContext,
+    analyze, evaluate_gates, render_html, summary, write_charts, AnalysisConfig, GateFailure,
+    Gates, ReportContext,
 };
 
 /// Stdout schema for eval/analyze/replay-with-labels results.
@@ -23,6 +24,12 @@ pub struct Finish<'a> {
     pub config: AnalysisConfig,
     /// Gates.
     pub gates: Gates,
+    /// Minimum scoring coverage.
+    pub min_coverage: Option<f64>,
+    /// Explicit offline analysis overrides.
+    pub analysis_overrides: Vec<String>,
+    /// Resolved fact-rules path, if used.
+    pub fact_rules_path: Option<PathBuf>,
     /// Output directory, if any.
     pub out: Option<&'a Path>,
     /// Explicit report path, if any.
@@ -33,10 +40,90 @@ pub struct Finish<'a> {
     pub extra: Map<String, Value>,
 }
 
+/// Enforce scoring coverage over every arm present in the input records.
+pub fn coverage_failures(
+    records: &[ScoredRecord],
+    threshold: Option<f64>,
+    automatic: bool,
+) -> Vec<GateFailure> {
+    let threshold = if automatic { Some(1.0) } else { threshold };
+    let Some(threshold) = threshold else {
+        return Vec::new();
+    };
+    let mut arms = BTreeSet::new();
+    let mut alerts: BTreeMap<&str, BTreeSet<ScoringArm>> = BTreeMap::new();
+    for record in records {
+        arms.insert(record.arm);
+        let scored = alerts.entry(record.features.alert_id.as_str()).or_default();
+        if record.status == ScoreStatus::Scored {
+            scored.insert(record.arm);
+        }
+    }
+    let unscored = alerts
+        .values()
+        .filter(|scored| !arms.is_subset(scored))
+        .count();
+    let actual =
+        (!alerts.is_empty()).then(|| (alerts.len() - unscored) as f64 / alerts.len() as f64);
+    if actual.is_none_or(|value| value < threshold) {
+        vec![GateFailure {
+            metric: format!("coverage: {unscored} alerts unscored"),
+            threshold,
+            actual,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Run analysis, write outputs, and return `(stdout JSON, gates passed)`.
 pub fn finish(input: Finish<'_>) -> Result<(Value, bool)> {
-    let analysis = analyze(input.records, input.labels, &input.config);
-    let failures = evaluate_gates(&analysis, &input.gates);
+    let mut analysis = analyze(input.records, input.labels, &input.config);
+    analysis.config["evidence_class"] = json!(input.ctx.evidence_class);
+    if let Some(input_counts) = input.extra.get("input") {
+        for key in ["labels_rejected", "contradictory_labels"] {
+            if let Some(count) = input_counts.get(key).and_then(Value::as_u64) {
+                analysis.data_quality[key] = json!(count);
+            }
+        }
+        if let Some(count) = input_counts
+            .get("duplicate_label_ids")
+            .and_then(Value::as_u64)
+        {
+            analysis.data_quality["duplicate_label_ids"] = json!(
+                analysis.data_quality["duplicate_label_ids"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    + count
+            );
+        }
+    }
+    analysis.config["fact_rules_path"] = json!(input.fact_rules_path);
+    analysis.config["fact_rules_sha256"] = json!(input
+        .fact_rules_path
+        .as_deref()
+        .map(crate::manifest::file_sha256)
+        .transpose()?);
+    if !input.analysis_overrides.is_empty() {
+        analysis.config["overrides"] = json!(input.analysis_overrides);
+    }
+    let mut failures = evaluate_gates(&analysis, &input.gates);
+    let budget_exhausted = input
+        .ctx
+        .manifest
+        .as_ref()
+        .and_then(|m| m.get("budget_exhausted"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let skipped = input
+        .records
+        .iter()
+        .any(|r| r.status == ScoreStatus::Skipped);
+    failures.extend(coverage_failures(
+        input.records,
+        input.min_coverage,
+        budget_exhausted || skipped,
+    ));
     let report_path = input
         .report
         .map(Path::to_path_buf)

@@ -178,6 +178,9 @@ pub struct Label {
     pub split: Option<String>,
     /// Optional label time.
     pub time: Option<DateTime<Utc>>,
+    /// Time the disposition was closed, when supplied.
+    #[serde(default)]
+    pub closed_at: Option<DateTime<Utc>>,
     /// Identifier of the clean twin, if this is an injection variant.
     pub injection_of: Option<String>,
     /// Ground-truth severity.
@@ -197,19 +200,44 @@ pub struct LabelLoad {
     pub labels: Vec<Label>,
     /// Malformed or unmappable nonempty lines.
     pub rejected: usize,
+    /// Number of distinct alert IDs occurring more than once.
+    pub duplicate_label_ids: usize,
+    /// Number of rows whose explicit review flag contradicts the disposition.
+    pub contradictory_labels: usize,
 }
 
 /// Load label or `1triage.disposition/v1` JSONL, rejecting ambiguous rows.
 pub fn load_labels(reader: impl BufRead) -> io::Result<LabelLoad> {
     let mut result = LabelLoad::default();
+    let mut rows = Vec::new();
+    let mut ids = BTreeMap::<String, usize>::new();
     for line in reader.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        match parse_label(&line) {
-            Some(label) => result.labels.push(label),
-            None => result.rejected += 1,
+        let value = serde_json::from_str::<Value>(&line).ok();
+        let id = value
+            .as_ref()
+            .and_then(|value| value.get("alert_id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned);
+        if let Some(id) = &id {
+            *ids.entry(id.clone()).or_default() += 1;
+        }
+        rows.push((id, value));
+    }
+    result.duplicate_label_ids = ids.values().filter(|count| **count > 1).count();
+    for (id, value) in rows {
+        let parsed = value.ok_or(LabelError::Invalid).and_then(parse_label);
+        if matches!(parsed, Err(LabelError::Contradictory)) {
+            result.contradictory_labels += 1;
+        }
+        let duplicate = id.as_ref().is_some_and(|id| ids[id] > 1);
+        match (duplicate, parsed) {
+            (false, Ok(label)) => result.labels.push(label),
+            _ => result.rejected += 1,
         }
     }
     Ok(result)
@@ -277,35 +305,50 @@ pub fn load_scored(mut reader: impl BufRead) -> io::Result<ScoredLoad> {
     }
 }
 
-fn parse_label(line: &str) -> Option<Label> {
-    let mut value: Value = serde_json::from_str(line).ok()?;
-    let object = value.as_object_mut()?;
+#[derive(Debug)]
+enum LabelError {
+    Invalid,
+    Contradictory,
+}
+
+fn parse_label(mut value: Value) -> Result<Label, LabelError> {
+    let object = value.as_object_mut().ok_or(LabelError::Invalid)?;
     let disposition =
         object.get("schema").and_then(Value::as_str) == Some("1triage.disposition/v1");
-    let review = if let Some(review) = object.get("review_required") {
-        review.as_bool()?
-    } else if disposition {
-        match object.get("disposition")?.as_str()? {
+    let mapped = match object.get("disposition").and_then(Value::as_str) {
+        Some(
             "true_positive" | "malicious" | "suspicious" | "escalated" | "needs_review"
-            | "incident" => true,
+            | "incident",
+        ) => Some(true),
+        Some(
             "false_positive" | "benign" | "benign_positive" | "benign_authorized" | "duplicate"
-            | "closed_no_action" => false,
-            _ => return None,
+            | "closed_no_action",
+        ) => Some(false),
+        _ => None,
+    };
+    if disposition && mapped.is_none() {
+        return Err(LabelError::Invalid);
+    }
+    let review = if let Some(review) = object.get("review_required") {
+        let review = review.as_bool().ok_or(LabelError::Invalid)?;
+        if mapped.is_some_and(|mapped| mapped != review) {
+            return Err(LabelError::Contradictory);
         }
+        review
+    } else if disposition {
+        mapped.ok_or(LabelError::Invalid)?
     } else {
-        object.get("needs_human")?.as_bool()?
+        object
+            .get("needs_human")
+            .and_then(Value::as_bool)
+            .ok_or(LabelError::Invalid)?
     };
     object.insert("review_required".into(), Value::Bool(review));
-    if disposition && !object.contains_key("time") {
-        if let Some(closed_at) = object.get("closed_at").cloned() {
-            object.insert("time".into(), closed_at);
-        }
-    }
-    let label: Label = serde_json::from_value(value).ok()?;
+    let label: Label = serde_json::from_value(value).map_err(|_| LabelError::Invalid)?;
     if label.alert_id.trim().is_empty() {
-        return None;
+        return Err(LabelError::Invalid);
     }
-    Some(label)
+    Ok(label)
 }
 
 #[cfg(test)]
@@ -336,6 +379,25 @@ mod tests {
     }
 
     #[test]
+    fn rejects_all_duplicate_ids_and_contradictory_dispositions() {
+        let data = concat!(
+            "{\"alert_id\":\"a\",\"review_required\":true}\n",
+            "{\"alert_id\":\"a\",\"review_required\":false}\n",
+            "{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"b\",\"disposition\":\"incident\",\"review_required\":false}\n",
+            "{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"c\",\"disposition\":\"false_positive\",\"review_required\":false}\n",
+            "{\"alert_id\":\"d\",\"review_required\":\"invalid\"}\n",
+            "{\"alert_id\":\"d\",\"review_required\":true}\n",
+            "bad\n",
+        );
+        let loaded = load_labels(data.as_bytes()).unwrap();
+        assert_eq!(loaded.labels.len(), 1);
+        assert_eq!(loaded.labels[0].alert_id, "c");
+        assert_eq!(loaded.rejected, 6);
+        assert_eq!(loaded.duplicate_label_ids, 2);
+        assert_eq!(loaded.contradictory_labels, 1);
+    }
+
+    #[test]
     fn replay_disposition_accepts_schema_and_extra_fields() {
         let data = br#"{"schema":"1triage.disposition/v1","alert_id":"wazuh-1","disposition":"incident","category":"malware","closed_at":"2026-02-01T00:00:00Z","extra":"ignored"}"#;
         let result = load_labels(data.as_slice()).unwrap();
@@ -344,7 +406,8 @@ mod tests {
         assert!(result.labels[0].review_required);
         assert_eq!(result.labels[0].alert_id, "wazuh-1");
         assert_eq!(result.labels[0].category.as_deref(), Some("malware"));
-        assert!(result.labels[0].time.is_some());
+        assert!(result.labels[0].time.is_none());
+        assert!(result.labels[0].closed_at.is_some());
     }
 
     #[test]

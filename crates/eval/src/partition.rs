@@ -15,7 +15,7 @@ pub struct SplitUnit {
     pub content_hash: String,
     /// Review-required ground truth.
     pub positive: bool,
-    /// Label time or alert time, when known.
+    /// Alert occurrence time, when known.
     pub time: Option<DateTime<Utc>>,
     /// Label-provided `calibration` or `test` assignment.
     pub split: Option<String>,

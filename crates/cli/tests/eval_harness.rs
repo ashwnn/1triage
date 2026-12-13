@@ -72,6 +72,76 @@ fn remote_provider_requires_positive_assumed_price_for_limit() {
 }
 
 #[test]
+fn budget_exhaustion_enables_coverage_gate_automatically() {
+    let root = temp_dir("budget-coverage");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let output = eval(&root, &corpus, &out, &["--max-cost-usd", "0"]);
+    assert_eq!(output.status.code(), Some(2));
+    let result = stdout_json(&output);
+    assert_eq!(result["quality_gates"]["passed"], false);
+    assert!(result["quality_gates"]["failures"]
+        .to_string()
+        .contains("coverage: 4 alerts unscored"));
+}
+
+#[test]
+fn explicit_coverage_gate_fails_on_provider_errors() {
+    let root = temp_dir("error-coverage");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("local.yaml");
+    std::fs::write(&config, "providers:\n  adapters:\n    local:\n      type: local\n      endpoint: http://127.0.0.1:1/decide\n      model: local\n      timeout: 100ms\n").unwrap();
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "--limit",
+            "2",
+            "--min-coverage",
+            "1",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stdout_json(&output)["quality_gates"]["failures"]
+        .to_string()
+        .contains("coverage: 2 alerts unscored"));
+}
+
+#[test]
+fn rejected_label_counts_reach_analysis_and_report() {
+    let root = temp_dir("label-quality");
+    let corpus = corpus(&root);
+    let labels = corpus.join("labels.jsonl");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&labels)
+        .unwrap();
+    use std::io::Write;
+    writeln!(
+        file,
+        "{{\"alert_id\":\"eval-001\",\"review_required\":true}}"
+    )
+    .unwrap();
+    writeln!(file, "{{\"schema\":\"1triage.disposition/v1\",\"alert_id\":\"conflict\",\"disposition\":\"incident\",\"review_required\":false}}").unwrap();
+    writeln!(file, "not json").unwrap();
+    drop(file);
+    let out = root.join("out");
+    assert_success(&eval(&root, &corpus, &out, &[]));
+    let quality = &read_json(&out.join("analysis.json"))["data_quality"];
+    assert_eq!(quality["labels_rejected"], 4);
+    assert_eq!(quality["duplicate_label_ids"], 1);
+    assert_eq!(quality["contradictory_labels"], 1);
+    let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+    assert!(html.contains("Rejected label rows</td><td>4</td>"));
+    assert!(html.contains("Duplicate label IDs</td><td>1</td>"));
+    assert!(html.contains("Contradictory label rows</td><td>1</td>"));
+}
+
+#[test]
 fn configured_mock_is_reported_and_unknown_sections_warn() {
     let root = temp_dir("configured-mock");
     let corpus = corpus(&root);
@@ -201,6 +271,187 @@ fn resume_scores_nothing_new_when_complete() {
     assert_eq!(manifest["prior_records"], 8);
     assert_eq!(manifest["records"]["by_status"]["scored"], 8);
     assert_eq!(std::fs::read(out.join("scored.jsonl")).unwrap(), before);
+}
+
+#[test]
+fn resume_filters_selection_and_preserves_provenance_and_recorded_costs() {
+    let root = temp_dir("resume-selection");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    assert_success(&eval(&root, &corpus, &out, &[]));
+    let first = read_json(&out.join("manifest.json"));
+    let path = out.join("scored.jsonl");
+    let mut records = scored_lines(&path);
+    for record in &mut records {
+        record["charged_usd"] = serde_json::json!(0.125);
+    }
+    let data = records
+        .iter()
+        .map(|r| format!("{}\n", r))
+        .collect::<String>();
+    std::fs::write(&path, data).unwrap();
+    let resumed = eval(
+        &root,
+        &corpus,
+        &out,
+        &[
+            "--resume",
+            "--resume-force",
+            "--limit",
+            "2",
+            "--arms",
+            "enriched",
+            "--assumed-usd-per-mtok",
+            "999",
+        ],
+    );
+    assert_success(&resumed);
+    assert_eq!(
+        stdout_json(&resumed)["run"]["arms"],
+        serde_json::json!(["enriched"])
+    );
+    let manifest = read_json(&out.join("manifest.json"));
+    assert_eq!(manifest["records"]["total"], 2);
+    assert_eq!(manifest["prior_records"], 2);
+    assert_eq!(manifest["prior_cost_usd"], 1.0);
+    assert_eq!(manifest["arms"], first["arms"]);
+    assert_eq!(manifest["arguments"], first["arguments"]);
+    assert_eq!(manifest["git"], first["git"]);
+    assert_eq!(manifest["started_at"], first["started_at"]);
+    assert_eq!(manifest["invocations"].as_array().unwrap().len(), 2);
+    assert_eq!(manifest["invocations"][0]["run_id"], first["run_id"]);
+    assert_eq!(manifest["invocations"][1]["run_id"], manifest["run_id"]);
+    assert_eq!(manifest["invocations"][1]["arguments"]["arms"], "enriched");
+    assert_eq!(manifest["invocations"][1]["records"]["total"], 0);
+    assert!(manifest["invocations"][1]["finished_at"].is_string());
+    let analysis = read_json(&out.join("analysis.json"));
+    assert_eq!(analysis["data_quality"]["records"], 2);
+    let offline = root.join("offline");
+    let scored_path = out.join("scored.jsonl");
+    let labels_path = corpus.join("labels.jsonl");
+    let manifest_path = out.join("manifest.json");
+    let analyzed = run(
+        &root,
+        &[
+            "analyze",
+            "--scored",
+            scored_path.to_str().unwrap(),
+            "--labels",
+            labels_path.to_str().unwrap(),
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--out",
+            offline.to_str().unwrap(),
+        ],
+    );
+    assert_success(&analyzed);
+    assert_eq!(
+        std::fs::read(out.join("analysis.json")).unwrap(),
+        std::fs::read(offline.join("analysis.json")).unwrap()
+    );
+}
+
+#[test]
+fn resume_preserves_legacy_manifest_as_first_invocation() {
+    let root = temp_dir("resume-legacy-invocation");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    assert_success(&eval(&root, &corpus, &out, &["--limit", "2"]));
+    let path = out.join("manifest.json");
+    let mut old = read_json(&path);
+    let old_run_id = old["run_id"].clone();
+    old.as_object_mut().unwrap().remove("invocations");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_success(&eval(&root, &corpus, &out, &["--resume", "--limit", "2"]));
+    let manifest = read_json(&path);
+    assert_eq!(manifest["invocations"].as_array().unwrap().len(), 2);
+    assert_eq!(manifest["invocations"][0]["run_id"], old_run_id);
+    assert_eq!(manifest["invocations"][0]["records"]["total"], 4);
+}
+
+#[test]
+fn forced_resume_preserves_original_provider_provenance_but_reports_current_mock() {
+    let root = temp_dir("resume-provider-provenance");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    let config = root.join("local.yaml");
+    std::fs::write(&config, "providers:\n  adapters:\n    local:\n      type: local\n      endpoint: http://127.0.0.1:1/decide\n      model: local\n      timeout: 100ms\n").unwrap();
+    assert_success(&eval(
+        &root,
+        &corpus,
+        &out,
+        &["--config", config.to_str().unwrap(), "--limit", "1"],
+    ));
+    assert_eq!(
+        read_json(&out.join("manifest.json"))["provider"],
+        "configured"
+    );
+    let output = eval(
+        &root,
+        &corpus,
+        &out,
+        &["--resume", "--resume-force", "--limit", "1"],
+    );
+    assert_success(&output);
+    assert_eq!(stdout_json(&output)["run"]["provider"], "mock");
+    let manifest = read_json(&out.join("manifest.json"));
+    assert_eq!(manifest["provider"], "configured");
+    assert_eq!(manifest["invocations"][1]["provenance"]["provider"], "mock");
+    let scored = out.join("scored.jsonl");
+    let labels = corpus.join("labels.jsonl");
+    let path = out.join("manifest.json");
+    let offline = root.join("offline");
+    let analyzed = run(
+        &root,
+        &[
+            "analyze",
+            "--scored",
+            scored.to_str().unwrap(),
+            "--labels",
+            labels.to_str().unwrap(),
+            "--manifest",
+            path.to_str().unwrap(),
+            "--out",
+            offline.to_str().unwrap(),
+        ],
+    );
+    assert_success(&analyzed);
+    assert!(std::fs::read_to_string(offline.join("report.html"))
+        .unwrap()
+        .contains("Mock provider: pipeline regression evidence only"));
+}
+
+#[test]
+fn resume_recovers_interrupted_invocation_counts_and_charges() {
+    let root = temp_dir("resume-interrupted-invocation");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    assert_success(&eval(&root, &corpus, &out, &["--limit", "1"]));
+    let manifest_path = out.join("manifest.json");
+    let mut manifest = read_json(&manifest_path);
+    manifest["status"] = serde_json::json!("running");
+    manifest["invocations"][0]["finished_at"] = Value::Null;
+    manifest["invocations"][0]["records"]["total"] = serde_json::json!(0);
+    manifest["invocations"][0]["run_cost_usd"] = serde_json::json!(0.0);
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let records_path = out.join("scored.jsonl");
+    let mut records = scored_lines(&records_path);
+    for record in &mut records {
+        record["charged_usd"] = serde_json::json!(0.25);
+    }
+    std::fs::write(
+        &records_path,
+        records
+            .iter()
+            .map(|r| format!("{}\n", r))
+            .collect::<String>(),
+    )
+    .unwrap();
+    assert_success(&eval(&root, &corpus, &out, &["--resume", "--limit", "1"]));
+    let resumed = read_json(&manifest_path);
+    assert_eq!(resumed["invocations"][0]["records"]["total"], 2);
+    assert_eq!(resumed["invocations"][0]["run_cost_usd"], 0.5);
+    assert_eq!(resumed["invocations"][0]["finished_at"], Value::Null);
 }
 
 #[test]

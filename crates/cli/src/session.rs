@@ -2,10 +2,13 @@
 //! resume, budgeted scoring, and manifest bookkeeping.
 
 use crate::args::{ScoringArgs, MOCK_BANNER};
-use crate::manifest::{self, BudgetInfo, CorpusInfo, ManifestInit, RecordCounts, RunManifest};
+use crate::manifest::{
+    self, BudgetInfo, CorpusInfo, Invocation, ManifestInit, RecordCounts, RunManifest,
+};
 use crate::scoring::{self, PreparedUnit, ScoringSettings};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use triage_eval::record::ScoredRecord;
@@ -111,6 +114,62 @@ pub struct Session {
     pub mock: bool,
 }
 
+fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Invocation>> {
+    if !old.is_object() {
+        return Ok(Vec::new());
+    }
+    let invocations = match old.get("invocations") {
+        Some(value) => {
+            serde_json::from_value(value.clone()).context("invalid invocation history")?
+        }
+        None => vec![Invocation {
+            run_id: old["run_id"].as_str().unwrap_or("").to_owned(),
+            arguments: old["arguments"].clone(),
+            started_at: serde_json::from_value(old["started_at"].clone())
+                .context("invalid prior start time")?,
+            finished_at: serde_json::from_value(old["finished_at"].clone())
+                .context("invalid prior finish time")?,
+            records: serde_json::from_value(old["run_records"].clone())
+                .context("invalid prior run counts")?,
+            run_cost_usd: old["run_cost_usd"].as_f64().unwrap_or(0.0),
+            budget_exhausted: old["budget_exhausted"].as_bool().unwrap_or(false),
+            provenance: json!({
+                "config_sha256": old["config_sha256"], "corpus_sha256": old["corpus"]["sha256"],
+                "pack_sha256": old["pack_sha256"], "policy_sha256": old["policy_sha256"],
+                "arms": old["arms"], "source": old["source"], "provider": old["provider"],
+            }),
+            selected_alert_ids: None,
+        }],
+    };
+    macro_rules! preserve {
+        ($($field:ident),* $(,)?) => {
+            $(if let Some(value) = old.get(stringify!($field)) {
+                manifest.$field = serde_json::from_value(value.clone())
+                    .with_context(|| format!("invalid prior manifest {}", stringify!($field)))?;
+            })*
+        };
+    }
+    preserve!(
+        cli_version,
+        git,
+        command,
+        source,
+        arguments,
+        provider,
+        config_sha256,
+        corpus,
+        pack_sha256,
+        policy_sha256,
+        policy_source,
+        fact_rules_sha256,
+        fact_rules_path,
+        arms,
+        started_at,
+        evidence_class,
+    );
+    Ok(invocations)
+}
+
 /// Run scoring and maintain `<out>/manifest.json`.
 pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     let args = input.scoring;
@@ -141,6 +200,16 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     manifest.provider = if put.mock { "mock" } else { "configured" }.into();
     manifest.input = input.input;
     manifest.run_id = uuid::Uuid::new_v4().to_string();
+    let invocation_arguments = manifest.arguments.clone();
+    let invocation_started_at = manifest.started_at;
+    let invocation_provenance = json!({
+        "config_sha256": manifest.config_sha256, "corpus_sha256": manifest.corpus.sha256,
+        "pack_sha256": manifest.pack_sha256, "policy_sha256": manifest.policy_sha256,
+        "arms": manifest.arms, "source": manifest.source, "provider": manifest.provider,
+        "fact_rules_path": manifest.fact_rules_path, "fact_rules_sha256": manifest.fact_rules_sha256,
+        "evidence_class": manifest.evidence_class,
+    });
+    let mut has_prior_manifest = false;
 
     if args.resume {
         if let Some(out) = &args.out {
@@ -164,6 +233,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
                     Err(error) => return Err(error),
                 };
                 let current = manifest.to_value();
+                has_prior_manifest = old.is_object();
                 let mut old_values = Map::new();
                 let mut new_values = Map::new();
                 let mut mismatches = Vec::new();
@@ -203,24 +273,57 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
                     manifest.resume_forced = true;
                     manifest.resume_provenance = old["resume_provenance"].clone();
                 }
+                manifest.invocations = inherit_provenance(&mut manifest, &old)?;
             }
         }
     }
 
-    let (file, prior) = match &args.out {
+    let (file, mut prior) = match &args.out {
         Some(out) => {
             let (file, prior) = scoring::open_scored(out, args.resume)?;
             (Some(file), prior)
         }
         None => (None, scoring::PriorRecords::default()),
     };
-    manifest.prior_records = prior.records.len();
     manifest.truncated_lines_discarded = prior.truncated_lines;
     manifest.prior_cost_usd = prior
         .records
         .iter()
-        .map(|r| scoring::record_cost(&r.usage, args.assumed_usd_per_mtok))
+        .map(|r| r.charged_usd)
         .fold(0.0, |acc, cost| acc + cost);
+    for invocation in &mut manifest.invocations {
+        if invocation.finished_at.is_none() && !invocation.run_id.is_empty() {
+            let records: Vec<ScoredRecord> = prior
+                .records
+                .iter()
+                .filter(|record| record.run_id == invocation.run_id)
+                .cloned()
+                .collect();
+            invocation.records = RecordCounts::of(&records);
+            invocation.run_cost_usd = records.iter().map(|record| record.charged_usd).sum();
+        }
+    }
+    let selected: BTreeSet<&str> = input
+        .units
+        .iter()
+        .flat_map(|unit| unit.alerts.iter())
+        .map(|alert| alert.alert_id.as_str())
+        .collect();
+    prior.records.retain(|record| {
+        selected.contains(record.features.alert_id.as_str()) && arms.contains(&record.arm)
+    });
+    manifest.prior_records = prior.records.len();
+    manifest.invocations.push(Invocation {
+        run_id: manifest.run_id.clone(),
+        arguments: invocation_arguments,
+        started_at: invocation_started_at,
+        finished_at: None,
+        records: RecordCounts::default(),
+        run_cost_usd: 0.0,
+        budget_exhausted: false,
+        provenance: invocation_provenance,
+        selected_alert_ids: Some(selected.iter().map(|id| (*id).to_owned()).collect()),
+    });
     let manifest_path = args.out.as_ref().map(|out| out.join("manifest.json"));
     if let Some(path) = &manifest_path {
         manifest.write(path)?;
@@ -256,7 +359,10 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     if mock && !put.mock {
         eprintln!("{MOCK_BANNER}");
     }
-    manifest.provider = if mock { "mock" } else { "configured" }.into();
+    let current_provider = if mock { "mock" } else { "configured" };
+    if !has_prior_manifest {
+        manifest.provider = current_provider.into();
+    }
     manifest.status = "completed".into();
     manifest.finished_at = Some(chrono::Utc::now());
     manifest.records = RecordCounts::of(&records);
@@ -264,6 +370,15 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     manifest.models_observed = scoring::models_observed(&records);
     manifest.run_cost_usd = outcome.run_cost_usd;
     manifest.budget_exhausted = outcome.budget_exhausted;
+    let invocation = manifest
+        .invocations
+        .last_mut()
+        .expect("current invocation exists");
+    invocation.finished_at = manifest.finished_at;
+    invocation.records = manifest.run_records.clone();
+    invocation.run_cost_usd = manifest.run_cost_usd;
+    invocation.budget_exhausted = manifest.budget_exhausted;
+    invocation.provenance["provider"] = json!(current_provider);
     if let Some(path) = &manifest_path {
         manifest.write(path)?;
     }

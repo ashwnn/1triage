@@ -142,6 +142,8 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
         "selected_alerts": selected.iter().map(|u| u.alerts.len()).sum::<usize>(),
         "labels": labels.labels.len(),
         "labels_rejected": labels.rejected,
+        "duplicate_label_ids": labels.duplicate_label_ids,
+        "contradictory_labels": labels.contradictory_labels,
     });
     let corpus = manifest::corpus_info(&args.directory, &paths, labels_path.as_deref())?;
 
@@ -153,7 +155,7 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
         source: "generic".into(),
         units: selected,
         corpus,
-        fact_rules: fact_rules_path,
+        fact_rules: fact_rules_path.clone(),
         evidence_class: evidence_class.clone(),
         input: input.clone(),
     })
@@ -167,6 +169,9 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
         labels: &labels.labels,
         config,
         gates: args.gates.gates(),
+        min_coverage: args.gates.min_coverage,
+        analysis_overrides: Vec::new(),
+        fact_rules_path,
         out: args.scoring.out.as_deref(),
         report: args.analysis.report.as_deref(),
         ctx: ReportContext {
@@ -188,8 +193,10 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
 /// Compact run summary for stdout.
 pub fn run_summary(manifest: &manifest::RunManifest) -> Value {
     json!({
-        "provider": manifest.provider,
-        "arms": manifest.arms,
+        "provider": manifest.invocations.last().and_then(|i| i.provenance.get("provider")).cloned()
+            .unwrap_or_else(|| json!(manifest.provider)),
+        "arms": manifest.invocations.last().and_then(|i| i.provenance.get("arms")).cloned()
+            .unwrap_or_else(|| json!(manifest.arms)),
         "records": manifest.records,
         "run_records": manifest.run_records,
         "run_cost_usd": manifest.run_cost_usd,
