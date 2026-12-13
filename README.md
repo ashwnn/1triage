@@ -30,23 +30,25 @@ recall target with thresholds fitted on a separate calibration split:
 | --- | --- | --- | --- |
 | mfaks, cross-network | 28.7–29.7% fewer investigations, recall ≈99% | 23.4% (Qwen3-8B), ΔWR −6.3 pp [−40.6, 2.1] | no gain |
 | SecAlertBench (real SOC alerts) | 31.5%, recall 100% (rule history, AUROC 0.97) | 1.0%; model at chance (AUROC 0.51) | rules win |
-| mfaks prompt-injection set | 12.9%, recall 100% | 2.5%; hybrid 14.7% (+1.8 pp) | rules win; hybrid ties |
+| mfaks prompt-injection set | 12.9%, recall 100% | 2.5%; hybrid 14.7% (+1.8 pp [0.5, 3.4], 4 misses) | rules beat the pipeline; hybrid slightly ahead |
 | ORACLE (no rule identity) | 0% (nothing to filter on) | 33.3% (Qwen3-8B), recall 96.4% | model helps, below target recall |
 | synthetic context-contrast corpus | 21.6%, recall 96.8% | 15.7% (Qwen3-4B), recall 87.1% | no gain |
 
 - **Deterministic filtering is a strong competitor.** Per-rule historical
   suppression captured most achievable reduction whenever a rule identity
   existed; the models helped only where deterministic filtering had no signal.
+  Stacking the model with rule history (`hybrid`) roughly matched the rules,
+  occasionally a few points better (mfaks, Qwen3-8B: +3.2 pp [0.0, 5.5]).
 - **Context helps ranking, not workload.** With enrichment, Qwen3-4B ranked the
   review-required twin of an otherwise identical alert higher in 92% of pairs
   (38% without; fact rules 73%), but this did not lower fixed-recall workload.
 - **Thresholds are the real risk.** Calibration-selected thresholds missed
   the recall target on new data in most configurations, and the shipped
-  default policy would have cut mfaks workload by 85% while missing 65% of
-  review-required windows. Fit and verify thresholds on your own history.
+  default policy (scored by Qwen3-4B) would have cut mfaks workload by 85%
+  while missing 65% of review-required windows. Fit and verify thresholds on your own history.
 - **Guardrails need work.** The deterministic prompt-injection guardrail caught
-  6.7% of planted payloads; four review-required windows were de-escalated by
-  planted "this is routine" text.
+  6.7% of planted payloads; four injected variants of review-required windows
+  were de-escalated by planted "this is routine" text.
 - **Not yet tested:** purpose-built hosted decision models. The budget-capped
   runner is ready (`eval/experiments/run-hosted.sh`).
 <!-- RESULTS-SUMMARY:END -->

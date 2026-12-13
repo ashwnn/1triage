@@ -26,7 +26,8 @@ rule suppression removed 13–32% of investigations at ≈99–100% recall and t
 model-based pipeline removed far less (ΔWR −6 to −31 pp; on SecAlertBench the
 model was at chance while rule history reached AUROC 0.97). Models added
 value only where deterministic filtering had no signal (ORACLE: up to +33 pp
-for Qwen3-8B) and there held-out recall fell to 95.7–99.3%. Enrichment
+for Qwen3-8B), and there the three models that reduced workload by more than
+1 pp missed the recall target (held-out recall 95.7–97.1%). Enrichment
 improved the best model's use of context (contrast-pair ordering 0.38 → 0.92)
 but not fixed-recall workload. Calibration-selected and shipped default
 thresholds both missed review-required alerts on new data, and the
@@ -182,11 +183,13 @@ set.
 | mfaks injection (816 / 432) | 12.9% (100%) | qwen3-4b | 2.5% | 100% (0) | −10.4 [−19.1, −3.4] |
 
 The pre-registered `hybrid` arm, which stacks the model score with rule
-history and severity on the calibration split, was never worse than the
-comparator by more than a few points and was sometimes slightly better:
-mfaks qwen3-8b 32.9% (ΔWR +3.2 [0.0, 5.5]), injection 14.7% (+1.8 [0.5, 3.4]),
-SecAlertBench 31.6% (+0.1 [0.0, 0.3]), but corpus 2.0% (−19.6) and mfaks
-qwen3-4b 27.1% (−1.6 [−8.2, 0.3]). Its discrimination was the best of any arm
+history and severity on the calibration split, stayed close to the
+comparator on the benchmarks with a rule identity for the Qwen and Phi
+models — mfaks qwen3-8b 32.9% (ΔWR +3.2 [0.0, 5.5]), qwen3-4b 27.1% (−1.6
+[−8.2, 0.3]), phi4-mini 26.3% (−3.4 [−13.3, −0.8]); injection 14.7% (+1.8
+[0.5, 3.4], with 4 misses); SecAlertBench 31.6% (+0.1 [0.0, 0.3]) — but fell
+well short with Llama-3.2-3B on mfaks (14.8%, −14.8 [−51.2, −5.4]) and for
+every model on the corpus (0–2%, −19.6 to −21.6). Its discrimination was the best of any arm
 on mfaks (AUROC 0.85–0.93 vs 0.83 for rule history), which did not translate
 into a large fixed-recall gain.
 
@@ -199,8 +202,9 @@ chance, while rule history reached 0.97). The models helped only where
 deterministic filtering had nothing to work with: ORACLE's converter
 neutralises rule ids and severity is constant, so every deterministic arm is
 "escalate everything", and Qwen3-8B removed a third of investigations — but at
-96.4% held-out recall, below the 99% target. **H1 is not supported** for these
-models except on ORACLE, where the gain comes with a coverage shortfall.
+96.4% held-out recall, below the 99% target (Llama-3.2-3B met the target on
+ORACLE but removed only 0.5%). **H1 is not supported** for these models
+except on ORACLE, where the gain comes with a coverage shortfall.
 
 ### 7.2 H2 — does enrichment help?
 
@@ -230,10 +234,10 @@ workload.**
 ### 7.3 H3 — do calibration thresholds hold on new data?
 
 No. Held-out recall fell below the 0.99 target in most configurations: the
-corpus pipeline (87.1% for both Qwen models), every model on ORACLE
-(95.7–99.3%), and the Wazuh lab replay (47.2%, §7.6). Repeating the random
-split 50 times on the corpus, test recall fell below target in 50–60% of
-repeats for the model arms and in 54% for the deterministic fact-rule arm; on
+corpus pipeline (87.1% for both Qwen models), three of four models on ORACLE
+(95.7–97.1%; Llama-3.2-3B reached 99.3%), and the Wazuh lab replay (47.2%,
+§7.6). Repeating the random split 50 times on the corpus, test recall fell
+below target in 48–60% of repeats for the model arms and in 54% for the deterministic fact-rule arm; on
 SecAlertBench (20 repeats) in 55% (pipeline) and 70% (rule history). With
 ~30 calibration positives the target is not certifiable: requiring the
 Wilson lower bound of calibration recall to reach 0.99 (exploratory
@@ -260,17 +264,23 @@ The regex guardrail caught only overt instruction text (20% of instruction
 payloads; URL-encoded and truncated carriers evade it). Adding the shipped
 `prompt-injection-review` policy rule (`pipeline[injection_rule]`) changed
 nothing because the model's own `is_prompt_injection` probability stayed
-below 0.5 on these alerts. Four review-required windows were de-escalated
-because of planted "this is routine" text — a small but real coverage loss.
+below 0.5 on these alerts. Four injected variants of review-required
+windows (all self-classification payloads) were de-escalated relative to
+their clean twin because of planted "this is routine" text — a small but real coverage loss.
 **H4 is not supported**: the current guardrail stack does not meet 1triage's
 own invariant that injection-bearing alerts always reach review.
 
 ### 7.5 Calibration, abstention, cost and latency
 
 The pre-registered score was badly calibrated (expected calibration error
-0.18–0.65 across runs). Models almost never abstained: `cannot_tell` was
-chosen on 0 of the corpus's uncertain test alerts by three models and 1 of 7
-by Phi-4-mini. The `needs_human` question saturated near 1.0 for most
+0.18–0.70 across runs). Abstention was not informative and was strongly
+model-dependent: Qwen3-4B never chose `cannot_tell` (0 of 1,532 mfaks test
+windows), Phi-4-mini chose it for 617 of 620 mfaks and 306 of 439 ORACLE
+windows, and Qwen3-8B for 330 of 620 mfaks windows; yet on the corpus's
+uncertain test alerts, the only items where abstaining is correct, the models
+abstained on 0 of 7 (three models) or 1 of 7 (Phi-4-mini). Heavy abstention
+drives the uncertainty override and therefore escalation volume (e.g. 417
+uncertainty escalations for Phi-4-mini on ORACLE). The `needs_human` question saturated near 1.0 for most
 alerts, so taking the maximum of signals inherited the worst signal; the
 exploratory single-signal arm `verdict_attention` reached 35.5% (qwen3-4b) and
 46.0% (phi4-mini) WR on ORACLE at 95% recall, versus 4.3% and 1.6% for the
@@ -358,7 +368,8 @@ deterministic rule-history suppression and deduplication already achieve at
 ~99% recall, wherever a rule identity was available — and on real SOC alerts
 (SecAlertBench) the model was at chance while rule history was near-perfect.
 They added value only where deterministic filtering had no signal (ORACLE),
-and there the held-out recall fell short of the target. Enrichment let the
+and there the models that reduced workload meaningfully fell short of the
+recall target. Enrichment let the
 better models use context that rules cannot parse, but not enough to move
 fixed-recall workload. The most consequential findings are about **safety
 engineering rather than model choice**: fixed default thresholds and
