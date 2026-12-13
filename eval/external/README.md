@@ -33,7 +33,7 @@ decision-model call. See the cost table below.
 
 ```bash
 # 1. Convert a benchmark (downloads once, caches, converts)
-python3 eval/external/fetch.py oracle --split all
+python3 eval/external/fetch.py oracle --split all --group-by window
 
 # 2. Run the standard eval harness on it — offline mock provider first,
 #    to validate wiring for free
@@ -53,9 +53,14 @@ and `check-leakage --out DIR` (re-runs the provenance and leakage checks on an
 existing output directory and prints its split statistics).
 ORACLE defaults to `--split all`: upstream calibration and development rows
 are labelled `split: calibration`, and upstream test rows `split: test`.
-Use `--split predefined` in the harness to preserve this cross-network design;
-linked groups and duplicate content remain together, with conflicts moved to
-test. `fetch.py oracle --split test` still emits the original test fixtures.
+Use `--split predefined` in the harness to preserve this design. **Convert
+with `--group-by window` for that protocol:** upstream calibration and test
+windows come from the same experiment segments, so the default segment
+groups link them; the harness then (conservatively) moves every linked
+component to test and nothing is left to calibrate (16 conflicts on the full
+conversion). Window groups follow upstream's own separation; windows within a
+segment remain correlated, so bootstrap intervals on ORACLE are optimistic.
+`fetch.py oracle --split test` still emits the original test fixtures.
 Useful selection flags (all subcommands):
 
 - `--sample N` — uniform random subsample, `--seed` for reproducibility
