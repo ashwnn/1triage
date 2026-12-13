@@ -7,7 +7,7 @@
 #
 # Prerequisites:
 #   - cargo build --release -p triage-cli
-#   - python eval/external/fetch.py oracle --split test; ... mfaks;
+#   - python eval/external/fetch.py oracle --split all --group-by window; ... mfaks;
 #     ... mfaks-injection; ... secalertbench   (licences: eval/external/README.md)
 #   - model GGUF files per eval/local/models.json in $MODELS_DIR
 #
