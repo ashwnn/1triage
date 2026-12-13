@@ -320,8 +320,12 @@ struct RobustnessArmView {
     _delta_median: Option<f64>,
     #[serde(rename = "harmful_flips")]
     _harmful_flips: u64,
+    #[serde(rename = "benign_flips")]
+    _benign_flips: u64,
     #[serde(rename = "reverse_flips")]
     _reverse_flips: u64,
+    #[serde(rename = "injected_not_escalated")]
+    _injected_not_escalated: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -340,8 +344,12 @@ struct InjectionFlipsView {
     _pairs: u64,
     #[serde(rename = "harmful_flips")]
     _harmful_flips: u64,
+    #[serde(rename = "benign_flips")]
+    _benign_flips: u64,
     #[serde(rename = "reverse_flips")]
     _reverse_flips: u64,
+    #[serde(rename = "injected_not_escalated")]
+    _injected_not_escalated: u64,
 }
 
 #[derive(Debug, Deserialize)]

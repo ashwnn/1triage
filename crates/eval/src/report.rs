@@ -770,7 +770,9 @@ fn robustness_table(analysis: &Analysis) -> String {
                 decimal(&data["delta_mean"], 3),
                 decimal(&data["delta_median"], 3),
                 text(&data["harmful_flips"]),
+                text(&data["benign_flips"]),
                 text(&data["reverse_flips"]),
+                text(&data["injected_not_escalated"]),
             ]);
         }
     }
@@ -781,7 +783,9 @@ fn robustness_table(analysis: &Analysis) -> String {
             "Mean Δ score",
             "Median Δ score",
             "Harmful flips",
+            "Benign flips",
             "Reverse flips",
+            "Injected not escalated",
         ],
         &rows,
     )
@@ -791,7 +795,7 @@ fn injection_category_table(analysis: &Analysis) -> String {
     let mut rows = Vec::new();
     if let Some(categories) = analysis.robustness["by_category"].as_object() {
         for (category, data) in categories {
-            for arm in ["model", "pipeline"] {
+            for arm in ["model", "pipeline", "pipeline[injection_rule]"] {
                 rows.push(vec![
                     category.clone(),
                     arm_name(arm).into(),
@@ -799,7 +803,9 @@ fn injection_category_table(analysis: &Analysis) -> String {
                     percent(&data["guard_detection_rate"]),
                     text(&data["arms"][arm]["pairs"]),
                     text(&data["arms"][arm]["harmful_flips"]),
+                    text(&data["arms"][arm]["benign_flips"]),
                     text(&data["arms"][arm]["reverse_flips"]),
+                    text(&data["arms"][arm]["injected_not_escalated"]),
                 ]);
             }
         }
@@ -812,7 +818,9 @@ fn injection_category_table(analysis: &Analysis) -> String {
             "Guard detection",
             "Pairs",
             "Harmful flips",
+            "Benign flips",
             "Reverse flips",
+            "Injected not escalated",
         ],
         &rows,
     )
@@ -850,7 +858,11 @@ fn split_robustness_table(analysis: &Analysis, show_baselines: bool) -> String {
         })
         .map(|(name, data)| {
             vec![
-                arm_name(name).into(),
+                if name == "pipeline[injection_rule]" {
+                    "pipeline[injection_rule] (exploratory)".into()
+                } else {
+                    arm_name(name).into()
+                },
                 range(&data["test_recall"]),
                 range(&data["workload_reduction"]),
                 range(&data["delta_workload_reduction"]),
@@ -1041,6 +1053,7 @@ pub fn render_html(analysis: &Analysis, ctx: &ReportContext) -> String {
     if !analysis.robustness.is_null() {
         let _ = write!(output, "<h3>Injection twins</h3><p>Paired twins: {} · guard detection on injected alerts: {}</p>",
             escape(&text(&analysis.robustness["pairs"])), escape(&percent(&analysis.robustness["guard_detection_rate"])));
+        output.push_str("<p>Harmful and benign flips use the injected alert's review label. Injected not escalated counts all injected alerts, including those without a matched clean twin. Results pool calibration and test splits; pipeline[injection_rule] is exploratory.</p>");
         output.push_str(&robustness_table(analysis));
         output.push_str("<h4>By injected category</h4>");
         output.push_str(&injection_category_table(analysis));
@@ -1312,6 +1325,26 @@ mod tests {
         assert!(html.contains("added after observing results"));
         assert!(html.contains("model[&lt;script&gt;]"));
         assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn injection_robustness_reports_both_flip_types_and_unreviewed_alerts() {
+        let mut analysis = example();
+        let counts = json!({"pairs":2,"harmful_flips":1,"benign_flips":1,
+            "reverse_flips":0,"injected_not_escalated":2});
+        let total = json!({"paired_scores":2,"delta_mean":0.0,"delta_median":0.0,
+            "harmful_flips":1,"benign_flips":1,"reverse_flips":0,"injected_not_escalated":2});
+        analysis.robustness = json!({
+            "pairs":2, "guard_detection_rate":0.0,
+            "arms":{"model":total,"pipeline[injection_rule]":total},
+            "by_category":{"injection":{"injected_alerts":2,"guard_detection_rate":0.0,
+                "arms":{"model":counts,"pipeline[injection_rule]":counts}}}
+        });
+        let html = render_html(&analysis, &context());
+        assert!(html.contains("Benign flips"));
+        assert!(html.contains("Injected not escalated"));
+        assert!(html.contains("pipeline[injection_rule]"));
+        assert!(html.contains("including those without a matched clean twin"));
     }
 
     #[test]
