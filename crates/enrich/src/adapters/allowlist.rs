@@ -143,12 +143,16 @@ impl AllowlistEnricher {
 
     /// Load JSON or CSV based on the first non-whitespace character.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
-        let content = std::fs::read_to_string(path)?;
+        Self::from_str_auto(&std::fs::read_to_string(path)?)
+    }
+
+    /// Load JSON or CSV from text.
+    pub fn from_str_auto(content: &str) -> Result<Self> {
         let trimmed = content.trim_start();
         if trimmed.starts_with('[') || trimmed.starts_with('{') {
-            Self::from_json_str(&content)
+            Self::from_json_str(content)
         } else {
-            Self::from_csv_str(&content)
+            Self::from_csv_str(content)
         }
     }
 

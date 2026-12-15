@@ -3,6 +3,7 @@
 mod analyze_cmd;
 mod args;
 mod config;
+mod enrichment_config;
 mod eval_cmd;
 mod export_cmd;
 mod manifest;
@@ -241,6 +242,9 @@ async fn serve(
     let mut pipeline = StandardPipeline::new(store.clone(), provider, public_base_url.clone())
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
         .with_shadow_mode(shadow_mode);
+    if let Some(runtime) = &pipeline_config {
+        (pipeline, _) = runtime.enrichment.configure(pipeline, true)?;
+    }
     if let Some(redaction) = pipeline_config
         .as_ref()
         .and_then(|runtime| runtime.redaction.clone())

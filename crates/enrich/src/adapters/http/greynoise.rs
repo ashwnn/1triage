@@ -22,8 +22,6 @@ struct GreyNoiseResponse {
     name: Option<String>,
     #[serde(default)]
     last_seen: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
 }
 
 /// Tier-1 GreyNoise adapter using a configurable HTTP GET endpoint.
@@ -73,12 +71,12 @@ impl Enricher for GreyNoiseEnricher {
             return Ok(Vec::new());
         }
         let mut headers = json_headers();
-        headers.insert(
-            "key",
-            HeaderValue::from_str(&self.api_key).map_err(|error| {
-                crate::EnrichError::config(format!("invalid API key header: {error}"))
-            })?,
-        );
+        if !self.api_key.is_empty() {
+            let mut key = HeaderValue::from_str(&self.api_key)
+                .map_err(|_| crate::EnrichError::config("invalid API key header"))?;
+            key.set_sensitive(true);
+            headers.insert("key", key);
+        }
         let url = interpolate_encoded(&self.endpoint, entity.value.trim());
         let response: GreyNoiseResponse = self.http.get_json(&url, headers).await?;
         let mut facts = Vec::new();
@@ -90,6 +88,7 @@ impl Enricher for GreyNoiseEnricher {
         }
         if let Some(noise) = response.noise {
             push(&mut facts, entity, "noise", noise.into());
+            push(&mut facts, entity, "mass_scanner", noise.into());
         }
         if let Some(riot) = response.riot {
             push(&mut facts, entity, "riot", riot.into());
@@ -102,11 +101,6 @@ impl Enricher for GreyNoiseEnricher {
         }
         if let Some(last_seen) = response.last_seen.filter(|value| !value.is_empty()) {
             push(&mut facts, entity, "last_seen", last_seen.into());
-        }
-        if facts.is_empty() {
-            if let Some(message) = response.message.filter(|value| !value.is_empty()) {
-                push(&mut facts, entity, "lookup_message", message.into());
-            }
         }
         Ok(facts)
     }

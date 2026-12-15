@@ -12,6 +12,10 @@ pub enum PrivacyBlockReason {
     InternalIp,
     /// A configured or conventional internal domain/hostname.
     InternalDomain,
+    /// URL contains credentials, query parameters or a fragment, or is not HTTP(S).
+    SensitiveUrl,
+    /// The entity type is not approved for external lookups.
+    SensitiveEntity,
 }
 
 impl PrivacyBlockReason {
@@ -20,6 +24,8 @@ impl PrivacyBlockReason {
         match self {
             Self::InternalIp => "internal_ip",
             Self::InternalDomain => "internal_domain",
+            Self::SensitiveUrl => "sensitive_url",
+            Self::SensitiveEntity => "sensitive_entity",
         }
     }
 }
@@ -81,9 +87,36 @@ impl PrivacyPolicy {
         }
 
         if let Some(domain) = entity_domain(entity) {
-            if self.is_internal_domain(&domain, entity.kind) {
+            let kind = if entity.kind == EntityType::Url {
+                EntityType::Domain
+            } else {
+                entity.kind
+            };
+            if self.is_internal_domain(&domain, kind) {
                 return Some(PrivacyBlockReason::InternalDomain);
             }
+        }
+        if entity.kind == EntityType::Url
+            && !Url::parse(entity.value.trim()).ok().is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            })
+        {
+            return Some(PrivacyBlockReason::SensitiveUrl);
+        }
+        if !matches!(
+            entity.kind,
+            EntityType::Ip
+                | EntityType::Domain
+                | EntityType::Url
+                | EntityType::Hash
+                | EntityType::Cve
+        ) {
+            return Some(PrivacyBlockReason::SensitiveEntity);
         }
         None
     }
@@ -120,7 +153,11 @@ impl PrivacyPolicy {
 }
 
 fn normalize_domain(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
+    let value = value.trim().trim_start_matches('.');
+    match url::Host::parse(value) {
+        Ok(url::Host::Domain(ascii)) => ascii.trim_matches('.').to_ascii_lowercase(),
+        _ => value.trim_end_matches('.').to_ascii_lowercase(),
+    }
 }
 
 fn domain_matches_suffix(domain: &str, suffix: &str) -> bool {
@@ -207,6 +244,28 @@ fn is_internal_ipv6(ip: &Ipv6Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicode_suffixes_block_idna_urls_and_respect_label_boundaries() {
+        let policy = PrivacyPolicy::default().with_additional_internal_domain(".BÜCHER.example.");
+        for url in [
+            "https://app.bücher.example./",
+            "https://app.xn--bcher-kva.example/",
+            "https://xn--bcher-kva.example/",
+        ] {
+            assert_eq!(
+                policy.block_reason(&Entity::new(EntityType::Url, url)),
+                Some(PrivacyBlockReason::InternalDomain)
+            );
+        }
+        assert_eq!(
+            policy.block_reason(&Entity::new(
+                EntityType::Url,
+                "https://notxn--bcher-kva.example/"
+            )),
+            None
+        );
+    }
 
     #[test]
     fn private_ip_classification_covers_ipv4_and_ipv6() {

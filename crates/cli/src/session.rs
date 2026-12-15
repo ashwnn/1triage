@@ -8,7 +8,7 @@ use crate::manifest::{
 use crate::scoring::{self, PreparedUnit, ScoringSettings};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use triage_eval::record::ScoredRecord;
@@ -21,6 +21,10 @@ pub struct PipelineUnderTest {
     pub pipeline: Arc<StandardPipeline>,
     /// Inline policy YAML from the config, if any (hashed, never stored).
     pub inline_policy: Option<String>,
+    /// Default tenant specified by a runtime configuration, if used.
+    pub tenant: Option<String>,
+    /// Pinned enrichment file hashes.
+    pub enrichment_sha256: BTreeMap<String, String>,
     /// Whether the built-in mock provider is used.
     pub mock: bool,
     /// Expected HTTP calls per decision.
@@ -53,9 +57,12 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
             if let Some(redaction) = runtime.redaction.clone() {
                 pipeline = pipeline.with_redaction(redaction)?;
             }
+            let (pipeline, enrichment_sha256) = runtime.enrichment.configure(pipeline, false)?;
             Ok(PipelineUnderTest {
                 pipeline: Arc::new(pipeline),
                 inline_policy: runtime.inline_policy_yaml.clone(),
+                tenant: Some(runtime.default_tenant),
+                enrichment_sha256,
                 mock,
                 reservation_calls,
                 requires_assumed_price,
@@ -72,6 +79,8 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
             Ok(PipelineUnderTest {
                 pipeline: Arc::new(pipeline),
                 inline_policy: None,
+                tenant: None,
+                enrichment_sha256: BTreeMap::new(),
                 mock: true,
                 reservation_calls: 1,
                 requires_assumed_price: false,
@@ -135,6 +144,7 @@ fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Inv
             budget_exhausted: old["budget_exhausted"].as_bool().unwrap_or(false),
             provenance: json!({
                 "config_sha256": old["config_sha256"], "corpus_sha256": old["corpus"]["sha256"],
+                "enrichment_sha256": old["enrichment_sha256"],
                 "pack_sha256": old["pack_sha256"], "policy_sha256": old["policy_sha256"],
                 "arms": old["arms"], "source": old["source"], "provider": old["provider"],
             }),
@@ -149,6 +159,7 @@ fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Inv
             })*
         };
     }
+    manifest.enrichment_sha256.clear();
     preserve!(
         cli_version,
         git,
@@ -161,6 +172,7 @@ fn inherit_provenance(manifest: &mut RunManifest, old: &Value) -> Result<Vec<Inv
         arguments,
         provider,
         config_sha256,
+        enrichment_sha256,
         corpus,
         pack_sha256,
         policy_sha256,
@@ -199,6 +211,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
         source: input.source.clone(),
         arguments: input.arguments,
         config: args.config.clone(),
+        enrichment_sha256: put.enrichment_sha256.clone(),
         inline_policy: put.inline_policy.clone(),
         corpus: input.corpus,
         fact_rules: input.fact_rules,
@@ -216,6 +229,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
     let invocation_started_at = manifest.started_at;
     let invocation_provenance = json!({
         "config_sha256": manifest.config_sha256, "corpus_sha256": manifest.corpus.sha256,
+        "enrichment_sha256": manifest.enrichment_sha256,
         "pack_sha256": manifest.pack_sha256, "policy_sha256": manifest.policy_sha256,
         "arms": manifest.arms, "source": manifest.source, "provider": manifest.provider,
         "fact_rules_path": manifest.fact_rules_path, "fact_rules_sha256": manifest.fact_rules_sha256,
@@ -253,6 +267,7 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
                 let mut mismatches = Vec::new();
                 for (name, pointer) in [
                     ("config_sha256", "/config_sha256"),
+                    ("enrichment_sha256", "/enrichment_sha256"),
                     ("corpus_sha256", "/corpus/sha256"),
                     ("pack_sha256", "/pack_sha256"),
                     ("policy_sha256", "/policy_sha256"),
@@ -264,6 +279,8 @@ pub async fn run(input: SessionInput<'_>) -> Result<Session> {
                             .cloned()
                             .or_else(|| old.pointer("/arguments/source").cloned())
                             .or_else(|| (old["command"] == "eval").then(|| json!("generic")))
+                    } else if name == "enrichment_sha256" && old.is_object() {
+                        Some(old.pointer(pointer).cloned().unwrap_or_else(|| json!({})))
                     } else {
                         old.pointer(pointer).cloned()
                     };

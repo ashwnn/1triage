@@ -342,6 +342,110 @@ fn resume_scores_nothing_new_when_complete() {
 }
 
 #[test]
+fn resume_rejects_changed_pinned_inputs_and_scoring_uses_configured_tenant() {
+    let root = temp_dir("resume-pinned-enrichment");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    std::fs::write(
+        root.join("context.json"),
+        r#"{"captured_at":"2026-01-01T00:00:00Z","records":[
+          {"kind":"egress","entity_type":"ip","entity":"10.20.4.123","tenant":"custom-tenant","corporate_egress":true}
+        ]}"#,
+    ).unwrap();
+    std::fs::write(root.join("kev.json"), r#"{"vulnerabilities":[]}"#).unwrap();
+    std::fs::write(
+        root.join("config.yaml"),
+        r#"
+tenancy:
+  default_tenant: custom-tenant
+providers:
+  adapters:
+    mock:
+      type: mock
+enrichment:
+  mode: frozen
+  context_snapshot: context.json
+  kev:
+    path: kev.json
+    captured_at: "2026-01-01T00:00:00Z"
+"#,
+    )
+    .unwrap();
+    let config = ["--config", "config.yaml"];
+    assert_success(&eval(&root, &corpus, &out, &config));
+    assert!(scored_lines(&out.join("scored.jsonl")).iter().any(|row| {
+        row["arm"] == "enriched"
+            && row["features"]["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|fact| {
+                    fact["source"] == "custom_csv"
+                        && fact["key"] == "corporate_egress"
+                        && fact["value"] == true
+                })
+    }));
+    let manifest = read_json(&out.join("manifest.json"));
+    for (file, key) in [("context.json", "context_snapshot"), ("kev.json", "kev")] {
+        let path = root.join(file);
+        let original = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            manifest["enrichment_sha256"][key],
+            triage_core::sha256_hex(original.as_bytes())
+        );
+        std::fs::write(&path, format!("{original}\n")).unwrap();
+        let result = eval(
+            &root,
+            &corpus,
+            &out,
+            &["--config", "config.yaml", "--resume"],
+        );
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr)
+            .contains("resume provenance mismatch: enrichment_sha256"));
+        std::fs::write(path, original).unwrap();
+    }
+    assert_success(&eval(
+        &root,
+        &corpus,
+        &out,
+        &["--config", "config.yaml", "--resume"],
+    ));
+}
+
+#[test]
+fn legacy_enrichment_configuration_loads_with_migration_warning() {
+    let root = temp_dir("legacy-enrichment");
+    let corpus = corpus(&root);
+    let out = root.join("out");
+    std::fs::write(
+        root.join("config.yaml"),
+        r#"
+providers:
+  adapters:
+    mock:
+      type: mock
+enrichment:
+  enabled: true
+  concurrency: 2
+  fail_open: true
+  tiers: {tier0_always: true}
+  cache: {backend: storage}
+  egress: {block_private_ips: true}
+  providers:
+    own-history:
+      type: internal_history
+      enabled: true
+"#,
+    )
+    .unwrap();
+    let result = eval(&root, &corpus, &out, &["--config", "config.yaml"]);
+    assert_success(&result);
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("legacy enrichment configuration is ignored; using local mode"));
+}
+
+#[test]
 fn resume_filters_selection_and_preserves_provenance_and_recorded_costs() {
     let root = temp_dir("resume-selection");
     let corpus = corpus(&root);

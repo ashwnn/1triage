@@ -5,6 +5,155 @@ fn tenant(store: &Store) {
     store.create_tenant("t1", "Tenant One").unwrap();
 }
 
+#[tokio::test]
+async fn sqlite_enrichment_cache_survives_reopen_and_isolates_tenants_and_expiry() {
+    use triage_core::{Entity, EntityType, Fact};
+    use triage_enrich::{CacheEntry, CacheKey, EnrichmentCache, NEGATIVE_CACHE_KEY};
+    let path = std::env::temp_dir().join(format!("triage-cache-{}.sqlite", Uuid::new_v4()));
+    let store = Store::open(&path).unwrap();
+    let entity = Entity::new(EntityType::Domain, "Example.COM.");
+    let now = Utc::now();
+    let key = CacheKey::new("t1", &entity, "test", "classification");
+    let fact = Fact::new("test", "example.com", "classification", json!("benign"));
+    let entry = CacheEntry::positive(fact, now + chrono::Duration::minutes(5));
+    store.put(key.clone(), entry.clone()).await.unwrap();
+    assert_eq!(
+        store
+            .cached_fact("t1", "domain", "example.com", "test", "classification")
+            .unwrap()
+            .unwrap()
+            .0,
+        json!("benign")
+    );
+    store
+        .cache_fact(
+            "t1",
+            "domain",
+            "example.com",
+            "legacy",
+            "classification",
+            &json!("benign"),
+            Some(0.7),
+            60,
+        )
+        .unwrap();
+    let expired = CacheKey::new("t2", &entity, "test", NEGATIVE_CACHE_KEY);
+    store
+        .put(
+            expired.clone(),
+            CacheEntry::negative("no_data", "none", now, now - chrono::Duration::seconds(1)),
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    let legacy = CacheKey::new("t1", &entity, "legacy", "classification");
+    assert!(
+        matches!(reopened.get(&legacy).await.unwrap(), Some(CacheEntry::Positive { fact, .. }) if fact.value == "benign" && fact.confidence == Some(0.7))
+    );
+    assert_eq!(reopened.get(&key).await.unwrap(), Some(entry.clone()));
+    assert_eq!(
+        reopened
+            .entries_for_entity(
+                "t1",
+                &Entity::new(EntityType::Domain, "example.com"),
+                "test"
+            )
+            .await
+            .unwrap(),
+        vec![("classification".to_owned(), entry)]
+    );
+    assert!(reopened
+        .entries_for_entity("t2", &entity, "test")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(reopened.get(&expired).await.unwrap().is_none());
+    assert!(reopened.remove(&key).await.unwrap());
+    drop(reopened);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn store_context_reads_only_valid_tenant_signals_and_as_of_dispositions() {
+    use triage_core::{Entity, EntityType};
+    use triage_enrich::Enricher;
+    let store = Store::open_memory().unwrap();
+    tenant(&store);
+    store.create_tenant("t2", "Tenant Two").unwrap();
+    store.upsert_case(&case(&store)).unwrap();
+    let now = Utc::now();
+    let host = Entity::new(EntityType::Host, "web01");
+    let alert = AlertRecord {
+        id: "prior-alert".into(),
+        tenant_id: "t1".into(),
+        source: "generic".into(),
+        fingerprint: "fp".into(),
+        received_at: now - chrono::Duration::hours(1),
+        alert: json!({"entities":[host]}),
+        status: "received".into(),
+    };
+    store.upsert_alert(&alert).unwrap();
+    store.attach_alert_to_case("c_test", &alert.id).unwrap();
+    let verdict = store
+        .add_verdict(&NewVerdict {
+            tenant_id: "t1".into(),
+            case_id: "c_test".into(),
+            verdict: "false_positive".into(),
+            confidence: None,
+            summary: "must not enter facts".into(),
+            recommended_actions: vec![],
+            actor: None,
+        })
+        .unwrap();
+    store
+        .add_signal(&SignalRecord {
+            id: "maintenance".into(),
+            tenant_id: "t1".into(),
+            entity_type: "host".into(),
+            entity: "WEB01.".into(),
+            key: "change_window".into(),
+            value: json!(true),
+            source: "signals".into(),
+            starts_at: Some(now),
+            ends_at: Some(now + chrono::Duration::hours(1)),
+            created_at: now,
+        })
+        .unwrap();
+    let signals = store.active_signals("t1", "host", "WEB01.").unwrap();
+    assert_eq!(signals[0].entity, "web01");
+    store
+        .lock()
+        .execute(
+            "UPDATE signals SET entity = 'WEB01.' WHERE id = 'maintenance'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        store.active_signals("t1", "host", "web01").unwrap().len(),
+        1
+    );
+    let adapter = StoreContextEnricher::new(store);
+    let at = verdict.created_at + chrono::Duration::minutes(1);
+    let facts = adapter.enrich_at(&host, "t1", Some(at)).await.unwrap();
+    assert!(facts
+        .iter()
+        .any(|fact| fact.key == "prior_fp_30d" && fact.value == 1));
+    assert!(facts
+        .iter()
+        .any(|fact| fact.entity == "web01" && fact.key == "change_window" && fact.value == true));
+    assert!(adapter
+        .enrich_at(&host, "t2", Some(at))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(adapter
+        .enrich_at(&host, "t1", Some(now - chrono::Duration::minutes(1)))
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 fn case(_store: &Store) -> CaseRecord {
     let now = Utc::now();
     CaseRecord {

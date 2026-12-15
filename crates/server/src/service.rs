@@ -16,7 +16,10 @@ use triage_core::{
     PolicySet, PromptInjectionAssessment, QuestionPack, RedactionConfig, Redactor, StateBuilder,
     Usage,
 };
-use triage_enrich::{EgressClass, Enricher, EnrichmentEngine, EnrichmentOptions, EnrichmentTier};
+use triage_enrich::{
+    EgressClass, Enricher, EnrichmentEngine, EnrichmentEngineBuilder, EnrichmentOptions,
+    EnrichmentOutcome, EnrichmentTier, ENRICHMENT_ERROR_KEY, MISSING_ENRICHMENT_KEY,
+};
 use triage_ingest::{normalize_source, parse_time_value, FieldMap, GenericNormalizer, Normalizer};
 use triage_providers::{DecisionProvider, ProviderError};
 use triage_sinks::{CaseDecision, CaseInput, CasePayloadBuilder, SecretString};
@@ -50,6 +53,8 @@ pub struct PreparedEvaluation {
     pub alert: Alert,
     /// Facts used for policy evaluation.
     pub facts: Vec<Fact>,
+    /// Per-lookup audit outcomes, not part of the model state.
+    pub enrichment_outcomes: Vec<EnrichmentOutcome>,
     /// Exact state to send to the provider.
     pub state: Value,
     /// Deterministic injection assessment.
@@ -69,6 +74,8 @@ pub struct AlertEvaluation {
     pub error: Option<String>,
     /// Facts supplied to the provider and policy.
     pub facts: Vec<Fact>,
+    /// Per-lookup audit outcomes, not part of the model state.
+    pub enrichment_outcomes: Vec<EnrichmentOutcome>,
     /// Model-visible state.
     pub state: Value,
     /// Deterministic injection assessment.
@@ -87,6 +94,21 @@ pub struct AlertEvaluation {
     pub latency_ms: f64,
 }
 
+/// Which enrichment inputs the pipeline may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrichmentMode {
+    /// No enrichment facts.
+    Off,
+    /// Local context only.
+    #[default]
+    Local,
+    /// Local context and explicitly configured network lookups.
+    Live,
+    /// Pinned, local point-in-time snapshots only.
+    Frozen,
+}
+
 /// Standard pipeline. External decision providers can be injected; enrichment is local by default.
 pub struct StandardPipeline {
     store: Store,
@@ -95,6 +117,8 @@ pub struct StandardPipeline {
     policy: PolicySet,
     public_base_url: String,
     redactor: Option<Redactor>,
+    enrichment: EnrichmentEngine,
+    enrichment_mode: EnrichmentMode,
 }
 
 impl std::fmt::Debug for StandardPipeline {
@@ -121,7 +145,21 @@ impl StandardPipeline {
             policy,
             public_base_url: public_base_url.into().trim_end_matches('/').to_string(),
             redactor: None,
+            enrichment: Self::enrichment_builder().build(),
+            enrichment_mode: EnrichmentMode::Local,
         })
+    }
+
+    /// Start from the default deterministic local adapter.
+    pub fn enrichment_builder() -> EnrichmentEngineBuilder {
+        EnrichmentEngine::builder().add_enricher(Arc::new(LocalHeuristicEnricher))
+    }
+
+    /// Configure enrichment once; provider budgets and caches survive requests.
+    pub fn with_enrichment(mut self, mode: EnrichmentMode, engine: EnrichmentEngine) -> Self {
+        self.enrichment_mode = mode;
+        self.enrichment = engine;
+        self
     }
 
     /// Explicitly select shadow/enforce mode for the packaged policy.
@@ -202,7 +240,7 @@ impl StandardPipeline {
         for alert in alerts {
             let fingerprint = alert.fingerprint();
             let mut result = self
-                .evaluate_case(std::slice::from_ref(&alert), &fingerprint, opts)
+                .evaluate_case(std::slice::from_ref(&alert), &fingerprint, opts, false)
                 .await?;
             result.alert = alert;
             evaluations.push(result);
@@ -223,7 +261,7 @@ impl StandardPipeline {
         for alert in alerts {
             let fingerprint = alert.fingerprint();
             prepared.push(
-                self.prepare_case(std::slice::from_ref(&alert), &fingerprint, opts)
+                self.prepare_case(std::slice::from_ref(&alert), &fingerprint, opts, false)
                     .await?,
             );
         }
@@ -286,6 +324,7 @@ impl StandardPipeline {
                 &fingerprint,
                 vec![alert],
                 trusted_facts.clone(),
+                !fixture,
             )
             .await?;
             if !case_ids.contains(&case_id) {
@@ -329,6 +368,25 @@ impl Enricher for LocalHeuristicEnricher {
 
     fn egress_class(&self) -> EgressClass {
         EgressClass::Local
+    }
+
+    fn cacheable(&self) -> bool {
+        false
+    }
+
+    async fn enrich_at(
+        &self,
+        entity: &triage_core::Entity,
+        _tenant: &str,
+        as_of: Option<DateTime<Utc>>,
+    ) -> triage_enrich::Result<Vec<Fact>> {
+        let mut facts = self.enrich(entity).await?;
+        if let Some(as_of) = as_of {
+            for fact in &mut facts {
+                fact.observed_at = as_of;
+            }
+        }
+        Ok(facts)
     }
 
     async fn enrich(&self, entity: &triage_core::Entity) -> triage_enrich::Result<Vec<Fact>> {
@@ -530,8 +588,11 @@ impl StandardPipeline {
         alerts: &[Alert],
         fingerprint: &str,
         opts: &EvalOptions,
+        allow_live: bool,
     ) -> Result<AlertEvaluation, PipelineError> {
-        let prepared = self.prepare_case(alerts, fingerprint, opts).await?;
+        let prepared = self
+            .prepare_case(alerts, fingerprint, opts, allow_live)
+            .await?;
         self.evaluate_prepared(prepared).await
     }
 
@@ -540,10 +601,12 @@ impl StandardPipeline {
         alerts: &[Alert],
         fingerprint: &str,
         opts: &EvalOptions,
+        allow_live: bool,
     ) -> Result<PreparedEvaluation, PipelineError> {
         let guard = assess_prompt_injection(alerts);
         let mut facts = Vec::new();
-        if opts.include_enrichment {
+        let mut enrichment_outcomes = Vec::new();
+        if opts.include_enrichment && self.enrichment_mode != EnrichmentMode::Off {
             let mut guard_fact = Fact::new(
                 "1triage_guard",
                 fingerprint,
@@ -561,16 +624,20 @@ impl StandardPipeline {
             guard_fact.observed_at = alerts[0].time;
             facts.push(guard_fact);
             facts.extend(opts.trusted_facts.clone());
-            let engine = EnrichmentEngine::from_enrichers(vec![Arc::new(LocalHeuristicEnricher)]);
             for alert in alerts {
-                let mut local_facts = engine
-                    .enrich_alert(alert, &EnrichmentOptions::default())
-                    .await
-                    .facts;
-                for fact in &mut local_facts {
-                    fact.observed_at = alert.time;
-                }
-                facts.extend(local_facts);
+                let options = EnrichmentOptions::default();
+                let report = if allow_live && self.enrichment_mode == EnrichmentMode::Live {
+                    self.enrichment.enrich_alert(alert, &options).await
+                } else {
+                    self.enrichment.enrich_alert_offline(alert, &options).await
+                };
+                facts.extend(report.facts.into_iter().filter(|fact| {
+                    !matches!(
+                        fact.key.as_str(),
+                        MISSING_ENRICHMENT_KEY | ENRICHMENT_ERROR_KEY
+                    )
+                }));
+                enrichment_outcomes.extend(report.outcomes);
             }
         }
         let mut builder = StateBuilder::default();
@@ -583,6 +650,7 @@ impl StandardPipeline {
         Ok(PreparedEvaluation {
             alert: alerts[0].clone(),
             facts,
+            enrichment_outcomes,
             state,
             guard,
         })
@@ -596,6 +664,7 @@ impl StandardPipeline {
         let PreparedEvaluation {
             alert,
             facts,
+            enrichment_outcomes,
             state,
             guard,
         } = prepared;
@@ -656,6 +725,7 @@ impl StandardPipeline {
             error_kind,
             error,
             facts,
+            enrichment_outcomes,
             state,
             guard,
             raw_answers,
@@ -674,6 +744,7 @@ impl StandardPipeline {
         fingerprint: &str,
         alerts: Vec<triage_core::Alert>,
         trusted_facts: Vec<Fact>,
+        allow_live: bool,
     ) -> Result<(), PipelineError> {
         let evaluation = self
             .evaluate_case(
@@ -683,6 +754,7 @@ impl StandardPipeline {
                     include_enrichment: true,
                     trusted_facts,
                 },
+                allow_live,
             )
             .await?;
         let injection_assessment = evaluation.guard;
@@ -692,6 +764,14 @@ impl StandardPipeline {
             .and_then(Answer::probability);
         let outcome = evaluation.policy;
         let facts = evaluation.facts;
+        let enrichment_outcomes: Vec<_> = evaluation
+            .enrichment_outcomes
+            .into_iter()
+            .map(|mut outcome| {
+                outcome.entity = hash_api_key(&outcome.entity);
+                outcome
+            })
+            .collect();
         let state = evaluation.state;
         let answers = evaluation.effective_answers;
         let model = evaluation.model.unwrap_or_else(|| ModelInfo {
@@ -715,6 +795,7 @@ impl StandardPipeline {
             "answers": answers,
             "raw_answers": evaluation.raw_answers,
             "facts": facts,
+            "enrichment_outcomes": enrichment_outcomes,
             "model": model,
             "usage": usage,
             "prompt_injection_guard": {

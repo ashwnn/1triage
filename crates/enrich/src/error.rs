@@ -19,12 +19,10 @@ pub enum EnrichError {
     #[error("http transport error: {0}")]
     Http(#[from] reqwest::Error),
     /// A provider returned a non-success HTTP status.
-    #[error("http status {status}: {body}")]
+    #[error("http status {status}")]
     HttpStatus {
         /// Numeric HTTP status.
         status: u16,
-        /// Truncated response body, useful for diagnostics.
-        body: String,
     },
     /// URL parsing failure.
     #[error("url error: {0}")]
@@ -44,6 +42,14 @@ pub enum EnrichError {
 }
 
 impl EnrichError {
+    pub(crate) fn public_detail(&self) -> String {
+        match self {
+            Self::HttpStatus { status } => format!("http_status_{status}"),
+            Self::Http(_) => "http_transport".into(),
+            Self::Json(_) | Self::InvalidResponse(_) => "invalid_response".into(),
+            _ => "adapter_failure".into(),
+        }
+    }
     /// Construct a provider-specific error.
     pub fn provider(message: impl Into<String>) -> Self {
         Self::Provider(message.into())

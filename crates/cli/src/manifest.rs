@@ -122,6 +122,9 @@ pub struct RunManifest {
     pub provider: String,
     /// SHA-256 of the runtime config file, if any.
     pub config_sha256: Option<String>,
+    /// SHA-256 of the exact bytes loaded for each pinned enrichment input.
+    #[serde(default)]
+    pub enrichment_sha256: BTreeMap<String, String>,
     /// Corpus digest.
     pub corpus: CorpusInfo,
     /// SHA-256 of the packaged question pack.
@@ -257,6 +260,8 @@ pub struct ManifestInit {
     pub arguments: Value,
     /// Config path, if any.
     pub config: Option<PathBuf>,
+    /// Pinned enrichment input hashes.
+    pub enrichment_sha256: BTreeMap<String, String>,
     /// Inline policy YAML from the config, if any.
     pub inline_policy: Option<String>,
     /// Corpus digest.
@@ -303,6 +308,7 @@ pub fn start(init: ManifestInit) -> Result<RunManifest> {
         }
         .into(),
         config_sha256: init.config.as_deref().map(file_sha256).transpose()?,
+        enrichment_sha256: init.enrichment_sha256,
         corpus: init.corpus,
         pack_sha256: sha256_hex(PACK_YAML),
         policy_sha256,

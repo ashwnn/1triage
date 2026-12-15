@@ -1,4 +1,3 @@
-use crate::facts::truncate_chars;
 use crate::{EnrichError, Result};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT};
 use serde::de::DeserializeOwned;
@@ -15,8 +14,9 @@ impl HttpJsonClient {
     pub(crate) fn new() -> Self {
         let client = reqwest::Client::builder()
             .user_agent(concat!("1triage-enrich/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .expect("static enrichment HTTP client configuration");
         Self { client }
     }
 
@@ -24,7 +24,13 @@ impl HttpJsonClient {
     where
         T: DeserializeOwned,
     {
-        let response = self.client.get(url).headers(headers).send().await?;
+        let response = self
+            .client
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(redact)?;
         decode_response(response).await
     }
 
@@ -43,7 +49,28 @@ impl HttpJsonClient {
             .headers(headers)
             .json(body)
             .send()
-            .await?;
+            .await
+            .map_err(redact)?;
+        decode_response(response).await
+    }
+
+    pub(crate) async fn post_form<T>(
+        &self,
+        url: &str,
+        headers: HeaderMap,
+        form: &[(&str, &str)],
+    ) -> Result<T>
+    where
+        T: DeserializeOwned,
+    {
+        let response = self
+            .client
+            .post(url)
+            .headers(headers)
+            .form(form)
+            .send()
+            .await
+            .map_err(redact)?;
         decode_response(response).await
     }
 }
@@ -54,26 +81,35 @@ impl Default for HttpJsonClient {
     }
 }
 
-async fn decode_response<T>(response: reqwest::Response) -> Result<T>
+fn redact(error: reqwest::Error) -> EnrichError {
+    EnrichError::Http(error.without_url())
+}
+
+async fn decode_response<T>(mut response: reqwest::Response) -> Result<T>
 where
     T: DeserializeOwned,
 {
     let status = response.status();
-    let bytes = response.bytes().await?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err(EnrichError::invalid_response(format!(
-            "response body exceeds {} bytes",
-            MAX_RESPONSE_BYTES
-        )));
-    }
     if !status.is_success() {
-        let body = truncate_chars(&String::from_utf8_lossy(&bytes), 512);
         return Err(EnrichError::HttpStatus {
             status: status.as_u16(),
-            body,
         });
     }
-    serde_json::from_slice(&bytes).map_err(EnrichError::from)
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(EnrichError::invalid_response("response exceeds size limit"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(redact)? {
+        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+            return Err(EnrichError::invalid_response("response exceeds size limit"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|_| EnrichError::invalid_response("unexpected JSON response"))
 }
 
 pub(crate) fn json_headers() -> HeaderMap {

@@ -143,8 +143,7 @@ def write_fixture_set(out: Path, rows: list[tuple[dict, dict]], report: dict, fo
         ids.add(fixture_id)
         (out / f"{fixture_id}.json").write_text(json.dumps(fixture, indent=2) + "\n")
         label_rows.append(label)
-    with (out / "labels.jsonl").open("w", encoding="utf-8", newline="
-") as handle:
+    with (out / "labels.jsonl").open("w", encoding="utf-8", newline="\n") as handle:
         for label in label_rows:
             handle.write(json.dumps(label) + "\n")
     report["fixture_count"] = len(rows)

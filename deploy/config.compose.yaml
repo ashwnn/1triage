@@ -34,6 +34,15 @@ providers:
   routing:
     default: mock-local
     fallback_chain: []
+enrichment:
+  mode: local
+  # To opt into passive external lookups, select live and enable providers.
+  providers:
+    greynoise:
+      enabled: false
+      # api_key_env: GREYNOISE_API_KEY  # optional; export it before starting Compose
+    hashlookup:
+      enabled: false
 policy:
   default_action: annotate
   policies:

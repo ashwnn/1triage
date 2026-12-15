@@ -44,6 +44,11 @@ docker compose --env-file .env up --build
 
 The bootstrap container hashes those keys into the SQLite volume before the server starts. Compose includes a local mock decision provider and receiver. The configured provider calls `mock-server:9000/decisions`, and escalations are delivered through the durable outbox to `mock-server:9000/webhook`.
 
+For GreyNoise Community lookups, select `enrichment.mode: live` and enable
+`greynoise` in `config.compose.yaml`. For authenticated lookups, also
+uncomment `api_key_env: GREYNOISE_API_KEY` and export that variable before
+launching Compose. The service passes it into the container.
+
 ## Helm skeleton
 
 Render locally:

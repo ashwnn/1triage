@@ -334,34 +334,7 @@ providers:
     key_fields: [fingerprint, pack_hash, model, model_version]
 
 enrichment:
-  enabled: true
-  concurrency: 2
-  fail_open: true
-  tiers:
-    tier0_always: true
-    tier1_latency_budget: "500ms"
-    tier2_enabled: false
-    tier2_requires_uncertainty: true
-    max_tier2_lookups_per_case: 0
-  cache:
-    backend: storage
-    default_ttl: "1h"
-    negative_ttl: "5m"
-    key_includes_entity_type: true
-  egress:
-    block_private_ips: true
-    block_loopback_and_link_local: true
-    block_internal_domains: true
-    internal_domain_suffixes: [".internal"]
-    never_upload_files: true
-    require_entity_type_allowlist: true
-  providers:
-    own-history:
-      type: internal_history
-      enabled: true
-      tier: 0
-      entity_types: [host, user, ip, domain, url, hash, process, cve, asset, email, cloud_account, other]
-      lookback: "30d"
+  mode: local
 
 policy:
   mode: enforce

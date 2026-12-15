@@ -183,7 +183,7 @@ Details: [docs/architecture.md](docs/architecture.md),
 | Wazuh integration (`plugins/wazuh`) | validated end to end against a real Wazuh 4.14.11 manager with scripted events ([evidence](eval/operational/wazuh-lab/RUN.md)) |
 | Other SIEM plugins (Sentinel, Elastic, Splunk, OpenSearch, Graylog) | artifacts and examples; not validated against live products |
 | Providers: OpenRouter, Foundry, Azure OpenAI, local, logprob, mock with fallback routing in runtime config; custom-mapping adapter and cascade/ensemble routing as library code | implemented; hosted adapters benchmarked on five datasets (see report); not yet load-tested in production |
-| Enrichment | the runtime uses local tier-0 facts and trusted fixture snapshots; external enrichment adapters (VirusTotal, AbuseIPDB, GreyNoise, MISP, GeoIP, …) exist as a library but are not yet wired into runtime configuration |
+| Enrichment | local by default; [configurable](docs/configuration.md#runtime-enrichment) tenant context, pinned files, opt-in passive lookups, a durable tenant-scoped cache, and per-case lookup audit metadata |
 | Provider-state redaction | implemented (`redaction:` config) |
 | Helm chart, Sentinel solution | skeletons |
 | Drift canary mode, enrichment leave-one-out ablation, Postgres | not implemented |

@@ -3,7 +3,7 @@ use crate::cache::{CacheEntry, CacheKey, EnrichmentCache, NEGATIVE_CACHE_KEY};
 use crate::facts::{error_fact, missing_fact, normalize_facts};
 use crate::privacy::PrivacyPolicy;
 use crate::{EgressClass, EnrichError, Enricher, EnrichmentTier};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -103,6 +103,12 @@ pub struct EnrichmentOutcome {
     pub facts_count: usize,
     /// Wall-clock duration in milliseconds.
     pub duration_ms: u64,
+    /// Time the lookup completed, including when satisfied by the cache.
+    pub retrieved_at: DateTime<Utc>,
+    /// Latest evidence time, preserved on cache hits.
+    pub observed_at: Option<DateTime<Utc>>,
+    /// Whether this lookup was satisfied by positive or negative cache.
+    pub cache_hit: bool,
 }
 
 /// Batch result. The batch itself is infallible: individual failures are
@@ -272,8 +278,42 @@ impl EnrichmentEngine {
         alert: &Alert,
         options: &EnrichmentOptions,
     ) -> EnrichmentReport {
-        self.enrich_entities(&alert.tenant_id, &alert.entities, options)
-            .await
+        self.enrich_alert_context(alert, options, true).await
+    }
+
+    /// Enrich alert context without invoking external adapters.
+    pub async fn enrich_alert_offline(
+        &self,
+        alert: &Alert,
+        options: &EnrichmentOptions,
+    ) -> EnrichmentReport {
+        self.enrich_alert_context(alert, options, false).await
+    }
+
+    async fn enrich_alert_context(
+        &self,
+        alert: &Alert,
+        options: &EnrichmentOptions,
+        allow_external: bool,
+    ) -> EnrichmentReport {
+        let mut entities = alert.entities.clone();
+        entities.extend(
+            alert
+                .mitre
+                .iter()
+                .map(|id| id.trim().to_ascii_uppercase())
+                .filter(|id| crate::adapters::snapshot::is_attack_id(id))
+                .take(32)
+                .map(|id| Entity::new(EntityType::Other, id)),
+        );
+        self.enrich_context(
+            &alert.tenant_id,
+            &entities,
+            options,
+            Some(alert.time),
+            allow_external,
+        )
+        .await
     }
 
     /// Enrich a single entity.
@@ -294,6 +334,18 @@ impl EnrichmentEngine {
         entities: &[Entity],
         options: &EnrichmentOptions,
     ) -> EnrichmentReport {
+        self.enrich_context(tenant_id, entities, options, None, true)
+            .await
+    }
+
+    async fn enrich_context(
+        &self,
+        tenant_id: &str,
+        entities: &[Entity],
+        options: &EnrichmentOptions,
+        as_of: Option<DateTime<Utc>>,
+        allow_external: bool,
+    ) -> EnrichmentReport {
         let entities = dedupe_entities(entities);
         let mut tier0 = Vec::new();
         let mut tier1 = Vec::new();
@@ -302,13 +354,16 @@ impl EnrichmentEngine {
 
         for entity in entities {
             for enricher in &self.shared.enrichers {
-                if !enricher.supports(entity.kind) {
+                if !enricher.supports(entity.kind)
+                    || (!allow_external && enricher.egress_class() == EgressClass::External)
+                {
                     continue;
                 }
                 let spec = TaskSpec {
                     id: next_id,
                     enricher: enricher.clone(),
                     entity: entity.clone(),
+                    as_of,
                 };
                 next_id += 1;
                 match enricher.tier() {
@@ -450,6 +505,12 @@ impl EnrichmentEngine {
                     crate::privacy::PrivacyBlockReason::InternalDomain => {
                         "internal domains/hostnames are never sent to external enrichers"
                     }
+                    crate::privacy::PrivacyBlockReason::SensitiveUrl => {
+                        "URLs carrying credentials, queries or fragments are not sent externally"
+                    }
+                    crate::privacy::PrivacyBlockReason::SensitiveEntity => {
+                        "entity type is not approved for external lookups"
+                    }
                 };
                 let fact = missing_fact(&provider, &entity, reason.as_str(), detail, Utc::now());
                 return TaskOutput::new(
@@ -465,7 +526,8 @@ impl EnrichmentEngine {
         }
 
         let mut cache_warning: Option<String> = None;
-        if let Some(cache) = &self.shared.cache {
+        let cacheable = spec.enricher.cacheable();
+        if let Some(cache) = self.shared.cache.as_ref().filter(|_| cacheable) {
             match cache.entries_for_entity(&tenant, &entity, &provider).await {
                 Ok(entries) => {
                     if let Some(hit) = cache_hit(entries) {
@@ -502,8 +564,8 @@ impl EnrichmentEngine {
                         };
                     }
                 }
-                Err(error) => {
-                    cache_warning = Some(format!("cache read failed: {error}"));
+                Err(_) => {
+                    cache_warning = Some("cache_read_failed".into());
                 }
             }
         }
@@ -513,12 +575,17 @@ impl EnrichmentEngine {
         let call_controller = controller.clone();
         let call_enricher = spec.enricher.clone();
         let call_entity = entity.clone();
+        let call_tenant = tenant.clone();
+        let as_of = spec.as_of;
         let call = async move {
             let permit = call_controller
                 .acquire()
                 .await
                 .map_err(CallFailure::Budget)?;
-            match call_enricher.enrich(&call_entity).await {
+            match call_enricher
+                .enrich_at(&call_entity, &call_tenant, as_of)
+                .await
+            {
                 Ok(facts) => {
                     permit.success();
                     Ok(facts)
@@ -534,12 +601,18 @@ impl EnrichmentEngine {
             Ok(Ok(raw_facts)) => {
                 let facts = normalize_facts(&provider, &entity, raw_facts);
                 if facts.is_empty() {
-                    let observed = Utc::now();
-                    if let Some(error) = self
-                        .store_negative(&tenant, &entity, &provider, observed)
-                        .await
-                    {
-                        cache_warning = merge_detail(cache_warning, error);
+                    let observed = if cacheable {
+                        Utc::now()
+                    } else {
+                        as_of.unwrap_or_else(Utc::now)
+                    };
+                    if cacheable {
+                        if let Some(error) = self
+                            .store_negative(&tenant, &entity, &provider, observed)
+                            .await
+                        {
+                            cache_warning = merge_detail(cache_warning, error);
+                        }
                     }
                     let fact = missing_fact(
                         &provider,
@@ -558,11 +631,13 @@ impl EnrichmentEngine {
                         started,
                     );
                 }
-                if let Some(error) = self
-                    .store_positive(&tenant, &entity, &provider, &facts)
-                    .await
-                {
-                    cache_warning = merge_detail(cache_warning, error);
+                if cacheable {
+                    if let Some(error) = self
+                        .store_positive(&tenant, &entity, &provider, &facts)
+                        .await
+                    {
+                        cache_warning = merge_detail(cache_warning, error);
+                    }
                 }
                 TaskOutput::new(
                     spec.id,
@@ -592,14 +667,15 @@ impl EnrichmentEngine {
                 )
             }
             Ok(Err(CallFailure::Provider(error))) => {
-                let fact = error_fact(&provider, &entity, "provider_error", error.to_string());
+                let detail = error.public_detail();
+                let fact = error_fact(&provider, &entity, "provider_error", &detail);
                 TaskOutput::new(
                     spec.id,
                     provider,
                     entity,
                     EnrichmentStatus::Error,
                     vec![fact],
-                    Some(error.to_string()),
+                    Some(detail),
                     started,
                 )
             }
@@ -661,11 +737,12 @@ impl EnrichmentEngine {
                 .unwrap_or_else(|_| chrono::Duration::seconds(1));
         for fact in facts {
             let key = CacheKey::new(tenant, entity, provider, fact.key.clone());
-            if let Err(error) = cache
+            if cache
                 .put(key, CacheEntry::positive(fact.clone(), expires_at))
                 .await
+                .is_err()
             {
-                return Some(format!("cache write failed: {error}"));
+                return Some("cache_write_failed".into());
             }
         }
         None
@@ -695,7 +772,7 @@ impl EnrichmentEngine {
             )
             .await
             .err()
-            .map(|error| format!("cache write failed: {error}"))
+            .map(|_| "cache_write_failed".into())
     }
 }
 
@@ -704,6 +781,7 @@ struct TaskSpec {
     id: usize,
     enricher: Arc<dyn Enricher>,
     entity: Entity,
+    as_of: Option<DateTime<Utc>>,
 }
 
 struct TaskOutput {
@@ -724,6 +802,17 @@ impl TaskOutput {
         started: Instant,
     ) -> Self {
         let facts_count = facts.len();
+        let cache_hit = matches!(
+            status,
+            EnrichmentStatus::CacheHit | EnrichmentStatus::NegativeCacheHit
+        );
+        let observed_at = match status {
+            EnrichmentStatus::Success
+            | EnrichmentStatus::CacheHit
+            | EnrichmentStatus::NoData
+            | EnrichmentStatus::NegativeCacheHit => facts.iter().map(|fact| fact.observed_at).max(),
+            _ => None,
+        };
         Self {
             task_id,
             facts,
@@ -735,6 +824,9 @@ impl TaskOutput {
                 detail,
                 facts_count,
                 duration_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                retrieved_at: Utc::now(),
+                observed_at,
+                cache_hit,
             },
         }
     }
@@ -754,6 +846,9 @@ impl TaskOutput {
                 detail: Some(detail),
                 facts_count,
                 duration_ms: 0,
+                retrieved_at: Utc::now(),
+                observed_at: None,
+                cache_hit: false,
             },
         }
     }
@@ -772,6 +867,9 @@ impl TaskOutput {
                 detail: Some(detail.to_string()),
                 facts_count: 1,
                 duration_ms: 0,
+                retrieved_at: Utc::now(),
+                observed_at: None,
+                cache_hit: false,
             },
         }
     }

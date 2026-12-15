@@ -151,8 +151,13 @@ pub async fn run(args: ReplayArgs) -> Result<i32> {
     let (units, malformed) = parse_lines(&text);
     let line_count = units.len() + malformed.len();
     let pipeline = session::pipeline_under_test(args.scoring.config.as_deref())?;
-    let prepared =
-        scoring::prepare_units("replay", &args.source, units, &pipeline.pipeline).await?;
+    let prepared = scoring::prepare_units(
+        pipeline.tenant.as_deref().unwrap_or("replay"),
+        &args.source,
+        units,
+        &pipeline.pipeline,
+    )
+    .await?;
     if prepared.units.is_empty() {
         bail!(
             "no alerts parsed from {} ({} malformed lines, {} normalization errors)",

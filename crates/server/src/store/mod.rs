@@ -1,6 +1,10 @@
 //! Durable SQLite storage for alerts, cases, delivery state, verdicts, and audit events.
 
+mod enrichment_cache;
+mod enrichment_context;
 mod schema;
+
+pub use enrichment_context::StoreContextEnricher;
 
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -796,7 +800,7 @@ impl Store {
                 signal.id,
                 signal.tenant_id,
                 signal.entity_type,
-                signal.entity,
+                signal_entity_value(&signal.entity_type, &signal.entity),
                 signal.key,
                 serde_json::to_string(&signal.value)?,
                 signal.source,
@@ -820,13 +824,19 @@ impl Store {
         let mut stmt = conn.prepare(
             "SELECT id, tenant_id, entity_type, entity, key, value_json, source, starts_at, ends_at, created_at
              FROM signals
-             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3
+             WHERE tenant_id = ?1 AND entity_type = ?2
+               AND (entity = ?3 OR (?2 IN ('host', 'domain') AND lower(rtrim(trim(entity), '.')) = ?3))
                AND (starts_at IS NULL OR starts_at <= ?4)
                AND (ends_at IS NULL OR ends_at >= ?4)
              ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map(
-            params![tenant_id, entity_type, entity, now],
+            params![
+                tenant_id,
+                entity_type,
+                signal_entity_value(entity_type, entity),
+                now
+            ],
             signal_from_row,
         )?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -893,7 +903,7 @@ impl Store {
         let conn = self.lock();
         conn.query_row(
             "SELECT value_json, confidence, observed_at FROM enrichment_cache
-             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3 AND source = ?4 AND key = ?5 AND expires_at > ?6",
+             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3 AND source = ?4 AND key = ?5 AND julianday(expires_at) > julianday(?6)",
             params![
                 tenant_id,
                 entity_type,
@@ -905,14 +915,20 @@ impl Store {
             |row| {
                 let value_json: String = row.get(0)?;
                 let observed: String = row.get(2)?;
-                Ok((
-                    serde_json::from_str(&value_json).map_err(json_row_err)?,
-                    row.get(1)?,
-                    parse_time(&observed)?,
-                ))
+                match serde_json::from_str::<triage_enrich::CacheEntry>(&value_json) {
+                    Ok(triage_enrich::CacheEntry::Positive { fact, .. }) =>
+                        Ok(Some((fact.value, fact.confidence, fact.observed_at))),
+                    Ok(triage_enrich::CacheEntry::Negative { .. }) => Ok(None),
+                    Err(_) => Ok(Some((
+                        serde_json::from_str(&value_json).map_err(json_row_err)?,
+                        row.get(1)?,
+                        parse_time(&observed)?,
+                    ))),
+                }
             },
         )
         .optional()
+        .map(Option::flatten)
         .map_err(StoreError::from)
     }
 
@@ -1034,6 +1050,18 @@ fn parse_scopes(scopes: &str) -> Vec<String> {
         .filter(|scope| !scope.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn signal_entity_value<'a>(kind: &str, value: &'a str) -> std::borrow::Cow<'a, str> {
+    if matches!(kind, "host" | "domain") {
+        value
+            .trim_matches(' ')
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .into()
+    } else {
+        value.into()
+    }
 }
 
 fn parse_time(value: &str) -> std::result::Result<DateTime<Utc>, rusqlite::Error> {
