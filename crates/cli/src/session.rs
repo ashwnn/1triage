@@ -53,6 +53,7 @@ pub fn pipeline_under_test(config: Option<&Path>) -> Result<PipelineUnderTest> {
             if let Some(redaction) = runtime.redaction.clone() {
                 pipeline = pipeline.with_redaction(redaction)?;
             }
+            pipeline = runtime.enrichment.configure(pipeline, false)?;
             Ok(PipelineUnderTest {
                 pipeline: Arc::new(pipeline),
                 inline_policy: runtime.inline_policy_yaml.clone(),

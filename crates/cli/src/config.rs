@@ -4,6 +4,7 @@
 //! `docs/configuration.md`: server/storage/auth, decision-provider adapters
 //! and fallback routing, sinks, outbox workers, policy selection, and shadow
 //! mode. Unknown top-level sections are warned about; adapter keys are strict.
+use crate::enrichment_config::EnrichmentConfig;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value as JsonValue;
 use serde_yaml::Value;
@@ -41,6 +42,8 @@ pub struct RuntimeConfig {
     pub inline_policy_yaml: Option<String>,
     /// Optional provider-state redaction.
     pub redaction: Option<RedactionConfig>,
+    /// Optional enrichment engine configuration.
+    pub enrichment: EnrichmentConfig,
     /// Provider routing plan.
     pub provider: Arc<dyn DecisionProvider>,
     /// Configured delivery sinks by logical name.
@@ -101,6 +104,7 @@ fn runtime_from_yaml(yaml: Value) -> Result<RuntimeConfig> {
                             | "sinks"
                             | "outbox"
                             | "redaction"
+                            | "enrichment"
                     )
                 )
             })
@@ -114,6 +118,12 @@ fn runtime_from_yaml(yaml: Value) -> Result<RuntimeConfig> {
         }
     }
     let redaction = parse_redaction(&yaml)?;
+    let enrichment = match yaml.get("enrichment") {
+        None => EnrichmentConfig::default(),
+        Some(section) => {
+            serde_yaml::from_value(section.clone()).context("invalid enrichment configuration")?
+        }
+    };
 
     let server = yaml.get("server").cloned().unwrap_or(Value::Null);
     let service = yaml.get("service").cloned().unwrap_or(Value::Null);
@@ -230,6 +240,7 @@ fn runtime_from_yaml(yaml: Value) -> Result<RuntimeConfig> {
         bootstrap_keys,
         inline_policy_yaml,
         redaction,
+        enrichment,
         provider,
         sinks,
         worker_count,

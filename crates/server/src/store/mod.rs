@@ -1,6 +1,10 @@
 //! Durable SQLite storage for alerts, cases, delivery state, verdicts, and audit events.
 
+mod enrichment_cache;
+mod enrichment_context;
 mod schema;
+
+pub use enrichment_context::StoreContextEnricher;
 
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -893,7 +897,7 @@ impl Store {
         let conn = self.lock();
         conn.query_row(
             "SELECT value_json, confidence, observed_at FROM enrichment_cache
-             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3 AND source = ?4 AND key = ?5 AND expires_at > ?6",
+             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3 AND source = ?4 AND key = ?5 AND julianday(expires_at) > julianday(?6)",
             params![
                 tenant_id,
                 entity_type,
@@ -905,14 +909,20 @@ impl Store {
             |row| {
                 let value_json: String = row.get(0)?;
                 let observed: String = row.get(2)?;
-                Ok((
-                    serde_json::from_str(&value_json).map_err(json_row_err)?,
-                    row.get(1)?,
-                    parse_time(&observed)?,
-                ))
+                match serde_json::from_str::<triage_enrich::CacheEntry>(&value_json) {
+                    Ok(triage_enrich::CacheEntry::Positive { fact, .. }) =>
+                        Ok(Some((fact.value, fact.confidence, fact.observed_at))),
+                    Ok(triage_enrich::CacheEntry::Negative { .. }) => Ok(None),
+                    Err(_) => Ok(Some((
+                        serde_json::from_str(&value_json).map_err(json_row_err)?,
+                        row.get(1)?,
+                        parse_time(&observed)?,
+                    ))),
+                }
             },
         )
         .optional()
+        .map(Option::flatten)
         .map_err(StoreError::from)
     }
 

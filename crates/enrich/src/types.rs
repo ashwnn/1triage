@@ -66,4 +66,19 @@ pub trait Enricher: Send + Sync {
     /// file intelligence adapters must look hashes up and must never upload file
     /// bytes or file contents.
     async fn enrich(&self, entity: &Entity) -> Result<Vec<Fact>>;
+
+    /// Lookup with tenant and alert-time context. Static adapters may ignore context.
+    async fn enrich_at(
+        &self,
+        entity: &Entity,
+        _tenant: &str,
+        _as_of: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Vec<Fact>> {
+        self.enrich(entity).await
+    }
+
+    /// Historical and mutable local context must not use time-independent cache keys.
+    fn cacheable(&self) -> bool {
+        true
+    }
 }

@@ -18,6 +18,31 @@ use triage_enrich::{EgressClass, Enricher, EnrichmentTier};
 
 type Hits = Arc<Mutex<Vec<HashMap<String, String>>>>;
 
+#[tokio::test]
+async fn transport_caps_bodies_and_never_propagates_response_text_or_follows_redirects() {
+    use axum::http::StatusCode;
+    use axum::response::Redirect;
+    let app = Router::new()
+        .route("/large", get(|| async { "x".repeat(2 * 1024 * 1024 + 1) }))
+        .route(
+            "/rate",
+            get(|| async { (StatusCode::TOO_MANY_REQUESTS, "sensitive-marker") }),
+        )
+        .route("/redirect", get(|| async { Redirect::temporary("/large") }));
+    let base = spawn_mock(app).await;
+    let ip = Entity::new(EntityType::Ip, "8.8.8.8");
+    for (path, expected) in [
+        ("large", "response exceeds size limit"),
+        ("rate", "http status 429"),
+        ("redirect", "http status 307"),
+    ] {
+        let adapter = AbuseIpDbEnricher::new("test-key").with_endpoint(format!("{base}/{path}"));
+        let error = adapter.enrich(&ip).await.unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("sensitive-marker"));
+    }
+}
+
 async fn spawn_mock(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -88,6 +113,9 @@ async fn abuseipdb_wire_shape_and_typed_parsing() {
     assert!(facts
         .iter()
         .any(|fact| fact.key == "abuse_confidence_score" && fact.value == json!(91)));
+    assert!(facts
+        .iter()
+        .any(|fact| fact.key == "abuse_confidence" && fact.value == json!(91)));
     assert!(facts
         .iter()
         .any(|fact| fact.key == "abuseipdb_total_reports" && fact.value == json!(17)));

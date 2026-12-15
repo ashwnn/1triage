@@ -12,6 +12,10 @@ pub enum PrivacyBlockReason {
     InternalIp,
     /// A configured or conventional internal domain/hostname.
     InternalDomain,
+    /// URL contains credentials, query parameters or a fragment, or is not HTTP(S).
+    SensitiveUrl,
+    /// The entity type is not approved for external lookups.
+    SensitiveEntity,
 }
 
 impl PrivacyBlockReason {
@@ -20,6 +24,8 @@ impl PrivacyBlockReason {
         match self {
             Self::InternalIp => "internal_ip",
             Self::InternalDomain => "internal_domain",
+            Self::SensitiveUrl => "sensitive_url",
+            Self::SensitiveEntity => "sensitive_entity",
         }
     }
 }
@@ -81,9 +87,36 @@ impl PrivacyPolicy {
         }
 
         if let Some(domain) = entity_domain(entity) {
-            if self.is_internal_domain(&domain, entity.kind) {
+            let kind = if entity.kind == EntityType::Url {
+                EntityType::Domain
+            } else {
+                entity.kind
+            };
+            if self.is_internal_domain(&domain, kind) {
                 return Some(PrivacyBlockReason::InternalDomain);
             }
+        }
+        if entity.kind == EntityType::Url
+            && !Url::parse(entity.value.trim()).ok().is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            })
+        {
+            return Some(PrivacyBlockReason::SensitiveUrl);
+        }
+        if !matches!(
+            entity.kind,
+            EntityType::Ip
+                | EntityType::Domain
+                | EntityType::Url
+                | EntityType::Hash
+                | EntityType::Cve
+        ) {
+            return Some(PrivacyBlockReason::SensitiveEntity);
         }
         None
     }

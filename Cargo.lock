@@ -1747,6 +1747,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "triage-core",
+ "triage-enrich",
  "triage-eval",
  "triage-ingest",
  "triage-providers",

@@ -95,6 +95,7 @@ impl Enricher for AbuseIpDbEnricher {
         let mut facts = Vec::new();
         if let Some(score) = data.abuse_confidence_score {
             push(&mut facts, entity, "abuse_confidence_score", score.into());
+            push(&mut facts, entity, "abuse_confidence", score.into());
         }
         if let Some(whitelisted) = data.is_whitelisted {
             push(

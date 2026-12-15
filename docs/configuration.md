@@ -14,7 +14,7 @@ field is implemented. Unknown keys are generally ignored, except under
 
 | Status | Current behavior and examples |
 | --- | --- |
-| Implemented | `mode`, `server.bind`/`public_base_url`, `storage.sqlite.path`, default tenant and bootstrap bearer keys, provider adapters and fallback routing, inline policies, supported webhook sinks, outbox `worker_count`/`poll_interval`, provider-state `redaction`, and fail-closed environment interpolation. |
+| Implemented | `mode`, `server.bind`/`public_base_url`, `storage.sqlite.path`, default tenant and bootstrap bearer keys, provider adapters and fallback routing, inline policies, supported webhook sinks, outbox `worker_count`/`poll_interval`, provider-state `redaction`, `enrichment`, and fail-closed environment interpolation. |
 | Implemented (logprob) | `base_url`, `model`, `api_key`, `timeout`, `top_logprobs`, and `extra_body` for an enabled `type: logprob` adapter. |
 | Parsed but ignored | Target-only settings outside provider adapters, such as `server.read_timeout`, `ingest.*.field_map`, and `outbox.backoff`. Unknown top-level sections generate a warning. |
 | Not implemented | The target `redaction.patterns`/`apply_before`/`tokenisation` schema, configurable enrichment-source ablation, and the target schema's general allowlists/retention controls. Unknown redaction keys are rejected rather than ignored. |
@@ -46,6 +46,87 @@ entities and occurrences of those values; arbitrary unidentified names need
 regex rules. Token mappings are scoped to each provider request. Stored alerts
 and outbound case payloads can retain original values inside the trust boundary;
 this setting redacts provider state, not outbound cases or logs.
+
+## Runtime enrichment
+
+Enrichment has its own `enrichment.mode`, independent of shadow/enforce mode.
+
+| Mode | Behavior |
+| --- | --- |
+| `off` | No enrichment facts or lookups. The deterministic injection guard still evaluates the alert. |
+| `local` (default) | Local heuristics and optionally operator-supplied files and SQLite context. No enrichment requests leave the service. |
+| `live` | Local mode plus enabled passive providers on ingestion. Setting this mode does not enable any provider by itself. |
+| `frozen` | Local heuristics and configured immutable snapshots; no live providers or mutable SQLite context. |
+
+`eval` and `replay` can use configured files and trusted fixtures but never
+access live enrichment or the serving database. A `live` configuration
+is treated as `local` by those commands, without resolving any enrichment
+credentials. `analyze` consumes saved scores only. Don't enrich historical
+benchmark alerts with current reputation.
+
+### Local files and history
+
+- `allowlist`: tenant-scoped CSV or JSON accepted by the built-in allowlist
+  adapter. CSV uses `entity_type,value,classification,label`; configure
+  `path`, `captured_at` (RFC 3339), and `tenant`.
+- `geoip` is MaxMind MMDB, `kev` is the CISA catalog JSON, and `epss` is
+  FIRST CSV or JSON. Each takes `path`, `captured_at`, and an optional
+  `tenant`. Set capture times to when the data was available, not when a
+  historical alert occurred. The engine skips a snapshot captured after the
+  alert timestamp.
+- `context_snapshot` points to a JSON file with `captured_at` and typed
+  `records`. Asset, egress, and maintenance entries require a tenant;
+  other records may be shared. For example:
+
+```json
+{
+  "captured_at": "2026-01-01T00:00:00Z",
+  "records": [
+    {"kind":"asset","tenant":"default","entity_type":"host","entity":"web01","asset_role":"web","criticality":"high"},
+    {"kind":"egress","tenant":"default","entity_type":"ip","entity":"192.0.2.20","corporate_egress":true},
+    {"kind":"maintenance","tenant":"default","entity_type":"host","entity":"web01","change_id":"CHG-123","starts_at":"2026-01-02T01:00:00Z","ends_at":"2026-01-02T02:00:00Z"},
+    {"kind":"known_good_hash","entity_type":"hash","entity":"0123456789abcdef0123456789abcdef"},
+    {"kind":"asn","entity_type":"ip","entity":"192.0.2.20","asn":64500,"asn_type":"enterprise"},
+    {"kind":"attack","entity_type":"other","entity":"T1059","name":"Command and Scripting Interpreter","tactics":["execution"]}
+  ]
+}
+```
+
+`store_context: true` additionally reads tenant-scoped active SQLite
+signals as of the alert time (typed CMDB asset/criticality, egress and
+maintenance fields) and the latest prior disposition per matching case in a
+bounded time window. It omits history facts when no matching disposition exists.
+Paths are relative to the process working directory or absolute.
+
+### Live passive providers
+
+Use provider names as keys under `enrichment.providers`; each requires
+`enabled: true` to run. Set `api_key_env` to a bare environment variable
+**name**, not the credential or a `${...}` expression.
+
+| Provider | Credential / notes |
+| --- | --- |
+| `abuseipdb`, `greynoise`, `virustotal` | API key for AbuseIPDB and VirusTotal; optional key for GreyNoise Community. Check commercial-use terms before enabling public API tiers. |
+| `threatfox`, `urlhaus`, `malwarebazaar` | abuse.ch Auth-Key; IOC, URL/host or hash metadata only. |
+| `rdap`, `shodan`, `hashlookup` | No key. RDAP uses fixed .com, .net and .org registry endpoints; Shodan uses InternetDB; CIRCL is limited to matched NSRL reference hashes for `known_good`. |
+| `ipinfo`, `otx` | IPinfo Lite token or OTX API key. |
+| `misp` | API key and an administrator-configured fixed HTTPS attribute-search `endpoint`. |
+
+Provider timeouts, request limits, and positive/negative cache TTLs are
+configurable per provider. Defaults: 1 s timeout, 4 requests/minute, 100/day,
+2 concurrent calls, 6 h positive TTL, 10 min authoritative no-data TTL, and a
+shared 1.5 s enrichment deadline per alert. Cache entries are tenant-scoped.
+Timeouts, rate limits, and provider errors are not cached as negative results.
+SQLite case decisions store lookup status, a hashed entity reference, evidence
+and retrieval times, and whether the cache was used. Diagnostic bodies and
+credentials are not persisted. Missing enrichment does not stop triage.
+
+Private/internal addresses and domains, identity fields and URLs with userinfo,
+queries or fragments are not sent to external providers. Configure
+`internal_domain_suffixes` for your organization. Lookups never fetch alert
+URLs, upload files, or submit objects to a scan service. An external provider
+still learns each allowed indicator it receives; enable sources according to
+your data-sharing policy.
 
 ## Complete annotated example
 
@@ -345,143 +426,31 @@ providers:
       - model_version
 
 enrichment:
-  enabled: true
-  concurrency: 8
-  fail_open: true                       # missing enrichment never blocks triage
-
-  tiers:
-    tier0_always: true
-    tier1_latency_budget: "1500ms"
-    tier2_enabled: true
-    tier2_requires_uncertainty: true
-    max_tier2_lookups_per_case: 3
-
-  cache:
-    backend: storage
-    default_ttl: "6h"
-    negative_ttl: "15m"
-    key_includes_entity_type: true
-
-  egress:
-    block_private_ips: true
-    block_loopback_and_link_local: true
-    block_internal_domains: true
-    internal_domain_suffixes:
-      - ".corp.example"
-      - ".internal"
-    never_upload_files: true
-    require_entity_type_allowlist: true
-
+  mode: local                        # off | local | live | frozen
+  store_context: false               # opt in to SQLite signals and prior dispositions
+  # context_snapshot: "/etc/1triage/context.json"
+  # allowlist:
+  #   path: "/etc/1triage/approved-egress.csv"
+  #   captured_at: "2026-01-01T00:00:00Z"
+  #   tenant: default
+  # geoip, kev, epss have the same path/captured_at shape
+  internal_domain_suffixes: [".corp.example"]
+  tier1_budget_ms: 1500
   providers:
-    own-history:
-      type: internal_history
-      enabled: true
-      tier: 0
-      entity_types: [host, user, ip, domain, url, hash, process, cve, asset, email, cloud_account, other]
-      lookback: "30d"
-
-    geoip:
-      type: maxmind_geoip
-      enabled: true
-      tier: 0
-      entity_types: [ip]
-      database_path: "/var/lib/1triage/GeoLite2-City.mmdb"
-      cache_ttl: "24h"
-
-    cisa-kev:
-      type: cisa_kev
-      enabled: true
-      tier: 0
-      entity_types: [cve]
-      refresh_interval: "24h"
-      cache_ttl: "24h"
-
-    epss:
-      type: epss
-      enabled: true
-      tier: 0
-      entity_types: [cve]
-      refresh_interval: "24h"
-      cache_ttl: "24h"
-
-    abuseipdb:
-      type: abuseipdb
-      enabled: false
-      tier: 1
-      entity_types: [ip]
-      api_key: "${ABUSEIPDB_API_KEY}"    # secret-ref
-      timeout: "1s"
-      cache_ttl: "6h"
-      negative_cache_ttl: "15m"
-      rate_limit:
-        requests_per_minute: 60
-      quota:
-        per_day: 1000
-      circuit_breaker:
-        failure_threshold: 5
-        open_for: "5m"
-
     greynoise:
-      type: greynoise
       enabled: false
-      tier: 1
-      entity_types: [ip]
-      api_key: "${GREYNOISE_API_KEY}"    # secret-ref
-      timeout: "1s"
-      cache_ttl: "6h"
-      rate_limit:
-        requests_per_minute: 60
-      quota:
-        per_day: 1000
-
-    virustotal:
-      type: virustotal
+      api_key_env: GREYNOISE_API_KEY  # optional for the Community endpoint
+      timeout_ms: 1000
+      requests_per_minute: 4
+      daily_quota: 100
+      max_concurrency: 2
+      cache_ttl_secs: 21600
+      negative_cache_ttl_secs: 600
+    threatfox:
       enabled: false
-      tier: 1
-      entity_types: [ip, domain, url, hash]
-      api_key: "${VIRUSTOTAL_API_KEY}"   # secret-ref
-      timeout: "1500ms"
-      cache_ttl: "6h"
-      negative_cache_ttl: "30m"
-      upload_files: false                 # must remain false; hashes only
-      rate_limit:
-        requests_per_minute: 4
-      quota:
-        per_day: 500
-      cost_cap:
-        currency: USD
-        per_day: "25.00"
-
-    misp:
-      type: misp
+      api_key_env: ABUSE_CH_AUTH_KEY
+    hashlookup:
       enabled: false
-      tier: 1
-      base_url: "https://misp.example.internal"
-      api_key: "${MISP_API_KEY}"         # secret-ref
-      verify_tls: true
-      entity_types: [ip, domain, url, hash, cve]
-      timeout: "1500ms"
-      cache_ttl: "1h"
-
-    entra-id:
-      type: entra_id
-      enabled: false
-      tier: 1
-      entity_types: [user]
-      tenant_id: "${AZURE_TENANT_ID}"     # env-ref, usually not secret
-      client_id: "${AZURE_CLIENT_ID}"     # env-ref, usually not secret
-      client_secret: "${AZURE_CLIENT_SECRET}"  # secret-ref; omit when using managed identity
-      cache_ttl: "15m"
-      timeout: "1s"
-
-    crown-jewel-csv:
-      type: csv_custom
-      enabled: false
-      tier: 0
-      entity_types: [host, user]
-      path: "/etc/1triage/crown-jewels.csv"
-      key_column: "entity"
-      refresh_interval: "5m"
 
 policy:
   # Policy semantics mirror packs/soc-triage/v1/policy.yaml: first matching

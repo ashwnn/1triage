@@ -16,6 +16,7 @@ use triage_core::{Entity, EntityType, Fact};
 pub struct VirusTotalEnricher {
     api_key: String,
     endpoint_templates: HashMap<EntityType, String>,
+    tier: EnrichmentTier,
     http: HttpJsonClient,
 }
 
@@ -43,8 +44,15 @@ impl VirusTotalEnricher {
         Self {
             api_key: api_key.into(),
             endpoint_templates,
+            tier: EnrichmentTier::Tier2,
             http: HttpJsonClient::new(),
         }
+    }
+
+    /// Opt into a different execution tier.
+    pub fn with_tier(mut self, tier: EnrichmentTier) -> Self {
+        self.tier = tier;
+        self
     }
 
     /// Override the exact endpoint template for one entity type.
@@ -69,7 +77,7 @@ impl Enricher for VirusTotalEnricher {
     }
 
     fn tier(&self) -> EnrichmentTier {
-        EnrichmentTier::Tier2
+        self.tier
     }
 
     fn egress_class(&self) -> EgressClass {
@@ -94,6 +102,8 @@ impl Enricher for VirusTotalEnricher {
         let stats = attributes.last_analysis_stats;
         let mut facts = Vec::new();
         if let Some(stats) = stats {
+            push(&mut facts, entity, "detections", stats.malicious.into());
+            push(&mut facts, entity, "positives", stats.malicious.into());
             let total = stats
                 .harmless
                 .saturating_add(stats.malicious)
