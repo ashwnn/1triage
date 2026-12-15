@@ -111,7 +111,7 @@ async fn store_context_reads_only_valid_tenant_signals_and_as_of_dispositions() 
             id: "maintenance".into(),
             tenant_id: "t1".into(),
             entity_type: "host".into(),
-            entity: "web01".into(),
+            entity: "WEB01.".into(),
             key: "change_window".into(),
             value: json!(true),
             source: "signals".into(),
@@ -120,6 +120,19 @@ async fn store_context_reads_only_valid_tenant_signals_and_as_of_dispositions() 
             created_at: now,
         })
         .unwrap();
+    let signals = store.active_signals("t1", "host", "WEB01.").unwrap();
+    assert_eq!(signals[0].entity, "web01");
+    store
+        .lock()
+        .execute(
+            "UPDATE signals SET entity = 'WEB01.' WHERE id = 'maintenance'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        store.active_signals("t1", "host", "web01").unwrap().len(),
+        1
+    );
     let adapter = StoreContextEnricher::new(store);
     let at = verdict.created_at + chrono::Duration::minutes(1);
     let facts = adapter.enrich_at(&host, "t1", Some(at)).await.unwrap();
@@ -128,7 +141,7 @@ async fn store_context_reads_only_valid_tenant_signals_and_as_of_dispositions() 
         .any(|fact| fact.key == "prior_fp_30d" && fact.value == 1));
     assert!(facts
         .iter()
-        .any(|fact| fact.key == "change_window" && fact.value == true));
+        .any(|fact| fact.entity == "web01" && fact.key == "change_window" && fact.value == true));
     assert!(adapter
         .enrich_at(&host, "t2", Some(at))
         .await

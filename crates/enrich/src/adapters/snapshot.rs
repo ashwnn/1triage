@@ -205,8 +205,12 @@ pub(crate) fn is_attack_id(id: &str) -> bool {
 impl ContextSnapshot {
     /// Read a JSON snapshot and index typed records by canonical entity.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
-        let file: SnapshotFile =
-            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        Self::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))
+    }
+
+    /// Read a JSON snapshot from an already opened input.
+    pub fn from_reader(reader: impl std::io::Read) -> Result<Self> {
+        let file: SnapshotFile = serde_json::from_reader(reader)?;
         let mut records: HashMap<_, Vec<_>> = HashMap::new();
         let mut kinds = HashSet::new();
         for record in file.records {

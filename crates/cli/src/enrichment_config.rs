@@ -2,9 +2,10 @@ use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use triage_core::sha256_hex;
 use triage_enrich::adapters::{
     AbuseIpDbEnricher, AllowlistEnricher, ContextSnapshot, EpssEnricher, GeoIpEnricher,
     GreyNoiseEnricher, KevEnricher, MispEnricher, PassiveEnricher, PassiveSource, PinnedEnricher,
@@ -53,22 +54,52 @@ struct ProviderConfig {
 }
 
 impl EnrichmentConfig {
+    pub(crate) fn parse(section: &serde_yaml::Value) -> Result<Self> {
+        const LEGACY: &[&str] = &[
+            "enabled",
+            "concurrency",
+            "fail_open",
+            "tiers",
+            "cache",
+            "egress",
+        ];
+        if let Some(mapping) = section.as_mapping() {
+            let keys: Vec<_> = mapping
+                .keys()
+                .filter_map(serde_yaml::Value::as_str)
+                .collect();
+            if keys.iter().any(|key| LEGACY.contains(key))
+                && keys.len() == mapping.len()
+                && keys
+                    .iter()
+                    .all(|key| LEGACY.contains(key) || *key == "providers")
+            {
+                eprintln!("[1triage] warning: legacy enrichment configuration is ignored; using local mode. See docs/configuration.md to migrate.");
+                return Ok(Self::default());
+            }
+        }
+        serde_yaml::from_value(section.clone()).context("invalid enrichment configuration")
+    }
+
     pub(crate) fn configure(
         &self,
         pipeline: StandardPipeline,
         serve: bool,
-    ) -> Result<StandardPipeline> {
+    ) -> Result<(StandardPipeline, BTreeMap<String, String>)> {
         let mode = match (serve, self.mode) {
             (false, EnrichmentMode::Live) => EnrichmentMode::Local,
             (_, mode) => mode,
         };
         let mut builder = StandardPipeline::enrichment_builder();
+        let mut hashes = BTreeMap::new();
         if mode == EnrichmentMode::Off {
-            return Ok(pipeline.with_enrichment(mode, builder.build()));
+            return Ok((pipeline.with_enrichment(mode, builder.build()), hashes));
         }
         if let Some(path) = &self.context_snapshot {
+            let bytes = read_pinned("context_snapshot", path, &mut hashes)?;
             builder = builder.add_enricher(Arc::new(
-                ContextSnapshot::from_path(path).context("load enrichment context snapshot")?,
+                ContextSnapshot::from_reader(bytes.as_slice())
+                    .context("load enrichment context snapshot")?,
             ));
         }
         if let Some(file) = &self.allowlist {
@@ -78,20 +109,27 @@ impl EnrichmentConfig {
                     .is_some_and(|tenant| !tenant.trim().is_empty()),
                 "enrichment allowlist requires a tenant"
             );
-            builder = builder.add_enricher(Arc::new(
-                file.load(|path| AllowlistEnricher::from_path(path))?,
-            ));
+            builder =
+                builder.add_enricher(Arc::new(file.load("allowlist", &mut hashes, |bytes| {
+                    Ok(AllowlistEnricher::from_str_auto(std::str::from_utf8(
+                        &bytes,
+                    )?)?)
+                })?));
         }
         if let Some(file) = &self.geoip {
-            builder = builder.add_enricher(Arc::new(file.load(|path| GeoIpEnricher::open(path))?));
+            builder = builder.add_enricher(Arc::new(file.load("geoip", &mut hashes, |bytes| {
+                Ok(GeoIpEnricher::from_bytes(bytes)?)
+            })?));
         }
         if let Some(file) = &self.kev {
-            builder =
-                builder.add_enricher(Arc::new(file.load(|path| KevEnricher::from_path(path))?));
+            builder = builder.add_enricher(Arc::new(file.load("kev", &mut hashes, |bytes| {
+                Ok(KevEnricher::from_json_str(std::str::from_utf8(&bytes)?)?)
+            })?));
         }
         if let Some(file) = &self.epss {
-            builder =
-                builder.add_enricher(Arc::new(file.load(|path| EpssEnricher::from_path(path))?));
+            builder = builder.add_enricher(Arc::new(file.load("epss", &mut hashes, |bytes| {
+                Ok(EpssEnricher::from_str_auto(std::str::from_utf8(&bytes)?)?)
+            })?));
         }
         if serve
             && self.store_context
@@ -126,16 +164,25 @@ impl EnrichmentConfig {
                     .add_enricher(adapter);
             }
         }
-        Ok(pipeline.with_enrichment(mode, builder.build()))
+        Ok((pipeline.with_enrichment(mode, builder.build()), hashes))
     }
+}
+
+fn read_pinned(kind: &str, path: &Path, hashes: &mut BTreeMap<String, String>) -> Result<Vec<u8>> {
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("read enrichment snapshot {}", path.display()))?;
+    hashes.insert(kind.to_owned(), sha256_hex(&bytes));
+    Ok(bytes)
 }
 
 impl PinnedFile {
     fn load<E>(
         &self,
-        loader: impl FnOnce(&std::path::Path) -> triage_enrich::Result<E>,
+        kind: &str,
+        hashes: &mut BTreeMap<String, String>,
+        loader: impl FnOnce(Vec<u8>) -> Result<E>,
     ) -> Result<PinnedEnricher<E>> {
-        let adapter = loader(&self.path)
+        let adapter = loader(read_pinned(kind, &self.path, hashes)?)
             .with_context(|| format!("load enrichment snapshot {}", self.path.display()))?;
         let adapter = PinnedEnricher::new(adapter, self.captured_at);
         Ok(match &self.tenant {
@@ -241,6 +288,28 @@ mod tests {
     use triage_server::service::EvalOptions;
     use triage_server::store::Store;
 
+    #[test]
+    fn compose_greynoise_supports_keyless_and_passes_optional_host_credential() {
+        let compose: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../deploy/docker-compose.yaml")).unwrap();
+        assert_eq!(
+            compose["services"]["1triage"]["environment"]["GREYNOISE_API_KEY"].as_str(),
+            Some("${GREYNOISE_API_KEY:-}")
+        );
+        let sample: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../deploy/config.compose.yaml")).unwrap();
+        let mut config = EnrichmentConfig::parse(&sample["enrichment"]).unwrap();
+        config.mode = EnrichmentMode::Live;
+        config.providers.get_mut("greynoise").unwrap().enabled = true;
+        let pipeline = StandardPipeline::new(
+            Store::open_memory().unwrap(),
+            Arc::new(MockProvider::default()),
+            "http://localhost",
+        )
+        .unwrap();
+        assert!(config.configure(pipeline, true).is_ok());
+    }
+
     #[tokio::test]
     async fn eval_uses_frozen_tenant_records_without_resolving_live_credentials() {
         let snapshot =
@@ -261,7 +330,11 @@ mod tests {
             "http://localhost",
         )
         .unwrap();
-        let pipeline = config.configure(pipeline, false).unwrap();
+        let (pipeline, hashes) = config.configure(pipeline, false).unwrap();
+        assert_eq!(
+            hashes["context_snapshot"],
+            crate::manifest::file_sha256(&snapshot).unwrap()
+        );
         std::fs::remove_file(&snapshot).unwrap();
         let event = |time| {
             serde_json::json!({

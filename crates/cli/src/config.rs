@@ -120,9 +120,7 @@ fn runtime_from_yaml(yaml: Value) -> Result<RuntimeConfig> {
     let redaction = parse_redaction(&yaml)?;
     let enrichment = match yaml.get("enrichment") {
         None => EnrichmentConfig::default(),
-        Some(section) => {
-            serde_yaml::from_value(section.clone()).context("invalid enrichment configuration")?
-        }
+        Some(section) => EnrichmentConfig::parse(section)?,
     };
 
     let server = yaml.get("server").cloned().unwrap_or(Value::Null);

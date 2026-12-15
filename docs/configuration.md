@@ -50,6 +50,9 @@ this setting redacts provider state, not outbound cases or logs.
 ## Runtime enrichment
 
 Enrichment has its own `enrichment.mode`, independent of shadow/enforce mode.
+Legacy quickstart settings such as `enabled`, `tiers`, and `cache` are
+accepted with a warning and continue to use local mode. Replace the old section
+with the format below to configure sources.
 
 | Mode | Behavior |
 | --- | --- |
@@ -61,8 +64,10 @@ Enrichment has its own `enrichment.mode`, independent of shadow/enforce mode.
 `eval` and `replay` can use configured files and trusted fixtures but never
 access live enrichment or the serving database. A `live` configuration
 is treated as `local` by those commands, without resolving any enrichment
-credentials. `analyze` consumes saved scores only. Don't enrich historical
-benchmark alerts with current reputation.
+credentials. Both commands use the configured `tenancy.default_tenant` for
+pinned tenant context and record the loaded file hashes in the manifest.
+Resume checks those hashes before adding scores. `analyze` consumes saved
+scores only. Don't enrich historical benchmark alerts with current reputation.
 
 ### Local files and history
 

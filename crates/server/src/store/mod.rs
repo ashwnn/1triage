@@ -800,7 +800,7 @@ impl Store {
                 signal.id,
                 signal.tenant_id,
                 signal.entity_type,
-                signal.entity,
+                signal_entity_value(&signal.entity_type, &signal.entity),
                 signal.key,
                 serde_json::to_string(&signal.value)?,
                 signal.source,
@@ -824,13 +824,19 @@ impl Store {
         let mut stmt = conn.prepare(
             "SELECT id, tenant_id, entity_type, entity, key, value_json, source, starts_at, ends_at, created_at
              FROM signals
-             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3
+             WHERE tenant_id = ?1 AND entity_type = ?2
+               AND (entity = ?3 OR (?2 IN ('host', 'domain') AND lower(rtrim(trim(entity), '.')) = ?3))
                AND (starts_at IS NULL OR starts_at <= ?4)
                AND (ends_at IS NULL OR ends_at >= ?4)
              ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map(
-            params![tenant_id, entity_type, entity, now],
+            params![
+                tenant_id,
+                entity_type,
+                signal_entity_value(entity_type, entity),
+                now
+            ],
             signal_from_row,
         )?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -1044,6 +1050,18 @@ fn parse_scopes(scopes: &str) -> Vec<String> {
         .filter(|scope| !scope.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn signal_entity_value<'a>(kind: &str, value: &'a str) -> std::borrow::Cow<'a, str> {
+    if matches!(kind, "host" | "domain") {
+        value
+            .trim_matches(' ')
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .into()
+    } else {
+        value.into()
+    }
 }
 
 fn parse_time(value: &str) -> std::result::Result<DateTime<Utc>, rusqlite::Error> {

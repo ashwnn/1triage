@@ -19,8 +19,13 @@ pub struct GeoIpEnricher {
 impl GeoIpEnricher {
     /// Open a local MMDB path.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::from_bytes(std::fs::read(path)?)
+    }
+
+    /// Open a local MMDB from its bytes.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
         Ok(Self {
-            reader: Reader::open_readfile(path)?,
+            reader: Reader::from_source(bytes)?,
             name: "geoip".to_string(),
         })
     }

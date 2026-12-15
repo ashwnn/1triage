@@ -243,7 +243,7 @@ async fn serve(
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
         .with_shadow_mode(shadow_mode);
     if let Some(runtime) = &pipeline_config {
-        pipeline = runtime.enrichment.configure(pipeline, true)?;
+        (pipeline, _) = runtime.enrichment.configure(pipeline, true)?;
     }
     if let Some(redaction) = pipeline_config
         .as_ref()

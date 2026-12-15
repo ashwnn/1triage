@@ -18,7 +18,7 @@ use triage_core::{
 };
 use triage_enrich::{
     EgressClass, Enricher, EnrichmentEngine, EnrichmentEngineBuilder, EnrichmentOptions,
-    EnrichmentOutcome, EnrichmentTier,
+    EnrichmentOutcome, EnrichmentTier, ENRICHMENT_ERROR_KEY, MISSING_ENRICHMENT_KEY,
 };
 use triage_ingest::{normalize_source, parse_time_value, FieldMap, GenericNormalizer, Normalizer};
 use triage_providers::{DecisionProvider, ProviderError};
@@ -631,7 +631,12 @@ impl StandardPipeline {
                 } else {
                     self.enrichment.enrich_alert_offline(alert, &options).await
                 };
-                facts.extend(report.facts);
+                facts.extend(report.facts.into_iter().filter(|fact| {
+                    !matches!(
+                        fact.key.as_str(),
+                        MISSING_ENRICHMENT_KEY | ENRICHMENT_ERROR_KEY
+                    )
+                }));
                 enrichment_outcomes.extend(report.outcomes);
             }
         }

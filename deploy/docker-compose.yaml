@@ -47,6 +47,7 @@ services:
       TRIAGE_INGEST_API_KEY: "${TRIAGE_INGEST_API_KEY:?set TRIAGE_INGEST_API_KEY; see deploy/.env.example}"
       TRIAGE_ADMIN_API_KEY: "${TRIAGE_ADMIN_API_KEY:?set TRIAGE_ADMIN_API_KEY; see deploy/.env.example}"
       TRIAGE_AGENT_BEARER_TOKEN: "${TRIAGE_AGENT_BEARER_TOKEN:-local-development-only}"
+      GREYNOISE_API_KEY: "${GREYNOISE_API_KEY:-}"
       GENERIC_WEBHOOK_HMAC_SECRET: "${GENERIC_WEBHOOK_HMAC_SECRET:-compose-development-hmac}"
     ports:
       - "127.0.0.1:${TRIAGE_PORT:-8080}:8080"

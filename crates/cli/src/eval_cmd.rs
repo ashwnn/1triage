@@ -117,7 +117,13 @@ pub async fn run(args: EvalArgs) -> Result<i32> {
     };
 
     let pipeline = session::pipeline_under_test(args.scoring.config.as_deref())?;
-    let prepared = scoring::prepare_units("eval", "generic", units, &pipeline.pipeline).await?;
+    let prepared = scoring::prepare_units(
+        pipeline.tenant.as_deref().unwrap_or("eval"),
+        "generic",
+        units,
+        &pipeline.pipeline,
+    )
+    .await?;
     let selected = scoring::select_units(
         prepared.units,
         args.scoring.sample,

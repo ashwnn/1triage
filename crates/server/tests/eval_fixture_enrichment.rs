@@ -166,6 +166,7 @@ async fn only_live_ingestion_enriches_remotely_and_persists_cache_provenance() {
         assert!(audit["retrieved_at"].is_string());
         assert_ne!(audit["entity"], "8.8.8.8");
         assert!(!decision.to_string().contains("sensitive-marker"));
+        assert!(!decision["facts"].to_string().contains("enrichment_error"));
         if status == "success" {
             observed = audit["observed_at"].as_str().map(str::to_owned);
             assert!(observed.is_some());
@@ -174,4 +175,42 @@ async fn only_live_ingestion_enriches_remotely_and_persists_cache_provenance() {
         }
     }
     assert_eq!(remote.0.load(SeqCst), 2);
+}
+
+#[tokio::test]
+async fn many_blocked_lookups_do_not_prevent_case_persistence() {
+    let (pipeline, store) = pipeline();
+    let remote = Arc::new(CountingRemote(0.into()));
+    let engine = triage_enrich::EnrichmentEngine::builder()
+        .add_enricher(remote.clone())
+        .build();
+    let pipeline = pipeline.with_enrichment(EnrichmentMode::Live, engine);
+    let ips: Vec<_> = (1..=128).map(|n| format!("10.0.0.{n}")).collect();
+    let result = pipeline
+        .submit(
+            "tenant",
+            "generic",
+            json!({
+                "alert_id":"many-blocked", "src_ip":ips
+            }),
+        )
+        .await
+        .unwrap();
+    let case = store
+        .get_case("tenant", &result.case_ids[0])
+        .unwrap()
+        .unwrap();
+    let decision = case.decision.unwrap();
+    let outcomes = decision["enrichment_outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 128);
+    assert!(outcomes
+        .iter()
+        .all(|outcome| outcome["status"] == "privacy_blocked"));
+    assert!(!decision["facts"].to_string().contains("missing_enrichment"));
+    assert!(!case
+        .payload
+        .unwrap()
+        .to_string()
+        .contains("missing_enrichment"));
+    assert_eq!(remote.0.load(std::sync::atomic::Ordering::SeqCst), 0);
 }

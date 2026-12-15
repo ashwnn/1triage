@@ -1,4 +1,4 @@
-use super::{signal_from_row, Result as StoreResult, SignalRecord, Store};
+use super::{signal_entity_value, signal_from_row, Result as StoreResult, SignalRecord, Store};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::params;
@@ -94,7 +94,8 @@ impl Store {
         let mut statement = conn.prepare(
             "SELECT id, tenant_id, entity_type, entity, key, value_json, source, starts_at, ends_at, created_at
              FROM signals
-             WHERE tenant_id = ?1 AND entity_type = ?2 AND entity = ?3
+             WHERE tenant_id = ?1 AND entity_type = ?2
+               AND (entity = ?3 OR (?2 IN ('host', 'domain') AND lower(rtrim(trim(entity), '.')) = ?3))
                AND julianday(created_at) <= julianday(?4)
                AND (starts_at IS NULL OR julianday(starts_at) <= julianday(?4))
                AND (ends_at IS NULL OR julianday(ends_at) > julianday(?4))
@@ -159,7 +160,7 @@ fn signal_fact(signal: SignalRecord) -> Option<Fact> {
     };
     valid.then_some(Fact {
         source: signal.source,
-        entity: signal.entity,
+        entity: signal_entity_value(&signal.entity_type, &signal.entity).into_owned(),
         key: signal.key,
         value: signal.value,
         confidence: None,

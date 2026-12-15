@@ -40,7 +40,7 @@ enrichment:
   providers:
     greynoise:
       enabled: false
-      api_key_env: GREYNOISE_API_KEY
+      # api_key_env: GREYNOISE_API_KEY  # optional; export it before starting Compose
     hashlookup:
       enabled: false
 policy:
