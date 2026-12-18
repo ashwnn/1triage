@@ -1,0 +1,19 @@
+mode: shadow
+tenancy:
+  default_tenant: replay
+providers:
+  routing:
+    mode: single
+    primary: mock_replay
+  adapters:
+    mock_replay:
+      type: mock
+enrichment:
+  mode: frozen
+  context_snapshot: eval/operational/historical-replay/context-pit-day1.json
+  kev:
+    path: eval/operational/historical-replay/kev-day1.json
+    captured_at: "2026-11-01T00:00:00Z"
+  epss:
+    path: eval/operational/historical-replay/epss-day1.csv
+    captured_at: "2026-11-01T00:00:00Z"

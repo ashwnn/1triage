@@ -3,6 +3,7 @@
 
 pub mod analysis;
 pub mod contrast;
+pub mod drift;
 pub mod fact_rules;
 pub mod metrics;
 pub mod partition;

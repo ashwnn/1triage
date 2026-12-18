@@ -1,8 +1,12 @@
 //! Deterministic calibration and held-out comparative evaluation.
 
 use crate::contrast::{contrast_pairs, ContrastMember};
+use crate::drift::{categorical_drift, prevalence_drift, score_drift};
 use crate::fact_rules::{first_match, FactEffect, FactRule};
-use crate::metrics::{calibration, discrimination, wilson_95, Interval, SplitMix64};
+use crate::metrics::{
+    calibration, clopper_pearson_lower, discrimination, min_calibration_positives, wilson_95,
+    Interval, SplitMix64,
+};
 use crate::partition::{
     deduplicate, group_components, rule_history, split, CaseUnit, Split, SplitUnit,
 };
@@ -93,6 +97,12 @@ pub struct Analysis {
     pub robustness: Value,
     /// Context-use contrast-pair statistics.
     pub contrast_pairs: Value,
+    /// Calibration-vs-test distribution drift diagnostics.
+    #[serde(default)]
+    pub drift: Value,
+    /// Finite-sample recall certifiability diagnostics (exact Clopper-Pearson / conformal).
+    #[serde(default)]
+    pub recall_guarantee: Value,
 }
 
 /// Optional minimum/maximum quality requirements.
@@ -356,6 +366,38 @@ fn choose_wilson_threshold(
     }
 }
 
+/// Exact one-sided `(1 - delta)` Clopper-Pearson / split-conformal recall threshold.
+///
+/// Under exchangeability of calibration and test positives, selecting the largest
+/// threshold whose exact one-sided lower confidence bound on calibration recall
+/// meets `target` guarantees `P(true_recall >= target) >= 1 - delta`.
+fn choose_clopper_pearson_threshold(
+    calibration: &[Observation<'_>],
+    target: f64,
+    delta: f64,
+    dedupe: bool,
+    window: u64,
+) -> (Option<f64>, bool) {
+    let qualifies = |threshold| {
+        let counts = evaluate(calibration, threshold, dedupe, window).0;
+        clopper_pearson_lower(counts.covered, counts.positive, delta).is_some_and(|lb| lb >= target)
+    };
+    if qualifies(None) {
+        return (None, false);
+    }
+    let mut scores: Vec<f64> = calibration
+        .iter()
+        .filter_map(|item| item.prediction.score)
+        .collect();
+    scores.sort_by(|a, b| b.total_cmp(a));
+    scores.dedup_by(|a, b| *a == *b);
+    if let Some(&threshold) = scores.iter().find(|&&threshold| qualifies(Some(threshold))) {
+        (Some(threshold), false)
+    } else {
+        (Some(0.0), true)
+    }
+}
+
 fn percentile(values: &mut [f64], p: f64) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -544,7 +586,7 @@ fn predictions(
     let component = variant.filter(|variant| {
         !matches!(
             *variant,
-            "no_uncertainty" | "no_dedupe" | "wilson_margin" | "injection_rule"
+            "no_uncertainty" | "no_dedupe" | "wilson_margin" | "clopper_pearson" | "injection_rule"
         )
     });
     units
@@ -670,7 +712,7 @@ fn arm_dedupes(name: &str, config: &AnalysisConfig) -> bool {
         )
 }
 
-const EXPLORATORY_ARMS: [&str; 20] = [
+const EXPLORATORY_ARMS: [&str; 25] = [
     "model[is_malicious]",
     "model[needs_human]",
     "model[verdict_attention]",
@@ -691,6 +733,11 @@ const EXPLORATORY_ARMS: [&str; 20] = [
     "model[wilson_margin]",
     "model_enriched[wilson_margin]",
     "deterministic_enriched[wilson_margin]",
+    "pipeline[clopper_pearson]",
+    "hybrid[clopper_pearson]",
+    "model[clopper_pearson]",
+    "model_enriched[clopper_pearson]",
+    "deterministic_enriched[clopper_pearson]",
 ];
 
 #[derive(Clone, Copy)]
@@ -1784,6 +1831,14 @@ fn evaluate_target(arm: &ArmEvaluation<'_, '_>, target: f64) -> Value {
         (Some(0.5), false)
     } else if *variant == Some("wilson_margin") {
         choose_wilson_threshold(calibration, target, *dedupe, config.dedupe_window_secs)
+    } else if *variant == Some("clopper_pearson") {
+        choose_clopper_pearson_threshold(
+            calibration,
+            target,
+            0.05,
+            *dedupe,
+            config.dedupe_window_secs,
+        )
     } else {
         (
             choose_threshold(calibration, target, *dedupe, config.dedupe_window_secs),
@@ -1807,7 +1862,7 @@ fn evaluate_target(arm: &ArmEvaluation<'_, '_>, target: f64) -> Value {
         config.seed,
     );
     test_point["target_recall"] = json!(target);
-    if *variant == Some("wilson_margin") {
+    if matches!(*variant, Some("wilson_margin" | "clopper_pearson")) {
         test_point["margin_unattainable"] = json!(margin_unattainable);
     }
     test_point["calibration_recall"] = calibration_point["recall"].clone();
@@ -2381,6 +2436,8 @@ fn assemble_analysis(
         fit.enriched_available,
         fit.unenriched_available,
     );
+    let drift = drift_diagnostics(&stage.units, &prediction_map, &arm_results, config);
+    let recall_guarantee = recall_guarantee_summary(&diagnostics, &targets);
     let exploratory = exploratory_names
         .into_iter()
         .filter_map(|name| arm_results.remove(name).map(|arm| (name.to_string(), arm)))
@@ -2402,7 +2459,237 @@ fn assemble_analysis(
         abstention: abstentions,
         robustness,
         contrast_pairs: contrast,
+        drift,
+        recall_guarantee,
     }
+}
+
+fn recall_guarantee_summary(diagnostics: &SplitDiagnostics, targets: &[f64]) -> Value {
+    let cal_pos = diagnostics.calibration_positive;
+    let test_pos = diagnostics.test_positive;
+    let by_target: Vec<Value> = targets
+        .iter()
+        .map(|&target| {
+            let min_0 = min_calibration_positives(target, 0.05, 0);
+            let min_1 = min_calibration_positives(target, 0.05, 1);
+            let min_2 = min_calibration_positives(target, 0.05, 2);
+            let max_cp_lower = clopper_pearson_lower(cal_pos, cal_pos, 0.05);
+            let certifiable = min_0.is_some_and(|need| cal_pos >= need);
+            json!({
+                "target_recall": target,
+                "confidence": 0.95,
+                "calibration_positives": cal_pos,
+                "test_positives": test_pos,
+                "min_positives_zero_miss": min_0,
+                "min_positives_one_miss": min_1,
+                "min_positives_two_misses": min_2,
+                "max_certifiable_recall_zero_miss": max_cp_lower,
+                "certifiable": certifiable,
+            })
+        })
+        .collect();
+    json!({
+        "method": "clopper_pearson_one_sided_95",
+        "calibration_positives": cal_pos,
+        "test_positives": test_pos,
+        "rule_of_three_test_miss_upper_95": (test_pos > 0).then(|| (3.0 / test_pos as f64).min(1.0)),
+        "by_target": by_target,
+    })
+}
+
+fn drift_diagnostics(
+    units: &[Unit<'_>],
+    prediction_map: &Predictions,
+    arm_results: &ArmResults,
+    config: &AnalysisConfig,
+) -> Value {
+    let cal_units: Vec<&Unit<'_>> = units.iter().filter(|u| u.calibration).collect();
+    let test_units: Vec<&Unit<'_>> = units.iter().filter(|u| !u.calibration).collect();
+    let cal_pos = cal_units.iter().filter(|u| u.label.review_required).count();
+    let test_pos = test_units
+        .iter()
+        .filter(|u| u.label.review_required)
+        .count();
+    let prevalence = prevalence_drift(cal_pos, cal_units.len(), test_pos, test_units.len());
+
+    let mut cal_rules = BTreeMap::<String, usize>::new();
+    let mut test_rules = BTreeMap::<String, usize>::new();
+    let mut cal_sev = BTreeMap::<String, usize>::new();
+    let mut test_sev = BTreeMap::<String, usize>::new();
+    for u in &cal_units {
+        *cal_rules
+            .entry(u.feature.rule_id.clone().unwrap_or_else(|| "<none>".into()))
+            .or_default() += 1;
+        *cal_sev
+            .entry(
+                u.feature
+                    .severity_rank
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| "<none>".into()),
+            )
+            .or_default() += 1;
+    }
+    for u in &test_units {
+        *test_rules
+            .entry(u.feature.rule_id.clone().unwrap_or_else(|| "<none>".into()))
+            .or_default() += 1;
+        *test_sev
+            .entry(
+                u.feature
+                    .severity_rank
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| "<none>".into()),
+            )
+            .or_default() += 1;
+    }
+    let cal_fact_cov = ratio(
+        cal_units
+            .iter()
+            .filter(|u| !u.feature.facts.is_empty())
+            .count(),
+        cal_units.len(),
+    );
+    let test_fact_cov = ratio(
+        test_units
+            .iter()
+            .filter(|u| !u.feature.facts.is_empty())
+            .count(),
+        test_units.len(),
+    );
+
+    let mut score_shifts = BTreeMap::<String, Value>::new();
+    for arm_name in [
+        "deterministic",
+        "deterministic_enriched",
+        "model",
+        "model_enriched",
+        "pipeline",
+    ] {
+        let Some(preds) = prediction_map.get(arm_name) else {
+            continue;
+        };
+        let mut cal_all = Vec::new();
+        let mut test_all = Vec::new();
+        let mut cal_p = Vec::new();
+        let mut test_p = Vec::new();
+        for (unit, pred) in units.iter().zip(preds) {
+            if let Some(s) = pred.score {
+                if unit.calibration {
+                    cal_all.push(s);
+                    if unit.label.review_required {
+                        cal_p.push(s);
+                    }
+                } else {
+                    test_all.push(s);
+                    if unit.label.review_required {
+                        test_p.push(s);
+                    }
+                }
+            }
+        }
+        if let Some(all_shift) = score_drift(&cal_all, &test_all) {
+            score_shifts.insert(
+                arm_name.to_string(),
+                json!({
+                    "all": all_shift,
+                    "positives": score_drift(&cal_p, &test_p),
+                }),
+            );
+        }
+    }
+
+    // Temporal rolling-window breakdown over test alerts when timestamps exist.
+    let mut timed_test: Vec<usize> = units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| !u.calibration && u.label.time.or(u.feature.time).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let temporal_windows = if timed_test.len() >= 8 {
+        timed_test.sort_by_key(|&i| {
+            (
+                units[i].label.time.or(units[i].feature.time),
+                units[i].label.alert_id.as_str(),
+            )
+        });
+        let n_windows = 4usize;
+        let chunk = timed_test.len().div_ceil(n_windows);
+        let mut windows = Vec::new();
+        for (w_idx, slice) in timed_test.chunks(chunk).enumerate() {
+            let w_pos = slice
+                .iter()
+                .filter(|&&i| units[i].label.review_required)
+                .count();
+            let w_unseen = slice
+                .iter()
+                .filter(|&&i| {
+                    let key = units[i]
+                        .feature
+                        .rule_id
+                        .clone()
+                        .unwrap_or_else(|| "<none>".into());
+                    !cal_rules.contains_key(&key)
+                })
+                .count();
+            let mut per_arm = BTreeMap::new();
+            for arm_name in ["deterministic", "deterministic_enriched", "pipeline"] {
+                let Some(preds) = prediction_map.get(arm_name) else {
+                    continue;
+                };
+                let Some(target0) = arm_results
+                    .get(arm_name)
+                    .and_then(|v| v.get("targets"))
+                    .and_then(|t| t.get(0))
+                else {
+                    continue;
+                };
+                let threshold = target0["threshold"].as_f64();
+                let obs: Vec<Observation<'_>> = slice
+                    .iter()
+                    .map(|&i| Observation {
+                        unit: &units[i],
+                        prediction: preds[i].clone(),
+                    })
+                    .collect();
+                let dedupe = arm_dedupes(arm_name, config);
+                let (counts, _, _) = evaluate(&obs, threshold, dedupe, config.dedupe_window_secs);
+                per_arm.insert(
+                    arm_name,
+                    json!({
+                        "recall": counts.recall(),
+                        "workload_reduction": counts.workload_reduction(),
+                        "missed_count": counts.positive - counts.covered,
+                    }),
+                );
+            }
+            windows.push(json!({
+                "window": w_idx + 1,
+                "start": units[slice[0]].label.time.or(units[slice[0]].feature.time),
+                "end": units[*slice.last().unwrap()].label.time.or(units[*slice.last().unwrap()].feature.time),
+                "alerts": slice.len(),
+                "positives": w_pos,
+                "prevalence": ratio(w_pos, slice.len()),
+                "unseen_rule_fraction": ratio(w_unseen, slice.len()),
+                "arms": per_arm,
+            }));
+        }
+        json!(windows)
+    } else {
+        Value::Null
+    };
+
+    json!({
+        "prevalence": prevalence,
+        "rule_mix": categorical_drift(&cal_rules, &test_rules),
+        "severity_mix": categorical_drift(&cal_sev, &test_sev),
+        "enrichment_coverage": {
+            "calibration": cal_fact_cov,
+            "test": test_fact_cov,
+            "delta": cal_fact_cov.zip(test_fact_cov).map(|(c, t)| t - c),
+        },
+        "scores": score_shifts,
+        "temporal_windows": temporal_windows,
+    })
 }
 
 fn analysis_settings(config: &AnalysisConfig) -> Value {
@@ -2822,7 +3109,14 @@ mod tests {
             .filter(|r| r.features.alert_id == "a07")
             .for_each(|r| r.status = ScoreStatus::ProviderError);
         let result = analyze(&records, &labels, &config);
-        assert_eq!(result.exploratory.len(), 20);
+        assert_eq!(result.exploratory.len(), 25);
+        assert!(result.exploratory.contains_key("pipeline[clopper_pearson]"));
+        assert_eq!(
+            result.recall_guarantee["method"],
+            "clopper_pearson_one_sided_95"
+        );
+        assert!(result.drift["prevalence"].is_object());
+        assert!(result.drift["rule_mix"].is_object());
         for (name, arm) in &result.exploratory {
             let base = arm_variant(name).0;
             assert!(!result.arms.contains_key(name));

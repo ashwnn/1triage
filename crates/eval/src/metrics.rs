@@ -64,6 +64,145 @@ pub fn wilson_95(successes: usize, total: usize) -> Option<Interval> {
     })
 }
 
+/// Lanczos approximation to `ln(Gamma(z))` for `z > 0`.
+fn ln_gamma(z: f64) -> f64 {
+    const COEFFS: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let x = z - 1.0;
+    let mut sum = COEFFS[0];
+    for (i, &c) in COEFFS.iter().enumerate().skip(1) {
+        sum += c / (x + i as f64);
+    }
+    let t = x + 7.5;
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + sum.ln()
+}
+
+/// Log binomial PMF `ln P(Bin(n, p) = k)` for `0 < p < 1`.
+fn ln_binom_pmf(k: usize, n: usize, p: f64) -> f64 {
+    let nf = n as f64;
+    let kf = k as f64;
+    let ln_choose = ln_gamma(nf + 1.0) - ln_gamma(kf + 1.0) - ln_gamma(nf - kf + 1.0);
+    ln_choose + kf * p.ln() + (nf - kf) * (1.0 - p).ln()
+}
+
+/// Exact upper binomial tail `P(Bin(n, p) >= k)` for `0 < k <= n`, `0 < p < 1`.
+fn binom_upper_tail(k: usize, n: usize, p: f64) -> f64 {
+    if k == 0 {
+        return 1.0;
+    }
+    if k > n {
+        return 0.0;
+    }
+    // Sum the smaller tail in log-space for numerical stability.
+    let use_upper = (n - k) <= k;
+    if use_upper {
+        let mut terms = Vec::with_capacity(n - k + 1);
+        let mut max_ln = f64::NEG_INFINITY;
+        for i in k..=n {
+            let v = ln_binom_pmf(i, n, p);
+            if v > max_ln {
+                max_ln = v;
+            }
+            terms.push(v);
+        }
+        let sum: f64 = terms.into_iter().map(|v| (v - max_ln).exp()).sum();
+        (sum * max_ln.exp()).clamp(0.0, 1.0)
+    } else {
+        let mut terms = Vec::with_capacity(k);
+        let mut max_ln = f64::NEG_INFINITY;
+        for i in 0..k {
+            let v = ln_binom_pmf(i, n, p);
+            if v > max_ln {
+                max_ln = v;
+            }
+            terms.push(v);
+        }
+        let lower_sum: f64 = terms.into_iter().map(|v| (v - max_ln).exp()).sum();
+        (1.0 - lower_sum * max_ln.exp()).clamp(0.0, 1.0)
+    }
+}
+
+/// Exact one-sided Clopper-Pearson `(1 - delta)` lower confidence bound on a
+/// binomial proportion (equivalent to exact finite-sample split-conformal /
+/// order-statistic recall guarantee under exchangeability).
+///
+/// Guarantees `P(true_recall >= lower) >= 1 - delta`.
+pub fn clopper_pearson_lower(successes: usize, total: usize, delta: f64) -> Option<f64> {
+    if total == 0
+        || successes > total
+        || !delta.is_finite()
+        || !(0.0..1.0).contains(&delta)
+        || delta == 0.0
+    {
+        return None;
+    }
+    if successes == 0 {
+        return Some(0.0);
+    }
+    if successes == total {
+        return Some(delta.powf(1.0 / total as f64));
+    }
+    let mut lo = 0.0_f64;
+    let mut hi = successes as f64 / total as f64;
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if binom_upper_tail(successes, total, mid) >= delta {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
+/// Minimum number of exchangeable calibration positives needed to certify
+/// `true_recall >= target_recall` at confidence `1 - delta` with at most
+/// `allowed_misses` misses on the calibration set.
+pub fn min_calibration_positives(
+    target_recall: f64,
+    delta: f64,
+    allowed_misses: usize,
+) -> Option<usize> {
+    if !target_recall.is_finite()
+        || !(0.0..1.0).contains(&target_recall)
+        || target_recall == 0.0
+        || !delta.is_finite()
+        || !(0.0..1.0).contains(&delta)
+        || delta == 0.0
+    {
+        return None;
+    }
+    let mut hi = allowed_misses.saturating_add(1);
+    while clopper_pearson_lower(hi - allowed_misses, hi, delta).is_none_or(|lb| lb < target_recall)
+    {
+        hi = hi.checked_mul(2)?;
+        if hi > 10_000_000 {
+            return None;
+        }
+    }
+    let mut lo = (hi / 2).max(allowed_misses + 1);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if clopper_pearson_lower(mid - allowed_misses, mid, delta)
+            .is_some_and(|lb| lb >= target_recall)
+        {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    Some(lo)
+}
+
 /// Counts and means in one equal-width reliability bin.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReliabilityBin {
@@ -366,5 +505,22 @@ mod tests {
         assert_eq!(first.valid_resamples, 1000);
         assert!(first.interval.lower <= first.difference);
         assert!(first.interval.upper >= first.difference);
+    }
+
+    #[test]
+    fn clopper_pearson_matches_exact_finite_sample_bounds() {
+        // Zero-miss exact bound: 0.05^(1/299) >= 0.99, 0.05^(1/298) < 0.99
+        let lb_299 = clopper_pearson_lower(299, 299, 0.05).unwrap();
+        let lb_298 = clopper_pearson_lower(298, 298, 0.05).unwrap();
+        assert!(lb_299 >= 0.99, "expected >= 0.99, got {lb_299}");
+        assert!(lb_298 < 0.99, "expected < 0.99, got {lb_298}");
+        assert_eq!(min_calibration_positives(0.99, 0.05, 0), Some(299));
+        // 1-miss exact bound at 0.99, delta=0.05: n=473 (P(Bin(473, 0.99) >= 472) <= 0.05)
+        assert_eq!(min_calibration_positives(0.99, 0.05, 1), Some(473));
+        // 0-miss at 0.95, delta=0.05: ceil(ln(0.05)/ln(0.95)) = 59
+        assert_eq!(min_calibration_positives(0.95, 0.05, 0), Some(59));
+        assert_eq!(clopper_pearson_lower(0, 10, 0.05), Some(0.0));
+        assert_eq!(clopper_pearson_lower(0, 0, 0.05), None);
+        assert_eq!(clopper_pearson_lower(5, 10, 0.0), None);
     }
 }

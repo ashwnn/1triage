@@ -1,0 +1,11 @@
+{
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2024-3400",
+      "dateAdded": "2024-04-12",
+      "dueDate": "2024-04-19",
+      "shortDescription": "PAN-OS command injection",
+      "knownRansomwareCampaignUse": "Known"
+    }
+  ]
+}
