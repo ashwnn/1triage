@@ -180,7 +180,8 @@ def fig2_recall_certifiability(m: dict) -> str:
     for n_tick in [10, 20, 59, 100, 299, 500, 1000, 2000]:
         gx = sx(n_tick)
         is_crit = n_tick in (59, 299)
-        out.append(f'  <line x1="{gx:.1f}" y1="{py}" x2="{gx:.1f}" y2="{py+ph}" stroke="{ACCENT if n_tick==299 else GRID}" stroke-width="{1.3 if is_crit else 1}"{" stroke-dasharray=\"4,4\"" if is_crit else ""}/>\n')
+        dash_attr = ' stroke-dasharray="4,4"' if is_crit else ""
+        out.append(f'  <line x1="{gx:.1f}" y1="{py}" x2="{gx:.1f}" y2="{py+ph}" stroke="{ACCENT if n_tick==299 else GRID}" stroke-width="{1.3 if is_crit else 1}"{dash_attr}/>\n')
         out.append(f'  <text x="{gx:.1f}" y="{py+ph+18}" font-size="11" font-weight="{700 if is_crit else 400}" fill="{ACCENT if n_tick==299 else MUTED}" text-anchor="middle">{n_tick}</text>\n')
 
     out.append(f'  <text x="{px+pw/2:.1f}" y="{py+ph+42}" font-size="12" font-weight="600" fill="{INK}" text-anchor="middle">Calibration Positives (n_cal,+, log scale)</text>\n')
