@@ -26,8 +26,8 @@ All statistical additions live in the Rust evaluation crate so every future `1tr
 
 - **Exact finite-sample recall certification (`crates/eval/src/metrics.rs`, `analysis.rs`):**
   - Implemented `clopper_pearson_lower(successes, total, delta)` using exact log-space binomial tail inversion (Lanczos log-gamma + 64-step binary search) and `min_calibration_positives(target_recall, delta, allowed_misses)`.
-  - Added five exploratory arms (`pipeline[clopper_pearson]`, `hybrid[clopper_pearson]`, `model[clopper_pearson]`, `model_enriched[clopper_pearson]`, `deterministic_enriched[clopper_pearson]`) that select the highest threshold whose exact one-sided 95% Clopper-Pearson lower bound on calibration recall meets the target, falling back to `escalate_all` when $n_{\text{cal},+}$ is too small to certify the target.
-  - Added a top-level `recall_guarantee` section to `analysis.json` reporting minimum positives required for 0, 1, and 2 calibration misses, whether the split is certifiable at 0 misses, and the 95% rule-of-three test miss-rate upper bound ($3 / n_{\text{test},+}$).
+  - Added three exploratory fixed-scorer arms (`pipeline[clopper_pearson]`, `model[clopper_pearson]`, `model_enriched[clopper_pearson]`) that select the highest threshold whose exact one-sided 95% Clopper-Pearson lower bound on calibration recall meets the target, falling back to `escalate_all` when independent calibration positives are too few to certify the target. Supervised/rule-history arms (`hybrid`, `deterministic_enriched`) are excluded from single-split Clopper-Pearson certification because their scores are fitted on calibration labels. When deduplication is enabled, trials are counted at the deduplicated positive-case level so correlated alerts sharing one case decision cannot inflate the certificate.
+  - Added a top-level `recall_guarantee` section to `analysis.json` reporting alert-level and deduplicated case-level positive counts, minimum independent positives required for 0, 1, and 2 calibration misses, whether the split is certifiable at 0 misses, and the 95% rule-of-three test miss-rate upper bound ($3 / n_{\text{test},+}$).
 - **Calibration-vs-test distribution drift diagnostics (`crates/eval/src/drift.rs`, `analysis.rs`):**
   - Categorical shift on rule mix and severity mix: Total Variation Distance (TVD), Jensen-Shannon Divergence (JSD, base 2), and `unseen_test_fraction` (share of test alerts from rules never observed in calibration).
   - Binary prevalence shift (delta and two-proportion z-score) and enrichment-coverage shift.
@@ -67,7 +67,7 @@ We generated 1,600 canonical `1triage.ingest/v1` SIEM alerts spanning 30 days (`
 | `pit-day16` | `deterministic_enriched` | 1.0000 | 0 | **43.9%** | 449 | **+31.0 pp** |
 | `retrospective-leak` | `deterministic_enriched` | 1.0000 | 0 | **1.9%** | 785 | **−11.0 pp (−42.0 pp collapse)** |
 
-All four conditions achieve identical results under the exact `deterministic_enriched[clopper_pearson]` exploratory arm because $n_{\text{cal},+} = 375 > 299$ certifies zero-miss calibration at 0.9920.
+Because `deterministic_enriched` fits rule-history rates on calibration labels, exact single-split Clopper-Pearson certification is restricted to fixed scorers (`pipeline`, `model`, `model_enriched`); certifying a rule-history or hybrid arm requires a separate held-out certification split.
 
 ![Figure 1: 30-Day Historical Replay](figures/fig1_pit_enrichment_replay.png)
 
@@ -219,8 +219,9 @@ for cond in unenriched pit-day1 pit-day16 retrospective-leak; do
     --out "eval/results/historical-replay/${cond}"
 done
 
-# 3. Re-analyze committed real-model corpus & wazuh-lab runs + run FN forensics & economics
-python3 eval/tools/forensics_and_economics.py
+# 3. Auto-stage fresh `1triage analyze` outputs for committed corpus & wazuh-lab runs,
+#    then compute FN forensics & operational break-even metrics into metrics.json
+python3 eval/tools/forensics_and_economics.py --force-reanalyze
 
 # 4. Regenerate all 4 SVG + PNG publication figures
 python3 eval/tools/generate_research_figures.py

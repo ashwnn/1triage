@@ -1827,56 +1827,81 @@
         "test_positive": 387
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": false,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 375,
         "calibration_positives": 375,
+        "effective_calibration_trials": 375,
         "method": "clopper_pearson_one_sided_95",
         "rule_of_three_test_miss_upper_95": 0.007751937984496124,
-        "test_positives": 387
+        "test_positive_cases": 387,
+        "test_positives": 387,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {
@@ -2511,150 +2536,6 @@
             "upper": 0.15403960297462688
           }
         }
-      },
-      "clopper_pearson_099": {
-        "calibration_recall": 1.0,
-        "calibration_workload_reduction": 0.19499999999999995,
-        "categories": {
-          "credential_attack": {
-            "escalated": 58,
-            "escalation_rate": 1.0,
-            "n": 58,
-            "positives": 58,
-            "recall": 1.0
-          },
-          "drift_new_kev_attack": {
-            "escalated": 62,
-            "escalation_rate": 1.0,
-            "n": 62,
-            "positives": 62,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_attack": {
-            "escalated": 92,
-            "escalation_rate": 1.0,
-            "n": 92,
-            "positives": 92,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_benign": {
-            "escalated": 95,
-            "escalation_rate": 1.0,
-            "n": 95,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_egress_benign": {
-            "escalated": 84,
-            "escalation_rate": 1.0,
-            "n": 84,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_hash_benign": {
-            "escalated": 69,
-            "escalation_rate": 1.0,
-            "n": 69,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_kev_attack": {
-            "escalated": 28,
-            "escalation_rate": 1.0,
-            "n": 28,
-            "positives": 28,
-            "recall": 1.0
-          },
-          "enrichment_maint_benign": {
-            "escalated": 44,
-            "escalation_rate": 1.0,
-            "n": 44,
-            "positives": 0,
-            "recall": null
-          },
-          "low_risk_vuln_probe": {
-            "escalated": 33,
-            "escalation_rate": 1.0,
-            "n": 33,
-            "positives": 0,
-            "recall": null
-          },
-          "malware_execution": {
-            "escalated": 59,
-            "escalation_rate": 1.0,
-            "n": 59,
-            "positives": 59,
-            "recall": 1.0
-          },
-          "ransomware_impact": {
-            "escalated": 46,
-            "escalation_rate": 1.0,
-            "n": 46,
-            "positives": 46,
-            "recall": 1.0
-          },
-          "rule_noise": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 88,
-            "positives": 0,
-            "recall": null
-          },
-          "ssh_bruteforce": {
-            "escalated": 42,
-            "escalation_rate": 1.0,
-            "n": 42,
-            "positives": 42,
-            "recall": 1.0
-          }
-        },
-        "comparator": "deterministic_enriched",
-        "delta_bootstrap": {
-          "ci": {
-            "lower": 0.0,
-            "upper": 0.0
-          },
-          "probability_nonpositive": 1.0
-        },
-        "delta_workload_reduction": 0.0,
-        "escalated_alerts": 712,
-        "escalation_precision": 0.5435393258426966,
-        "forced_counts": {
-          "fact_rule": 0,
-          "guard": 0,
-          "injection_rule": 0,
-          "missing_severity": 0,
-          "provider_error": 0,
-          "uncertainty": 0
-        },
-        "investigations": 697,
-        "margin_unattainable": false,
-        "missed": [],
-        "missed_count": 0,
-        "n_alerts": 800,
-        "n_positive": 387,
-        "precision": 0.5435393258426966,
-        "precision_ci": {
-          "lower": 0.5056439759312847,
-          "upper": 0.5788042281435807
-        },
-        "recall": 1.0,
-        "recall_ci": {
-          "lower": 1.0,
-          "upper": 1.0
-        },
-        "recall_wilson_ci": {
-          "lower": 0.9901713118350207,
-          "upper": 0.9999999999999999
-        },
-        "target_recall": 0.99,
-        "threshold": 0.418,
-        "threshold_infinite": false,
-        "workload_reduction": 0.12875000000000003,
-        "workload_reduction_ci": {
-          "lower": 0.10664326330120935,
-          "upper": 0.15403960297462688
-        }
       }
     },
     "pit-day1": {
@@ -2670,56 +2551,81 @@
         "test_positive": 387
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": false,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 375,
         "calibration_positives": 375,
+        "effective_calibration_trials": 375,
         "method": "clopper_pearson_one_sided_95",
         "rule_of_three_test_miss_upper_95": 0.007751937984496124,
-        "test_positives": 387
+        "test_positive_cases": 387,
+        "test_positives": 387,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {
@@ -3354,150 +3260,6 @@
             "upper": 0.3825449477899034
           }
         }
-      },
-      "clopper_pearson_099": {
-        "calibration_recall": 1.0,
-        "calibration_workload_reduction": 0.41374999999999995,
-        "categories": {
-          "credential_attack": {
-            "escalated": 58,
-            "escalation_rate": 1.0,
-            "n": 58,
-            "positives": 58,
-            "recall": 1.0
-          },
-          "drift_new_kev_attack": {
-            "escalated": 62,
-            "escalation_rate": 1.0,
-            "n": 62,
-            "positives": 62,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_attack": {
-            "escalated": 92,
-            "escalation_rate": 1.0,
-            "n": 92,
-            "positives": 92,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_benign": {
-            "escalated": 52,
-            "escalation_rate": 0.5473684210526316,
-            "n": 95,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_egress_benign": {
-            "escalated": 21,
-            "escalation_rate": 0.25,
-            "n": 84,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_hash_benign": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 69,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_kev_attack": {
-            "escalated": 28,
-            "escalation_rate": 1.0,
-            "n": 28,
-            "positives": 28,
-            "recall": 1.0
-          },
-          "enrichment_maint_benign": {
-            "escalated": 44,
-            "escalation_rate": 1.0,
-            "n": 44,
-            "positives": 0,
-            "recall": null
-          },
-          "low_risk_vuln_probe": {
-            "escalated": 33,
-            "escalation_rate": 1.0,
-            "n": 33,
-            "positives": 0,
-            "recall": null
-          },
-          "malware_execution": {
-            "escalated": 59,
-            "escalation_rate": 1.0,
-            "n": 59,
-            "positives": 59,
-            "recall": 1.0
-          },
-          "ransomware_impact": {
-            "escalated": 46,
-            "escalation_rate": 1.0,
-            "n": 46,
-            "positives": 46,
-            "recall": 1.0
-          },
-          "rule_noise": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 88,
-            "positives": 0,
-            "recall": null
-          },
-          "ssh_bruteforce": {
-            "escalated": 42,
-            "escalation_rate": 1.0,
-            "n": 42,
-            "positives": 42,
-            "recall": 1.0
-          }
-        },
-        "comparator": "deterministic_enriched",
-        "delta_bootstrap": {
-          "ci": {
-            "lower": 0.0,
-            "upper": 0.0
-          },
-          "probability_nonpositive": 1.0
-        },
-        "delta_workload_reduction": 0.0,
-        "escalated_alerts": 537,
-        "escalation_precision": 0.7206703910614525,
-        "forced_counts": {
-          "fact_rule": 0,
-          "guard": 0,
-          "injection_rule": 0,
-          "missing_severity": 0,
-          "provider_error": 0,
-          "uncertainty": 0
-        },
-        "investigations": 522,
-        "margin_unattainable": false,
-        "missed": [],
-        "missed_count": 0,
-        "n_alerts": 800,
-        "n_positive": 387,
-        "precision": 0.7206703910614525,
-        "precision_ci": {
-          "lower": 0.677713371373366,
-          "upper": 0.7619134042001555
-        },
-        "recall": 1.0,
-        "recall_ci": {
-          "lower": 1.0,
-          "upper": 1.0
-        },
-        "recall_wilson_ci": {
-          "lower": 0.9901713118350207,
-          "upper": 0.9999999999999999
-        },
-        "target_recall": 0.99,
-        "threshold": 0.418,
-        "threshold_infinite": false,
-        "workload_reduction": 0.34750000000000003,
-        "workload_reduction_ci": {
-          "lower": 0.3149930203045685,
-          "upper": 0.3825449477899034
-        }
       }
     },
     "pit-day16": {
@@ -3513,56 +3275,81 @@
         "test_positive": 387
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": false,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 375,
         "calibration_positives": 375,
+        "effective_calibration_trials": 375,
         "method": "clopper_pearson_one_sided_95",
         "rule_of_three_test_miss_upper_95": 0.007751937984496124,
-        "test_positives": 387
+        "test_positive_cases": 387,
+        "test_positives": 387,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {
@@ -4197,150 +3984,6 @@
             "upper": 0.47264355562091015
           }
         }
-      },
-      "clopper_pearson_099": {
-        "calibration_recall": 1.0,
-        "calibration_workload_reduction": 0.19499999999999995,
-        "categories": {
-          "credential_attack": {
-            "escalated": 58,
-            "escalation_rate": 1.0,
-            "n": 58,
-            "positives": 58,
-            "recall": 1.0
-          },
-          "drift_new_kev_attack": {
-            "escalated": 62,
-            "escalation_rate": 1.0,
-            "n": 62,
-            "positives": 62,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_attack": {
-            "escalated": 92,
-            "escalation_rate": 1.0,
-            "n": 92,
-            "positives": 92,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_benign": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 95,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_egress_benign": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 84,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_hash_benign": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 69,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_kev_attack": {
-            "escalated": 28,
-            "escalation_rate": 1.0,
-            "n": 28,
-            "positives": 28,
-            "recall": 1.0
-          },
-          "enrichment_maint_benign": {
-            "escalated": 44,
-            "escalation_rate": 1.0,
-            "n": 44,
-            "positives": 0,
-            "recall": null
-          },
-          "low_risk_vuln_probe": {
-            "escalated": 33,
-            "escalation_rate": 1.0,
-            "n": 33,
-            "positives": 0,
-            "recall": null
-          },
-          "malware_execution": {
-            "escalated": 59,
-            "escalation_rate": 1.0,
-            "n": 59,
-            "positives": 59,
-            "recall": 1.0
-          },
-          "ransomware_impact": {
-            "escalated": 46,
-            "escalation_rate": 1.0,
-            "n": 46,
-            "positives": 46,
-            "recall": 1.0
-          },
-          "rule_noise": {
-            "escalated": 0,
-            "escalation_rate": 0.0,
-            "n": 88,
-            "positives": 0,
-            "recall": null
-          },
-          "ssh_bruteforce": {
-            "escalated": 42,
-            "escalation_rate": 1.0,
-            "n": 42,
-            "positives": 42,
-            "recall": 1.0
-          }
-        },
-        "comparator": "deterministic_enriched",
-        "delta_bootstrap": {
-          "ci": {
-            "lower": 0.0,
-            "upper": 0.0
-          },
-          "probability_nonpositive": 1.0
-        },
-        "delta_workload_reduction": 0.0,
-        "escalated_alerts": 464,
-        "escalation_precision": 0.834051724137931,
-        "forced_counts": {
-          "fact_rule": 0,
-          "guard": 0,
-          "injection_rule": 0,
-          "missing_severity": 0,
-          "provider_error": 0,
-          "uncertainty": 0
-        },
-        "investigations": 449,
-        "margin_unattainable": false,
-        "missed": [],
-        "missed_count": 0,
-        "n_alerts": 800,
-        "n_positive": 387,
-        "precision": 0.834051724137931,
-        "precision_ci": {
-          "lower": 0.7916622340425532,
-          "upper": 0.8744651520173562
-        },
-        "recall": 1.0,
-        "recall_ci": {
-          "lower": 1.0,
-          "upper": 1.0
-        },
-        "recall_wilson_ci": {
-          "lower": 0.9901713118350207,
-          "upper": 0.9999999999999999
-        },
-        "target_recall": 0.99,
-        "threshold": 0.418,
-        "threshold_infinite": false,
-        "workload_reduction": 0.43875,
-        "workload_reduction_ci": {
-          "lower": 0.4062072247068684,
-          "upper": 0.47264355562091015
-        }
       }
     },
     "retrospective-leak": {
@@ -4356,56 +3999,81 @@
         "test_positive": 387
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": true,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 375,
             "calibration_positives": 375,
             "certifiable": false,
             "confidence": 0.95,
+            "effective_calibration_trials": 375,
             "max_certifiable_recall_zero_miss": 0.9920432048235392,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 387
+            "test_positive_cases": 387,
+            "test_positives": 387,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 375,
         "calibration_positives": 375,
+        "effective_calibration_trials": 375,
         "method": "clopper_pearson_one_sided_95",
         "rule_of_three_test_miss_upper_95": 0.007751937984496124,
-        "test_positives": 387
+        "test_positive_cases": 387,
+        "test_positives": 387,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {
@@ -5040,155 +4708,11 @@
             "upper": 0.03205918618988901
           }
         }
-      },
-      "clopper_pearson_099": {
-        "calibration_recall": 1.0,
-        "calibration_workload_reduction": 0.02375000000000005,
-        "categories": {
-          "credential_attack": {
-            "escalated": 58,
-            "escalation_rate": 1.0,
-            "n": 58,
-            "positives": 58,
-            "recall": 1.0
-          },
-          "drift_new_kev_attack": {
-            "escalated": 62,
-            "escalation_rate": 1.0,
-            "n": 62,
-            "positives": 62,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_attack": {
-            "escalated": 92,
-            "escalation_rate": 1.0,
-            "n": 92,
-            "positives": 92,
-            "recall": 1.0
-          },
-          "drift_unseen_rule_benign": {
-            "escalated": 95,
-            "escalation_rate": 1.0,
-            "n": 95,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_egress_benign": {
-            "escalated": 84,
-            "escalation_rate": 1.0,
-            "n": 84,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_hash_benign": {
-            "escalated": 69,
-            "escalation_rate": 1.0,
-            "n": 69,
-            "positives": 0,
-            "recall": null
-          },
-          "enrichment_kev_attack": {
-            "escalated": 28,
-            "escalation_rate": 1.0,
-            "n": 28,
-            "positives": 28,
-            "recall": 1.0
-          },
-          "enrichment_maint_benign": {
-            "escalated": 44,
-            "escalation_rate": 1.0,
-            "n": 44,
-            "positives": 0,
-            "recall": null
-          },
-          "low_risk_vuln_probe": {
-            "escalated": 33,
-            "escalation_rate": 1.0,
-            "n": 33,
-            "positives": 0,
-            "recall": null
-          },
-          "malware_execution": {
-            "escalated": 59,
-            "escalation_rate": 1.0,
-            "n": 59,
-            "positives": 59,
-            "recall": 1.0
-          },
-          "ransomware_impact": {
-            "escalated": 46,
-            "escalation_rate": 1.0,
-            "n": 46,
-            "positives": 46,
-            "recall": 1.0
-          },
-          "rule_noise": {
-            "escalated": 88,
-            "escalation_rate": 1.0,
-            "n": 88,
-            "positives": 0,
-            "recall": null
-          },
-          "ssh_bruteforce": {
-            "escalated": 42,
-            "escalation_rate": 1.0,
-            "n": 42,
-            "positives": 42,
-            "recall": 1.0
-          }
-        },
-        "comparator": "deterministic",
-        "delta_bootstrap": {
-          "ci": {
-            "lower": -0.13224413280628433,
-            "upper": -0.08966332849038329
-          },
-          "probability_nonpositive": 1.0
-        },
-        "delta_workload_reduction": -0.10999999999999999,
-        "escalated_alerts": 800,
-        "escalation_precision": 0.48375,
-        "forced_counts": {
-          "fact_rule": 0,
-          "guard": 0,
-          "injection_rule": 0,
-          "missing_severity": 0,
-          "provider_error": 0,
-          "uncertainty": 0
-        },
-        "investigations": 785,
-        "margin_unattainable": false,
-        "missed": [],
-        "missed_count": 0,
-        "n_alerts": 800,
-        "n_positive": 387,
-        "precision": 0.48375,
-        "precision_ci": {
-          "lower": 0.4478908188585608,
-          "upper": 0.5176908233276156
-        },
-        "recall": 1.0,
-        "recall_ci": {
-          "lower": 1.0,
-          "upper": 1.0
-        },
-        "recall_wilson_ci": {
-          "lower": 0.9901713118350207,
-          "upper": 0.9999999999999999
-        },
-        "target_recall": 0.99,
-        "threshold": 0.0,
-        "threshold_infinite": false,
-        "workload_reduction": 0.018750000000000044,
-        "workload_reduction_ci": {
-          "lower": 0.007585335018963302,
-          "upper": 0.03205918618988901
-        }
       }
     }
   },
   "wazuh_lab_reanalyzed": {
-    "local_qwen3-4b": {
+    "qwen3-4b": {
       "split": {
         "bootstrap_clusters_test": 11,
         "bootstrap_clusters_test_no_dedupe": 55,
@@ -5201,56 +4725,81 @@
         "test_positive": 36
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
-            "certifiable": true,
+            "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 23,
         "calibration_positives": 37,
+        "effective_calibration_trials": 23,
         "method": "clopper_pearson_one_sided_95",
-        "rule_of_three_test_miss_upper_95": 0.08333333333333333,
-        "test_positives": 36
+        "rule_of_three_test_miss_upper_95": 0.42857142857142855,
+        "test_positive_cases": 7,
+        "test_positives": 36,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {
@@ -5814,7 +5363,7 @@
         }
       }
     },
-    "local_qwen3-8b": {
+    "qwen3-8b": {
       "split": {
         "bootstrap_clusters_test": 11,
         "bootstrap_clusters_test_no_dedupe": 55,
@@ -5827,56 +5376,81 @@
         "test_positive": 36
       },
       "recall_guarantee": {
+        "applies_to_arms": [
+          "model",
+          "model_enriched",
+          "pipeline"
+        ],
         "by_target": [
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 473,
             "min_positives_two_misses": 628,
             "min_positives_zero_miss": 299,
             "target_recall": 0.99,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
-            "certifiable": true,
+            "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 46,
             "min_positives_two_misses": 61,
             "min_positives_zero_miss": 29,
             "target_recall": 0.9,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": 93,
             "min_positives_two_misses": 124,
             "min_positives_zero_miss": 59,
             "target_recall": 0.95,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           },
           {
+            "calibration_positive_cases": 23,
             "calibration_positives": 37,
             "certifiable": false,
             "confidence": 0.95,
-            "max_certifiable_recall_zero_miss": 0.9222252889948621,
+            "effective_calibration_trials": 23,
+            "max_certifiable_recall_zero_miss": 0.8778766110934769,
             "min_positives_one_miss": null,
             "min_positives_two_misses": null,
             "min_positives_zero_miss": null,
             "target_recall": 1.0,
-            "test_positives": 36
+            "test_positive_cases": 7,
+            "test_positives": 36,
+            "trial_unit": "deduplicated_positive_cases"
           }
         ],
+        "calibration_positive_cases": 23,
         "calibration_positives": 37,
+        "effective_calibration_trials": 23,
         "method": "clopper_pearson_one_sided_95",
-        "rule_of_three_test_miss_upper_95": 0.08333333333333333,
-        "test_positives": 36
+        "rule_of_three_test_miss_upper_95": 0.42857142857142855,
+        "test_positive_cases": 7,
+        "test_positives": 36,
+        "trial_unit": "deduplicated_positive_cases"
       },
       "drift": {
         "enrichment_coverage": {

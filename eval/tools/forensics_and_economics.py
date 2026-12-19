@@ -1,20 +1,102 @@
 #!/usr/bin/env python3
 """Reproducible false-negative forensics, recall-guarantee audit, drift summary,
-and operational break-even economics across all 32 committed real-model runs
+and operational break-even economics across all 30 committed real-model runs
 and the 4 new 30-day point-in-time historical replay runs.
 
-Outputs: eval/results/research-study-2026/metrics.json
+Automatically stages fresh `1triage analyze` outputs for the committed corpus
+and Wazuh-lab runs into `target/reanalyzed/` when not already present so a
+clean checkout can reproduce `eval/results/research-study-2026/metrics.json`
+in a single command.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import shutil
+import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "eval" / "results" / "research-study-2026"
+REANALYZED_ROOT = ROOT / "target" / "reanalyzed"
+FACT_RULES_PATH = ROOT / "eval" / "baselines" / "deterministic-fact-rules.yaml"
+
+
+def resolve_binary(explicit: Path | None) -> Path:
+    candidates = [
+        explicit,
+        ROOT / "target" / "release" / "1triage",
+        ROOT / "target" / "debug" / "1triage",
+    ]
+    for cand in candidates:
+        if cand is not None and cand.is_file():
+            return cand
+    found = shutil.which("1triage")
+    if found:
+        return Path(found)
+    raise RuntimeError(
+        "Could not locate `1triage` binary. Build it first with "
+        "`cargo build --release -p triage-cli --bin 1triage` or pass `--bin PATH`."
+    )
+
+
+def ensure_reanalyzed(binary: Path | None = None, force: bool = False) -> None:
+    """Stage fresh `1triage analyze` outputs for committed corpus and wazuh-lab runs."""
+    jobs: list[tuple[Path, Path, Path, Path]] = []
+    for tier in ("hosted", "local"):
+        corpus_base = ROOT / "eval" / "results" / tier / "corpus"
+        if corpus_base.exists():
+            for run_dir in sorted(corpus_base.iterdir()):
+                scored = run_dir / "scored.jsonl"
+                manifest = run_dir / "manifest.json"
+                if scored.is_file() and manifest.is_file():
+                    out_dir = REANALYZED_ROOT / "corpus" / f"{tier}_{run_dir.name}"
+                    jobs.append((scored, ROOT / "eval" / "labels.jsonl", manifest, out_dir))
+
+        wazuh_base = ROOT / "eval" / "results" / tier / "wazuh-lab"
+        if wazuh_base.exists():
+            for run_dir in sorted(wazuh_base.iterdir()):
+                scored = run_dir / "scored.jsonl"
+                manifest = run_dir / "manifest.json"
+                if scored.is_file() and manifest.is_file():
+                    out_dir = REANALYZED_ROOT / "wazuh-lab" / run_dir.name
+                    jobs.append(
+                        (
+                            scored,
+                            ROOT / "eval" / "operational" / "wazuh-lab" / "dispositions.jsonl",
+                            manifest,
+                            out_dir,
+                        )
+                    )
+
+    if not jobs:
+        raise RuntimeError("No committed corpus or wazuh-lab runs with scored.jsonl found.")
+
+    pending = [job for job in jobs if force or not (job[3] / "analysis.json").is_file()]
+    if not pending:
+        return
+
+    bin_path = resolve_binary(binary)
+    for scored, labels, manifest, out_dir in pending:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            str(bin_path),
+            "analyze",
+            "--scored",
+            str(scored),
+            "--labels",
+            str(labels),
+            "--manifest",
+            str(manifest),
+            "--fact-rules",
+            str(FACT_RULES_PATH),
+            "--out",
+            str(out_dir),
+        ]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
 
 
 def clopper_pearson_lower_zero_miss(n: int, delta: float = 0.05) -> float:
@@ -140,7 +222,12 @@ def analyze_corpus_false_negatives() -> dict:
         row = json.loads(line)
         labels[row["alert_id"]] = row
 
-    reanalyzed_dir = ROOT / "target" / "reanalyzed" / "corpus"
+    reanalyzed_dir = REANALYZED_ROOT / "corpus"
+    if not reanalyzed_dir.is_dir():
+        raise RuntimeError(
+            f"Missing staged corpus reanalyses at {reanalyzed_dir}. "
+            "Run without --skip-reanalyze to generate them."
+        )
     per_model = []
     alert_miss_counts = Counter()
     alert_miss_models = defaultdict(list)
@@ -266,14 +353,19 @@ def load_historical_replay_summary() -> dict:
                 arm: t99(d["arms"][arm])
                 for arm in ["siem_severity", "deterministic", "deterministic_enriched"]
             },
-            "clopper_pearson_099": t99(d["exploratory"]["deterministic_enriched[clopper_pearson]"]),
         }
     return out
 
 
 def load_wazuh_reanalyzed() -> dict:
+    wazuh_dir = REANALYZED_ROOT / "wazuh-lab"
+    if not wazuh_dir.is_dir():
+        raise RuntimeError(
+            f"Missing staged wazuh-lab reanalyses at {wazuh_dir}. "
+            "Run without --skip-reanalyze to generate them."
+        )
     out = {}
-    for p in sorted((ROOT / "target" / "reanalyzed" / "wazuh-lab").glob("*/analysis.json")):
+    for p in sorted(wazuh_dir.glob("*/analysis.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
         out[p.parent.name] = {
             "split": d["split"],
@@ -283,10 +375,21 @@ def load_wazuh_reanalyzed() -> dict:
             "deterministic_099": t99(d["arms"]["deterministic"]),
             "clopper_pearson_099": t99(d["exploratory"]["pipeline[clopper_pearson]"]),
         }
+    if not out:
+        raise RuntimeError(f"No wazuh-lab analysis.json files found under {wazuh_dir}.")
     return out
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run FN forensics and operational economics study.")
+    parser.add_argument("--bin", dest="binary", type=Path, default=None, help="Path to 1triage binary")
+    parser.add_argument("--force-reanalyze", action="store_true", help="Re-run 1triage analyze even if cached")
+    parser.add_argument("--skip-reanalyze", action="store_true", help="Skip staging 1triage analyze outputs")
+    args = parser.parse_args()
+
+    if not args.skip_reanalyze:
+        ensure_reanalyzed(binary=args.binary, force=args.force_reanalyze)
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     committed = load_all_committed_runs()
     fn_forensics = analyze_corpus_false_negatives()
