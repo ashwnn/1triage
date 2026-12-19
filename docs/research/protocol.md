@@ -177,3 +177,13 @@ re-run for every model and both versions are reported where they differ.
    pipeline without uncertainty escalation, no-dedupe variants,
    Wilson-margin thresholds, and repeated random splits for threshold
    transfer (H3).
+7. (2026-12-18) Added exploratory exact finite-sample recall certification
+   arms (`*[clopper_pearson]`, one-sided 95% Clopper-Pearson lower bound on
+   calibration recall) and calibration-vs-test distribution drift diagnostics
+   (categorical TVD/JSD/unseen-rule fraction, prevalence z-score, score
+   KS/PSI/Wasserstein-1, and four chronological test quartiles) to
+   `crates/eval`. Added a deterministic 30-day historical replay benchmark
+   (`eval/operational/historical-replay/`, evidence class `replay`) to
+   isolate point-in-time (`as_of`) enrichment vs. retrospective leakage under
+   temporal holdouts; mock-provider rows in that replay are regression
+   evidence only and never reported as model quality.

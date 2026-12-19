@@ -1206,6 +1206,8 @@ mod tests {
             abstention: BTreeMap::new(),
             robustness: Value::Null,
             contrast_pairs: Value::Null,
+            drift: Value::Null,
+            recall_guarantee: Value::Null,
         }
     }
 

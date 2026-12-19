@@ -1,0 +1,12 @@
+mode: shadow
+tenancy:
+  default_tenant: replay
+providers:
+  routing:
+    mode: single
+    primary: mock_replay
+  adapters:
+    mock_replay:
+      type: mock
+enrichment:
+  mode: off
