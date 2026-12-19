@@ -16,6 +16,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -26,15 +27,18 @@ FACT_RULES_PATH = ROOT / "eval" / "baselines" / "deterministic-fact-rules.yaml"
 
 
 def resolve_binary(explicit: Path | None) -> Path:
+    exe_name = "1triage.exe" if sys.platform == "win32" else "1triage"
     candidates = [
         explicit,
+        ROOT / "target" / "release" / exe_name,
+        ROOT / "target" / "debug" / exe_name,
         ROOT / "target" / "release" / "1triage",
         ROOT / "target" / "debug" / "1triage",
     ]
     for cand in candidates:
         if cand is not None and cand.is_file():
             return cand
-    found = shutil.which("1triage")
+    found = shutil.which(exe_name) or shutil.which("1triage")
     if found:
         return Path(found)
     raise RuntimeError(
