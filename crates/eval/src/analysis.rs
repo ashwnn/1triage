@@ -1905,6 +1905,25 @@ fn evaluate_target(arm: &ArmEvaluation<'_, '_>, target: f64) -> Value {
     if matches!(*variant, Some("wilson_margin" | "clopper_pearson")) {
         test_point["margin_unattainable"] = json!(margin_unattainable);
     }
+    if *variant == Some("clopper_pearson") {
+        let (cal_cov_cases, cal_pos_cases) =
+            case_recall_counts(calibration, threshold, *dedupe, config.dedupe_window_secs);
+        let (test_cov_cases, test_pos_cases) =
+            case_recall_counts(test, threshold, *dedupe, config.dedupe_window_secs);
+        test_point["certified_metric"] = json!(if *dedupe {
+            "case_recall"
+        } else {
+            "alert_recall"
+        });
+        test_point["calibration_case_recall"] = json!(ratio(cal_cov_cases, cal_pos_cases));
+        test_point["calibration_positive_cases"] = json!(cal_pos_cases);
+        test_point["calibration_covered_cases"] = json!(cal_cov_cases);
+        test_point["calibration_clopper_pearson_lower_95"] =
+            json!(clopper_pearson_lower(cal_cov_cases, cal_pos_cases, 0.05));
+        test_point["case_recall"] = json!(ratio(test_cov_cases, test_pos_cases));
+        test_point["test_positive_cases"] = json!(test_pos_cases);
+        test_point["test_covered_cases"] = json!(test_cov_cases);
+    }
     test_point["calibration_recall"] = calibration_point["recall"].clone();
     test_point["calibration_workload_reduction"] = calibration_point["workload_reduction"].clone();
     test_point["workload_reduction_ci"] = json!(wr_ci);
@@ -2558,6 +2577,11 @@ fn recall_guarantee_summary(
     } else {
         test_pos
     };
+    let certified_metric = if config.dedupe {
+        "case_recall"
+    } else {
+        "alert_recall"
+    };
     let trial_unit = if config.dedupe {
         "deduplicated_positive_cases"
     } else {
@@ -2573,6 +2597,7 @@ fn recall_guarantee_summary(
             let certifiable = min_0.is_some_and(|need| effective_cal >= need);
             json!({
                 "target_recall": target,
+                "certified_metric": certified_metric,
                 "confidence": 0.95,
                 "trial_unit": trial_unit,
                 "calibration_positives": cal_pos,
@@ -2590,6 +2615,7 @@ fn recall_guarantee_summary(
         .collect();
     json!({
         "method": "clopper_pearson_one_sided_95",
+        "certified_metric": certified_metric,
         "trial_unit": trial_unit,
         "applies_to_arms": ["model", "model_enriched", "pipeline"],
         "calibration_positives": cal_pos,
@@ -3216,6 +3242,18 @@ mod tests {
         let result = analyze(&records, &labels, &config);
         assert_eq!(result.exploratory.len(), 23);
         assert!(result.exploratory.contains_key("pipeline[clopper_pearson]"));
+        assert_eq!(
+            result.exploratory["pipeline[clopper_pearson]"]["targets"][0]["certified_metric"],
+            "case_recall"
+        );
+        assert!(
+            result.exploratory["pipeline[clopper_pearson]"]["targets"][0]["case_recall"]
+                .is_number()
+        );
+        assert_eq!(
+            result.exploratory["model[clopper_pearson]"]["targets"][0]["certified_metric"],
+            "alert_recall"
+        );
         assert!(result.exploratory.contains_key("model[clopper_pearson]"));
         assert!(result
             .exploratory
