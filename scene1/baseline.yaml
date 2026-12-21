@@ -1,0 +1,13 @@
+mode: shadow
+providers:
+  adapters:
+    qwen:
+      type: logprob
+      base_url: "${LOCAL_LLM_BASE_URL:-http://127.0.0.1:8081/v1}"
+      model: qwen3-4b
+      timeout: "180s"
+      top_logprobs: 20
+      extra_body:
+        cache_prompt: true
+  routing:
+    default: qwen

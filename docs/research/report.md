@@ -577,3 +577,11 @@ manifest.json, charts/}`; row-level `scored.jsonl` is committed for the
 project corpus and Wazuh lab only (external dataset licences). Runs used the
 release binary built at commit 571a03b; final analyses used the binary built
 from the commit recorded in each `analyze.stdout.json`/report provenance.
+
+## Exploratory amendment — 2026-12-21: Scene1
+
+[Scene1](../../scene1/README.md) is a separate, exploratory QLoRA and
+retrieval-encoder experiment. [Results](../../scene1/RESULTS.md) compare
+Scene1-4B with standard models and deterministic policy through the native
+1triage harness. The experiment adds held-out public alert benchmarks and
+does not change the pre-registered protocol or its reported runs.

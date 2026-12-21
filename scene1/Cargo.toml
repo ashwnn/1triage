@@ -1,0 +1,17 @@
+[package]
+name = "scene1-state"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+chrono = "=0.4.38"
+serde_json = "=1.0.117"
+triage-core = { path = "../crates/core" }
+triage-ingest = { path = "../crates/ingest" }
+
+[[bin]]
+name = "scene1-state"
+path = "state.rs"
