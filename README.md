@@ -19,6 +19,27 @@ The question this project is built to answer — on public benchmarks and on
 > remove compared with the deterministic filtering you could already do, and
 > what does it miss?
 
+## For SOC leads
+
+If many of your alerts end up closed as false positives, 1triage can show
+you, on your own history, whether a decision model would safely cut that
+work, and by how much compared with rules you could already write.
+
+- **What you provide:** 30 to 90 days of exported alerts and your analysts'
+  dispositions.
+- **What you get:** a local HTML report of investigations removed at the
+  recall you require, against the best deterministic baseline, with every
+  missed review-required alert listed.
+- **Why it is low risk:** replay runs on your own machine and can use a free
+  local model, `--max-cost-usd` caps any hosted spend, and a live install
+  starts in shadow mode, where nothing is dropped or delivered.
+- **What to expect:** our own results show plain rules often win, and the
+  report says so when they do.
+
+Start with the [historical replay](#historical-replay-will-1triage-help-your-soc),
+then the [30-day shadow evaluation](docs/shadow-evaluation.md). Commercial use
+needs a separate licence; see [License](#license).
+
 ## What we found so far
 
 <!-- RESULTS-SUMMARY:BEGIN -->
