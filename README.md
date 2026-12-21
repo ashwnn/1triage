@@ -70,6 +70,10 @@ Every number above is copied from a committed `analysis.json`
 in the [research report](docs/research/report.md) and the
 [pre-registered protocol](docs/research/protocol.md).
 
+See the [Scene1 experiment](scene1/README.md) for the fine-tuning workflow and
+the [exploratory benchmark results](scene1/RESULTS.md) for its comparison with
+standard models in the native 1triage harness.
+
 ## Historical replay: will 1triage help *your* SOC?
 
 Give 1triage your historical SIEM alerts, your analysts' dispositions and a

@@ -1,0 +1,12 @@
+mode: shadow
+providers:
+  adapters:
+    scene1:
+      type: local
+      endpoint: "http://127.0.0.1:8082/decisions"
+      model: Scene1
+      wire_format: canonical
+      timeout: "160s"
+      calibrated: false
+  routing:
+    default: scene1
