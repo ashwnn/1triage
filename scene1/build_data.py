@@ -50,6 +50,7 @@ class Row:
     twin: str | None = None
     split: str | None = None
     weight: float = 1.0
+    provenance: dict = field(default_factory=dict)
 
     def native(self):
         return {"source": self.source, "payload": self.payload, "facts": self.facts}

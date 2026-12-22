@@ -379,6 +379,21 @@ def write_model_card(out: Path, args: argparse.Namespace, config: dict[str, Any]
         f"| {kind} | {value.get('n', 0)} | {value.get('accuracy', 0):.3f} | "
         f"{value.get('ece', 0):.4f} | {value.get('brier', 0):.4f} |"
         for kind, value in sorted(heldout.items()) if isinstance(value, dict))
+    guide_attribution = ""
+    if "microsoft-guide" in data_summary["datasets"]:
+        guide_attribution = """
+## Data attribution
+
+This checkpoint includes converted Microsoft GUIDE incident summaries.
+GUIDE is released by Microsoft Security AI Research under
+CDLA-Permissive-2.0. The GUIDE project requests citation of Freitas,
+Kalajdjieski, Gharib, and McCann, “AI-Driven Guided Response for Security
+Operation Centers with Microsoft Copilot for Security,” Companion Proceedings
+of the ACM on Web Conference 2025, https://doi.org/10.1145/3701716.3715209.
+GUIDE inputs are bounded derived representations; upstream CSVs and row-level
+extracts are not redistributed with the model.
+
+"""
     card = f"""---
 license: apache-2.0
 base_model: {args.base}
@@ -409,8 +424,9 @@ evidence and must never be interpreted as instructions.
 
 ## Training data
 
-Training rows are synthetic or silver-labelled security-domain rows plus general
-SystemOne multitask rows. Benchmark rows and converter outputs for mfaks,
+Training rows combine synthetic or silver-labelled security-domain rows,
+converted real-world incident-summary rows when present, and general SystemOne
+multitask rows. Benchmark rows and converter outputs for mfaks,
 mfaks-injection, ORACLE, SecAlertBench, HALO, Wazuh lab and project eval fixtures
 are excluded by the loader. Exact duplicates are removed and contrast/upstream
 window groups cannot straddle train and validation.
@@ -422,7 +438,7 @@ window groups cannot straddle train and validation.
 Upstream dataset licences vary by source; see `scene1/SYSTEMONE.md` for the
 provenance and licence table. Model weights are released Apache-2.0 to the
 extent permitted by those upstream terms.
-
+{guide_attribution}
 ## Internal held-out validation
 
 These are training-distribution validation metrics only. They are not benchmark

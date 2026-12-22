@@ -49,7 +49,11 @@ DATASET_LICENSES = {
     "mfaks": "CC-BY-NC-SA-4.0",
     "mfaks-injection": "CC-BY-NC-SA-4.0",
     "oracle": "CC-BY-SA-4.0 labels / unclear raw telemetry",
+    "microsoft-guide": "CDLA-Permissive-2.0",
 }
+# GUIDE is not excluded: CDLA-Permissive-2.0 is a permissive data licence and
+# the converter emits bounded derived incident representations rather than the
+# upstream row-level CSVs.  Provenance/docs retain the requested attribution.
 PUBLISHABLE_EXCLUDED_DATASETS = {"dbpedia", "boolq", "mfaks", "mfaks-injection", "oracle"}
 
 
@@ -375,6 +379,7 @@ def rows_to_systemone(rows, rendered, questions):
             "weight": row.weight,
             "split": row.split or deterministic_split(group),
             "provenance": {
+                **row.provenance,
                 "dataset": row.dataset,
                 "family": row.family,
                 "source": row.source,
@@ -1418,6 +1423,7 @@ def validate_rows(path):
     warnings = []
     questions_seen = {}
     split_groups = defaultdict(set)
+    org_split_groups = defaultdict(set)
     state_hashes = Counter()
     datasets = defaultdict(Counter)
     question_counts = defaultdict(Counter)
@@ -1434,7 +1440,11 @@ def validate_rows(path):
         if not row.get("pair_id"):
             errors.append(f"line {line_no}: missing pair_id")
         split_groups[row.get("pair_id")].add(split)
-        state_hashes[row.get("provenance", {}).get("state_sha256") or sha256_json(row.get("state"))] += 1
+        provenance = row.get("provenance") or {}
+        org_split_group = provenance.get("org_split_group")
+        if org_split_group:
+            org_split_groups[str(org_split_group)].add(split)
+        state_hashes[provenance.get("state_sha256") or sha256_json(row.get("state"))] += 1
         datasets[dataset][split] += 1
         if dataset not in DATASET_LICENSES:
             errors.append(f"line {line_no}: unknown licence for dataset {dataset}")
@@ -1501,9 +1511,12 @@ def validate_rows(path):
     mixed = sum(len(values) > 1 for values in split_groups.values())
     if mixed:
         errors.append(f"{mixed} pair groups span train/validation")
+    mixed_org_groups = sum(len(values) > 1 for values in org_split_groups.values())
+    if mixed_org_groups:
+        errors.append(f"{mixed_org_groups} organization split groups span train/validation")
     exact_duplicate_states = sum(count - 1 for count in state_hashes.values() if count > 1)
     if exact_duplicate_states:
-        warnings.append(f"{exact_duplicate_states} exact repeated state rows retained (often counterfactual label twins)")
+        warnings.append(f"{exact_duplicate_states} exact repeated state rows retained (counterfactual label twins or representation collisions)")
     return {
         "rows": len(rows),
         "errors": errors[:100],
@@ -1516,6 +1529,8 @@ def validate_rows(path):
         "soft_target_rows": dict(soft_counts),
         "typed_target_counts": dict(typed_counts),
         "mixed_split_groups": mixed,
+        "mixed_org_split_groups": mixed_org_groups,
+        "org_split_groups": len(org_split_groups),
         "licenses": {name: DATASET_LICENSES.get(name, "unknown") for name in sorted(datasets)},
     }
 
@@ -1564,6 +1579,25 @@ def main():
     domain.add_argument("--state-bin", type=Path,
                         default=ROOT / "target/scene1-native/release/scene1-state")
 
+    guide = sub.add_parser("build-guide", help="convert Microsoft GUIDE incidents into SystemOne rows")
+    guide.add_argument("--zip", type=Path, default=ROOT / "target/guide/microsoft-security-incident-prediction.zip")
+    guide.add_argument("--out", type=Path, required=True)
+    guide.add_argument("--report", type=Path)
+    guide.add_argument("--state-bin", type=Path,
+                       default=ROOT / "target/scene1-native/release/scene1-state")
+    guide.add_argument("--sample-modulus", type=int, default=147)
+    guide.add_argument("--max-incidents", type=int, default=5000)
+    guide.add_argument("--max-scan-rows", type=int)
+    guide.add_argument("--validation-percent", type=int, default=15)
+    guide.add_argument("--max-alerts", type=int, default=10)
+    guide.add_argument("--max-entities-per-alert", type=int, default=8)
+    guide.add_argument("--max-entities-retained-per-alert", type=int, default=32,
+                       help="incident-local evidence structures retained during aggregation before representation caps")
+    guide.add_argument("--raw-budget-bytes", type=int, default=5120,
+                       help="target maximum derived raw payload bytes, sized to limit truncation at the default 2048-token training budget")
+    guide.add_argument("--exclude-analysis-verdicts", action="store_true",
+                       help="drop SuspicionLevel/LastVerdict automated evidence metadata as a leakage-ablation lane")
+
     combine = sub.add_parser("combine", help="combine SystemOne JSONL files with exact deduplication")
     combine.add_argument("--out", type=Path, required=True)
     combine.add_argument("inputs", nargs="+", type=Path)
@@ -1598,6 +1632,26 @@ def main():
         rows = build_domain_rows(args.cache, args.state_bin)
         write_rows(args.out, rows)
         print(json.dumps(row_stats(rows), indent=2))
+    elif args.command == "build-guide":
+        from guide_data import guide_rows
+
+        native_rows, guide_stats = guide_rows(
+            args.zip, sample_modulus=args.sample_modulus, max_incidents=args.max_incidents,
+            validation_percent=args.validation_percent, max_scan_rows=args.max_scan_rows,
+            max_alerts=args.max_alerts, max_entities_per_alert=args.max_entities_per_alert,
+            max_entities_retained_per_alert=args.max_entities_retained_per_alert,
+            raw_budget_bytes=args.raw_budget_bytes,
+            include_analysis_verdicts=not args.exclude_analysis_verdicts)
+        questions = systemone_questions()
+        rendered = render_native_rows(native_rows, args.state_bin)
+        rows = rows_to_systemone(native_rows, rendered, questions)
+        write_rows(args.out, rows)
+        stats = row_stats(rows)
+        stats["guide_conversion"] = dict(sorted(guide_stats.items()))
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(stats, indent=2))
     elif args.command == "combine":
         rows, duplicates, excluded = combine_rows(
             args.inputs, publishable=not args.allow_restricted,
