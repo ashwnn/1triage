@@ -193,7 +193,7 @@ def split_probability_calibration(groups: list[dict[str, Any]], seed: int,
     return evaluation, calibration
 
 def evaluate(model: Any, tokenizer: Any, groups: list[dict[str, Any]], positive_index: int,
-             max_length: int, device: str, batch_pairs: int = 64):
+             max_length: int, device: str, batch_pairs: int = 64, amp_dtype: Any = None):
     """Batched accuracy/NLL/Brier/ECE; returns raw scores for calibration."""
     import torch
 
@@ -207,7 +207,11 @@ def evaluate(model: Any, tokenizer: Any, groups: list[dict[str, Any]], positive_
             flat_hyps = [hyp for group in batch for hyp in group["hyps"]]
             encoded = tokenizer(flat_premises, flat_hyps, truncation="only_first", max_length=max_length,
                                 padding=True, return_tensors="pt").to(device)
-            scores = pair_scores(model, model(**encoded).logits, positive_index).tolist()
+            amp_context = (torch.autocast(device_type="cuda", dtype=amp_dtype)
+                           if device == "cuda" and amp_dtype is not None else nullcontext())
+            with amp_context:
+                logits = model(**encoded).logits
+            scores = pair_scores(model, logits, positive_index).tolist()
             offset = 0
             for group in batch:
                 size = len(group["hyps"])
@@ -215,7 +219,7 @@ def evaluate(model: Any, tokenizer: Any, groups: list[dict[str, Any]], positive_
                 raw.append(item)
                 by_question[group["qid"]].append(item)
                 offset += size
-            del encoded
+            del encoded, logits
     return metrics(raw), raw, {key: metrics(value) for key, value in sorted(by_question.items())}
 
 
@@ -502,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=13)
     parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--amp-dtype", choices=["auto", "bf16", "fp16", "none"], default="auto")
+    parser.add_argument("--eval-amp-dtype", choices=["auto", "bf16", "fp16", "none"], default="none",
+                        help="optional autocast dtype for validation inference; fp16 matches T4 serving")
     parser.add_argument("--calibration-scope", choices=["question", "type"], default="question")
     parser.add_argument("--no-grad-checkpointing", action="store_true")
     parser.add_argument("--max-vram-fraction", type=float, default=0.85)
@@ -536,9 +542,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_length > max_positions:
         raise ValueError(f"--max-length {args.max_length} exceeds base context {max_positions}")
     positive = entailment_index(model)
+    eval_amp_dtype = choose_amp_dtype(device, args.eval_amp_dtype)
 
     before, _, _ = evaluate(model, tokenizer, validation_eval, positive, args.max_length, device,
-                            args.eval_batch_pairs)
+                            args.eval_batch_pairs, eval_amp_dtype)
     print(f"[scene1-train] zero-shot validation: {json.dumps(before['all'])}", flush=True)
 
     steps = max(1, math.ceil(len(train) * args.epochs / args.batch_groups))
@@ -612,9 +619,10 @@ def main(argv: list[str] | None = None) -> int:
                   flush=True)
 
     after_uncalibrated, eval_raw, per_question = evaluate(model, tokenizer, validation_eval, positive,
-                                                          args.max_length, device, args.eval_batch_pairs)
+                                                          args.max_length, device, args.eval_batch_pairs,
+                                                          eval_amp_dtype)
     _, cal_raw, _ = evaluate(model, tokenizer, validation_cal, positive, args.max_length,
-                             device, args.eval_batch_pairs)
+                             device, args.eval_batch_pairs, eval_amp_dtype)
     rows_by_key = calibration_rows(cal_raw, validation_cal, args.calibration_scope)
     eval_rows_by_key = calibration_rows(eval_raw, validation_eval, args.calibration_scope)
     temperatures = fit_temperatures(rows_by_key)
@@ -676,7 +684,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "hyperparameters": {key: value for key, value in vars(args).items()
                             if key in ("epochs", "lr", "batch_groups", "seed", "label_smoothing",
-                                       "max_length", "max_pairs", "amp_dtype")},
+                                       "max_length", "max_pairs", "amp_dtype", "eval_amp_dtype")},
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     (args.out / CONFIG_FILE).write_text(json.dumps(config, indent=1) + "\n")
