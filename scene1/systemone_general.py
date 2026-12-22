@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 import time
@@ -429,9 +430,14 @@ def hf_get(path: str, params: dict[str, Any], tries: int = 6) -> dict[str, Any]:
     query = urllib.parse.urlencode(params)
     url = f"{DATASETS_SERVER}{path}?{query}"
     delay = 2.0
+    headers = {}
+    token = os.environ.get("HF_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=60) as response:
                 return json.loads(response.read().decode("utf-8"))
         except Exception:
             if attempt == tries - 1:
