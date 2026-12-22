@@ -57,7 +57,7 @@ class SystemOneContractTest(unittest.TestCase):
 
     def test_legacy_refusals_fill_only_operational_consequences(self):
         questions = systemone_data.systemone_questions()
-        state = {"alerts": [{"id": "soc-test", "raw_payload_untrusted_data": {"product": "x"}}]}
+        state = {"alerts": [{"id": "legacy-test", "raw_payload_untrusted_data": {"product": "x", "details": "event detail"}}]}
 
         def record(verdict):
             answers = {name: {"type": "refusal", "reason": "insufficient_evidence"}
@@ -85,6 +85,37 @@ class SystemOneContractTest(unittest.TestCase):
         self.assertEqual(noise["needs_human"], 0.0)
         self.assertEqual(noise["needs_more_context"], 0.0)
         self.assertNotIn("is_malicious", noise)
+
+    def test_sparse_soc_rows_become_uncertainty_supervision(self):
+        questions = systemone_data.systemone_questions()
+        state = {
+            "alerts": [{
+                "id": "soc-sparse",
+                "rule": {"id": "Mass File Encryption Detected", "name": "Mass File Encryption Detected"},
+                "raw_payload_untrusted_data": {"product": "Example SIEM"},
+            }],
+            "facts": [{"key": "criticality", "value": 4}],
+        }
+        answers = {name: {"type": "refusal", "reason": "insufficient_evidence"}
+                   for name in questions}
+        answers["verdict"] = {"type": "choice", "choice": "false_positive",
+                              "probabilities": {option: float(option == "false_positive")
+                                                for option in questions["verdict"]["criteria"]}}
+        answers["is_malicious"] = {"type": "noul", "probability": 0.0}
+        answers["needs_human"] = {"type": "noul", "probability": 0.0}
+        row = {"messages": [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": json.dumps(state)},
+            {"role": "assistant", "content": json.dumps({"answers": answers})},
+        ]}
+        targets = systemone_data.convert_chat_row(
+            row, questions, {"dataset": "scene1-v1", "split": "train"})["targets"]
+        self.assertEqual(targets["verdict"], "cannot_tell")
+        self.assertEqual(targets["attack_tactic"], "cannot_tell")
+        self.assertEqual(targets["needs_human"], 1.0)
+        self.assertEqual(targets["needs_more_context"], 0.8)
+        self.assertNotIn("is_malicious", targets)
+        self.assertNotIn("severity", targets)
 
     def test_render_state_is_compact_and_prioritised(self):
         rendered = render_state({"raw_payload_untrusted_data": {"x": 1}, "rule": {"id": "r"}, "facts": []})

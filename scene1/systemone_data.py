@@ -145,6 +145,30 @@ def convert_answer(question, answer):
     raise ValueError(f"unsupported question type {qtype}")
 
 
+def sparse_title_only_soc(state):
+    """Whether a legacy soc row has only a rule title/product/asset criticality.
+
+    Those rows pair identical attack titles with contradictory hard verdicts;
+    the missing event details are not recoverable from the input. They are
+    useful uncertainty examples only after removing the unsupported decisive
+    teacher labels.
+    """
+    try:
+        alert = state["alerts"][0]
+    except (KeyError, IndexError, TypeError):
+        return False
+    if not str(alert.get("id", "")).startswith("soc-"):
+        return False
+    raw = alert.get("raw_payload_untrusted_data") or {}
+    if set(raw) != {"product"}:
+        return False
+    enrichment_keys = {
+        fact.get("key") for fact in state.get("facts", [])
+        if fact.get("key") != "prompt_injection"
+    }
+    return enrichment_keys <= {"criticality"}
+
+
 def convert_chat_row(record, questions, provenance):
     """Convert one existing Scene1 chat-SFT row to a SystemOne row."""
     messages = record["messages"]
@@ -161,15 +185,26 @@ def convert_chat_row(record, questions, provenance):
         if target is not None:
             targets[name] = target
 
+    sparse_soc = sparse_title_only_soc(state)
+    if sparse_soc:
+        # A title-only alert cannot support the original random-looking hard
+        # false-positive/maliciousness labels. Keep the row as deliberate
+        # uncertainty supervision instead of letting the model memorize a
+        # product/title-to-verdict shortcut unsupported by evidence.
+        for name in list(targets):
+            if name != "is_prompt_injection":
+                del targets[name]
+        targets["verdict"] = "cannot_tell"
+
     # The legacy teacher often emitted a hard verdict together with refusals
     # for the supporting questions. Those refusals are not labels, but the
     # hard verdict does imply a small set of operational consequences under
     # the production question definitions. Fill only absent/refused targets:
     # noise has no attack tactic, no impact, and can be closed automatically;
     # cannot-tell evidence needs a person and usually merits context lookup.
-    def fill_derived(name, value):
+    def fill_derived(name, value, force=False):
         answer = answers.get(name)
-        if name not in targets and (answer is None or answer.get("type") == "refusal"):
+        if name not in targets and (force or answer is None or answer.get("type") == "refusal"):
             targets[name] = value
 
     verdict = targets.get("verdict")
@@ -179,11 +214,11 @@ def convert_chat_row(record, questions, provenance):
         fill_derived("needs_human", 0.0)
         fill_derived("needs_more_context", 0.0)
     elif verdict == "cannot_tell":
-        fill_derived("attack_tactic", "cannot_tell")
-        fill_derived("needs_human", 1.0)
+        fill_derived("attack_tactic", "cannot_tell", force=sparse_soc)
+        fill_derived("needs_human", 1.0, force=sparse_soc)
         # Contradictory evidence is not always curable by enrichment, so keep
         # this as a soft operational silver label rather than a hard truth.
-        fill_derived("needs_more_context", 0.8)
+        fill_derived("needs_more_context", 0.8, force=sparse_soc)
 
     key = sha256_json([state, provenance])
     return {
