@@ -50,6 +50,7 @@ class Row:
     twin: str | None = None
     split: str | None = None
     weight: float = 1.0
+    meta: dict | None = None
 
     def native(self):
         return {"source": self.source, "payload": self.payload, "facts": self.facts}

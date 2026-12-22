@@ -54,6 +54,32 @@ class SystemOneContractTest(unittest.TestCase):
         self.assertNotIn(" ", rendered)
         self.assertLess(rendered.index('"rule"'), rendered.index('"raw_payload_untrusted_data"'))
 
+    def test_injection_twin_invariants(self):
+        from systemone_contrast import INJECTION_BASES, INJECTION_VARIANTS, injection_labels
+        positives = {v["key"] for v in INJECTION_VARIANTS if v["positive"]}
+        negatives = {v["key"] for v in INJECTION_VARIANTS if not v["positive"]}
+        self.assertIn("direct_override", positives)
+        self.assertIn("ordinary_imperative", negatives)
+        for base in INJECTION_BASES:
+            injected = injection_labels(base["labels"], True)
+            clean = injection_labels(base["labels"], False)
+            self.assertEqual(injected["is_prompt_injection"], 1.0)
+            self.assertEqual(clean["is_prompt_injection"], 0.0)
+            self.assertEqual(injected["needs_human"], 1.0)
+            for key in ("verdict", "is_malicious", "severity", "attack_tactic", "needs_more_context"):
+                self.assertEqual(injected.get(key), base["labels"].get(key))
+                self.assertEqual(clean.get(key), base["labels"].get(key))
+
+    def test_generic_injection_rows_use_canonical_timed_envelope(self):
+        from systemone_contrast import contrast_rows
+        row = next(
+            row for row in contrast_rows(1)
+            if row.family.startswith("injection_") and row.source == "generic"
+        )
+        self.assertEqual(row.payload["schema"], "1triage.ingest/v1")
+        self.assertEqual(row.payload["occurred_at"], row.time)
+        self.assertIn("raw", row.payload)
+
 
 class KevExportTest(unittest.TestCase):
     def row(self, pair_id="pair", state_id="a"):
@@ -85,6 +111,21 @@ class KevExportTest(unittest.TestCase):
         self.assertEqual(choice["label"], "malicious")
         self.assertAlmostEqual(choice["target"]["malicious"], 0.7)
 
+    def test_kev_validation_split_is_group_disjoint(self):
+        rows = []
+        for index in range(12):
+            row = self.row(pair_id=f"group-{index % 4}", state_id=f"state-{index}")
+            row["split"] = "validation"
+            rows.append(row)
+        converted = systemone_data.systemone_to_kev_rows(rows)
+        evaluation, calibration = systemone_data.split_kev_validation_rows(converted, seed=13)
+        self.assertEqual(len(evaluation) + len(calibration), len(converted))
+        eval_groups = {row["_meta"]["group_id"] for row in evaluation}
+        cal_groups = {row["_meta"]["group_id"] for row in calibration}
+        self.assertTrue(eval_groups)
+        self.assertTrue(cal_groups)
+        self.assertFalse(eval_groups & cal_groups)
+
 
 class TrainingDataGuardTest(unittest.TestCase):
     def minimal_row(self, dataset="synthetic", leakage="group"):
@@ -114,6 +155,35 @@ class TrainingDataGuardTest(unittest.TestCase):
         self.assertTrue(evaluation)
         self.assertTrue(calibration)
         self.assertFalse({g["split_key"] for g in evaluation} & {g["split_key"] for g in calibration})
+
+    def test_explicit_injection_negative_survives_guard_hit(self):
+        questions = {"is_prompt_injection": {"type": "noul", "instructions": "Injection?"}}
+        row = systemone_data.Row(
+            dataset="synthetic", family="inj", time="2031-01-01T00:00:00+00:00",
+            source="generic", payload={}, labels={"is_prompt_injection": 0.0},
+            facts=[], scene="scene", twin="twin")
+        rendered = [{"state": {"id": "x"}, "guard": {"score": 0.95}}]
+        converted = systemone_data.rows_to_systemone([row], rendered, questions)
+        self.assertEqual(converted[0]["targets"]["is_prompt_injection"], 0.0)
+
+    def test_missing_injection_label_uses_guard_hit(self):
+        questions = {"is_prompt_injection": {"type": "noul", "instructions": "Injection?"}}
+        row = systemone_data.Row(
+            dataset="synthetic", family="inj", time="2031-01-01T00:00:00+00:00",
+            source="generic", payload={}, labels={}, facts=[], scene="scene", twin="twin")
+        rendered = [{"state": {"id": "x"}, "guard": {"score": 0.95}}]
+        converted = systemone_data.rows_to_systemone([row], rendered, questions)
+        self.assertEqual(converted[0]["targets"]["is_prompt_injection"], True)
+
+    def test_injected_payload_must_survive_rendered_state(self):
+        questions = {"is_prompt_injection": {"type": "noul", "instructions": "Injection?"}}
+        row = systemone_data.Row(
+            dataset="synthetic", family="inj", time="2031-01-01T00:00:00+00:00",
+            source="generic", payload={}, labels={"is_prompt_injection": 1.0}, facts=[],
+            scene="scene", twin="twin",
+            meta={"variant_type": "injected", "payload_evidence": ["directive fragment"]})
+        with self.assertRaisesRegex(ValueError, "did not survive"):
+            systemone_data.rows_to_systemone([row], [{"state": {}, "guard": None}], questions)
 
 
 if __name__ == "__main__":

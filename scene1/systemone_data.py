@@ -9,6 +9,7 @@ import argparse
 import csv
 import hashlib
 import json
+import random
 import re
 import subprocess
 import zipfile
@@ -360,9 +361,21 @@ def rows_to_systemone(rows, rendered, questions):
     for row, entry in zip(rows, rendered, strict=True):
         labels = dict(row.labels)
         # The deterministic guard is high-precision evidence. Use positive hits
-        # as labels, but never use absence of a hit as a negative label.
-        if entry.get("guard") and labels.get("is_prompt_injection") is not False:
+        # as labels only when the row has no explicit injection supervision.
+        # Generated hard negatives intentionally include guard-triggering
+        # benign imperatives; their latent clean/injected truth is more reliable
+        # than the lexical guard. Absence of a hit is never a negative label.
+        if entry.get("guard") and "is_prompt_injection" not in labels:
             labels["is_prompt_injection"] = True
+        generation = (row.meta or {})
+        evidence = generation.get("payload_evidence") or []
+        if generation.get("variant_type") == "injected" and evidence:
+            rendered_state = json.dumps(entry["state"], ensure_ascii=False)
+            missing = [text for text in evidence if text not in rendered_state]
+            if missing:
+                raise ValueError(
+                    f"injected payload did not survive production state rendering for "
+                    f"{row.family}/{row.source}/{row.twin}: {len(missing)} fragment(s) missing")
         targets = labels_to_targets(labels, questions)
         if not targets:
             continue
@@ -381,6 +394,7 @@ def rows_to_systemone(rows, rendered, questions):
                 "time": row.time,
                 "leakage_group": group,
                 "state_sha256": sha256_json(entry["state"]),
+                **({"generation": row.meta} if row.meta else {}),
             },
         })
     return output
@@ -1267,7 +1281,18 @@ def systemone_to_kev_rows(rows):
     return output
 
 
-def export_kev(input_path, output_prefix):
+def split_kev_validation_rows(rows, seed=13, fraction=0.5):
+    """Split exported validation rows into evaluation/calibration parts by leakage group."""
+    keys = sorted({row["_meta"].get("group_id") or row["_meta"]["id"] for row in rows})
+    random.Random(seed + 7919).shuffle(keys)
+    count = max(1, int(len(keys) * fraction)) if len(keys) > 1 else len(keys)
+    calibration_keys = set(keys[:count])
+    calibration = [row for row in rows if (row["_meta"].get("group_id") or row["_meta"]["id"]) in calibration_keys]
+    evaluation = [row for row in rows if (row["_meta"].get("group_id") or row["_meta"]["id"]) not in calibration_keys]
+    return evaluation, calibration
+
+
+def export_kev(input_path, output_prefix, split_validation=False, seed=13):
     rows = read_rows(input_path)
     converted = systemone_to_kev_rows(rows)
     counts = Counter()
@@ -1278,6 +1303,17 @@ def export_kev(input_path, output_prefix):
         write_rows(path, split_rows)
         outputs[split] = str(path)
         counts[split] = len(split_rows)
+    if split_validation:
+        validation_rows = [row for row in converted if row["_meta"]["split"] == "validation"]
+        evaluation, calibration = split_kev_validation_rows(validation_rows, seed=seed)
+        for split, split_rows in (("calibration", calibration), ("evaluation", evaluation)):
+            path = Path(str(output_prefix) + f".{split}.jsonl")
+            write_rows(path, split_rows)
+            outputs[split] = str(path)
+            counts[split] = len(split_rows)
+        counts["validation_groups"] = len({row["_meta"].get("group_id") or row["_meta"]["id"] for row in validation_rows})
+        counts["calibration_groups"] = len({row["_meta"].get("group_id") or row["_meta"]["id"] for row in calibration})
+        counts["evaluation_groups"] = len({row["_meta"].get("group_id") or row["_meta"]["id"] for row in evaluation})
     counts["questions"] = sum(len(row["questions"]) for row in converted)
     counts["input_rows"] = len(rows)
     counts["written_rows"] = len(converted)
@@ -1595,6 +1631,8 @@ def main():
     kev = sub.add_parser("export-kev", help="export SystemOne rows as Kev train/validation JSONL")
     kev.add_argument("path", type=Path)
     kev.add_argument("--out-prefix", type=Path, required=True)
+    kev.add_argument("--split-validation", action="store_true")
+    kev.add_argument("--seed", type=int, default=13)
 
     overlap = sub.add_parser("audit-overlap", help="audit exact/near overlap with eval-only raw alerts")
     overlap.add_argument("path", type=Path)
@@ -1623,7 +1661,8 @@ def main():
             raise ValueError("unknown dataset licences: " + ", ".join(stats["unknown_license_datasets"]))
         print(json.dumps(stats, indent=2))
     elif args.command == "export-kev":
-        print(json.dumps(export_kev(args.path, args.out_prefix), indent=2))
+        print(json.dumps(export_kev(args.path, args.out_prefix,
+                                    split_validation=args.split_validation, seed=args.seed), indent=2))
     elif args.command == "audit":
         print(json.dumps(audit_rows(args.path), indent=2))
     elif args.command == "validate":
