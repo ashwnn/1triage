@@ -1,0 +1,16 @@
+# Example production/shadow routing config for a locally served Scene1
+# SystemOne checkpoint. Bind the sidecar to localhost or protect it at the
+# network layer; alert content is sensitive and no bearer token is configured
+# in this minimal example.
+mode: shadow
+providers:
+  adapters:
+    scene1-systemone:
+      type: local
+      endpoint: "http://127.0.0.1:8091/v1/systemone"
+      model: scene1-systemone
+      wire_format: systemone
+      timeout: "60s"
+      calibrated: false
+  routing:
+    default: scene1-systemone

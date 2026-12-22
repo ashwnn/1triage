@@ -1,0 +1,26 @@
+# Local benchmark config for the Scene1 SystemOne cross-encoder sidecar.
+# Start it with:
+#   SCENE1_SYSTEMONE_MODEL=target/scene1-systemone-v2 \
+#   target/scene1-venv/bin/python -m scene1.systemone.serve
+# The endpoint speaks the native SystemOne dialect directly; it is not the
+# first-token-logprob emulation used by llama.cpp chat models.
+mode: shadow
+server:
+  bind: "127.0.0.1:8080"
+  public_base_url: "http://127.0.0.1:8080"
+storage:
+  sqlite:
+    path: "target/1triage-local-scene1-systemone.db"
+providers:
+  adapters:
+    scene1-systemone:
+      type: local
+      enabled: true
+      endpoint: "${SCENE1_SYSTEMONE_ENDPOINT:-http://127.0.0.1:8091/v1/systemone}"
+      model: "scene1-systemone"
+      wire_format: systemone
+      timeout: "60s"
+      calibrated: false
+  routing:
+    default: scene1-systemone
+    fallback_chain: []

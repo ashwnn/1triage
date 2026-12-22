@@ -48,6 +48,8 @@ class Row:
     facts: list = field(default_factory=list)
     scene: str | None = None
     twin: str | None = None
+    split: str | None = None
+    weight: float = 1.0
 
     def native(self):
         return {"source": self.source, "payload": self.payload, "facts": self.facts}
@@ -68,10 +70,36 @@ def fetch(name, cache):
     return path.read_text(encoding="utf-8")
 
 
+ENTITY_KEYS = {
+    "host": "hosts",
+    "user": "users",
+    "ip": "ips",
+    "domain": "domains",
+    "url": "urls",
+    "hash": "hashes",
+    # Keep these keys singular: the canonical normalizer recognizes them
+    # directly, while naive plural stripping corrupts process/files.
+    "process": "process",
+    "file": "file",
+    "cloud_resource": "cloud_resources",
+    "other": "others",
+}
+
+
+def entity_map(entities):
+    if isinstance(entities, dict):
+        return entities
+    grouped = {}
+    for entity in entities or []:
+        key = ENTITY_KEYS.get(entity.get("kind"), entity.get("kind") or "other")
+        grouped.setdefault(key, []).append(entity.get("value"))
+    return grouped
+
+
 def canonical(key, at, name, severity, entities, raw):
     return {"schema": "1triage.ingest/v1", "source": "generic", "external_id": key,
             "occurred_at": at, "title": name, "rule": {"id": name, "name": name},
-            "severity": severity, "entities": entities, "raw": raw}
+            "severity": severity, "entities": entity_map(entities), "raw": raw}
 
 
 def weak_verdict(verdict):
