@@ -1,0 +1,25 @@
+# Example 1triage provider configuration for the SystemOne serving prototype.
+# Start the server first, for example:
+#   SYSTEMONE_SERVING_TOKEN=change-me python scene1/systemone_serving/serve.py --model mock
+# Keep calibrated false until probabilities are measured on local held-out alerts.
+mode: shadow
+providers:
+  adapters:
+    scene1-systemone:
+      type: local
+      endpoint: "http://127.0.0.1:8093/decisions"
+      model: Scene1-SystemOne
+      # Both dialects are accepted by /decisions. Canonical is the native
+      # 1triage contract; use systemone only when comparing wire behavior.
+      wire_format: canonical
+      timeout: "10s"
+      calibrated: false
+      # If SYSTEMONE_SERVING_TOKEN is set on the serving process, provide the
+      # same secret to 1triage. Keep the value in the environment or secret
+      # store; do not commit a real token.
+      # auth:
+      #   type: bearer
+      #   token: "${SYSTEMONE_SERVING_TOKEN}"
+  routing:
+    default: scene1-systemone
+    fallback_chain: []

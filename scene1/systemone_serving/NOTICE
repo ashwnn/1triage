@@ -1,0 +1,23 @@
+SystemOne Builder
+Copyright 2026 Jesus Rodriguez and SystemOne Builder contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Kenning model weights are released under the Apache License, Version 2.0, and are not part
+of this source distribution. Each Kenning export bundle includes the licence text and a
+NOTICE.md listing the base model and every training source with its licence (some are
+share-alike, e.g. CC-BY-SA-3.0). Models built on a base whose fine-tuning used
+non-commercially licensed data are marked as not Apache-2.0.
+
+Kenning implements a wire format compatible with TypeSafe AI's System One API. This
+project is not affiliated with or endorsed by TypeSafe AI, and its models are not trained
+on TypeSafe outputs. "Clef" is a model by Cloudflare, used under Apache-2.0. This project
+is not affiliated with Cloudflare.
+
+---
+
+Adaptation note for ashwnn/1triage: portions of this prototype's SystemOne/Kenning
+wire-shape handling, candidate hypothesis rendering, confidence calculation, and
+calibration behavior are adapted from https://github.com/systemonedev/systemone-builder.
+See LICENSE-systemone-builder in this directory. This prototype is independent work and
+is not endorsed by the upstream authors.
