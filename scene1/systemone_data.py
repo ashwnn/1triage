@@ -160,6 +160,31 @@ def convert_chat_row(record, questions, provenance):
         target = convert_answer(question, answer)
         if target is not None:
             targets[name] = target
+
+    # The legacy teacher often emitted a hard verdict together with refusals
+    # for the supporting questions. Those refusals are not labels, but the
+    # hard verdict does imply a small set of operational consequences under
+    # the production question definitions. Fill only absent/refused targets:
+    # noise has no attack tactic, no impact, and can be closed automatically;
+    # cannot-tell evidence needs a person and usually merits context lookup.
+    def fill_derived(name, value):
+        answer = answers.get(name)
+        if name not in targets and (answer is None or answer.get("type") == "refusal"):
+            targets[name] = value
+
+    verdict = targets.get("verdict")
+    if verdict == "false_positive":
+        fill_derived("attack_tactic", "none")
+        fill_derived("severity", 0)
+        fill_derived("needs_human", 0.0)
+        fill_derived("needs_more_context", 0.0)
+    elif verdict == "cannot_tell":
+        fill_derived("attack_tactic", "cannot_tell")
+        fill_derived("needs_human", 1.0)
+        # Contradictory evidence is not always curable by enrichment, so keep
+        # this as a soft operational silver label rather than a hard truth.
+        fill_derived("needs_more_context", 0.8)
+
     key = sha256_json([state, provenance])
     return {
         "state": state,

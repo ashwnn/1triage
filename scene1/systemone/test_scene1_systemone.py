@@ -55,6 +55,37 @@ class SystemOneContractTest(unittest.TestCase):
         hard = {"type": "choice", "choice": "x", "probabilities": {"x": 1.0, "y": 0.0}}
         self.assertEqual(systemone_data.convert_answer(question, hard), "x")
 
+    def test_legacy_refusals_fill_only_operational_consequences(self):
+        questions = systemone_data.systemone_questions()
+        state = {"alerts": [{"id": "soc-test", "raw_payload_untrusted_data": {"product": "x"}}]}
+
+        def record(verdict):
+            answers = {name: {"type": "refusal", "reason": "insufficient_evidence"}
+                       for name in questions}
+            answers["verdict"] = {"type": "choice", "choice": verdict,
+                                  "probabilities": {option: float(option == verdict)
+                                                    for option in questions["verdict"]["criteria"]}}
+            return {"messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": json.dumps(state)},
+                {"role": "assistant", "content": json.dumps({"answers": answers})},
+            ]}
+
+        provenance = {"dataset": "scene1-v1", "split": "train"}
+        unclear = systemone_data.convert_chat_row(record("cannot_tell"), questions, provenance)["targets"]
+        self.assertEqual(unclear["attack_tactic"], "cannot_tell")
+        self.assertEqual(unclear["needs_human"], 1.0)
+        self.assertEqual(unclear["needs_more_context"], 0.8)
+        self.assertNotIn("is_malicious", unclear)
+        self.assertNotIn("severity", unclear)
+
+        noise = systemone_data.convert_chat_row(record("false_positive"), questions, provenance)["targets"]
+        self.assertEqual(noise["attack_tactic"], "none")
+        self.assertEqual(noise["severity"], 0)
+        self.assertEqual(noise["needs_human"], 0.0)
+        self.assertEqual(noise["needs_more_context"], 0.0)
+        self.assertNotIn("is_malicious", noise)
+
     def test_render_state_is_compact_and_prioritised(self):
         rendered = render_state({"raw_payload_untrusted_data": {"x": 1}, "rule": {"id": "r"}, "facts": []})
         self.assertNotIn(" ", rendered)
