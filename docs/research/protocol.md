@@ -187,3 +187,16 @@ re-run for every model and both versions are reported where they differ.
    isolate point-in-time (`as_of`) enrichment vs. retrospective leakage under
    temporal holdouts; mock-provider rows in that replay are regression
    evidence only and never reported as model quality.
+
+8. (2026-12-22) Before any Scene1 SystemOne comparative result: SystemOne-native
+   arms are evaluated through the same typed question pack, production alert
+   state, enrichment/policy path, and eval-only benchmark splits as the
+   generative chat-model arms. Unlike the first-token-logprob emulation used
+   for llama.cpp chat models, a SystemOne sidecar may answer all questions in
+   one endpoint call and may use a shared-state/prefix architecture or a
+   pairwise cross-encoder; latency, memory, token use, and failure modes are
+   therefore reported alongside quality rather than treating serving cost as
+   identical. Post-hoc temperature or bias calibration is fitted only on the
+   designated calibration/development split and is frozen before test scoring.
+   Benchmark rows remain eval-only: they are excluded from training,
+   temperature/bias fitting, checkpoint selection, and mixture ablation.
