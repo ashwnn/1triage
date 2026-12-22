@@ -1218,6 +1218,7 @@ def systemone_to_kev_rows(rows):
     upstream Kev and are therefore documented but not duplicated.
     """
     output = []
+    id_counts = Counter()
     for row in rows:
         questions = {}
         dataset = row.get("provenance", {}).get("dataset", "unknown")
@@ -1239,17 +1240,28 @@ def systemone_to_kev_rows(rows):
             questions[name] = converted
         if not questions:
             continue
+        pair_id = row["pair_id"]
+        state_hash = row.get("provenance", {}).get("state_sha256")
+        if not state_hash:
+            state_hash = hashlib.sha256(row_dumps(row["state"]).encode("utf-8")).hexdigest()
+        # Several serializers/label twins intentionally share a pair-level
+        # leakage group. Kev record ids still need to be row-unique: ids seed
+        # per-record augmentation and are used in downstream result pairing.
+        base_id = f"{pair_id}:{state_hash[:12]}"
+        id_counts[base_id] += 1
+        record_id = base_id if id_counts[base_id] == 1 else f"{base_id}:{id_counts[base_id]}"
         output.append({
             "state": row["state"],
             "questions": questions,
             "_meta": {
                 "source": dataset,
                 "variant": "clean",
-                "id": row["pair_id"],
-                "group_id": row["pair_id"],
+                "id": record_id,
+                "group_id": pair_id,
+                "pair_id": pair_id,
                 "split": row.get("split", "unknown"),
                 "weight": row.get("weight", 1.0),
-                "state_sha256": row.get("provenance", {}).get("state_sha256"),
+                "state_sha256": state_hash,
             },
         })
     return output
