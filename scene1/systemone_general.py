@@ -439,6 +439,11 @@ def hf_get(path: str, params: dict[str, Any], tries: int = 6) -> dict[str, Any]:
             request = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == tries - 1:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
         except Exception:
             if attempt == tries - 1:
                 raise
