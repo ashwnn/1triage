@@ -12,7 +12,7 @@ if str(SCENE1) not in sys.path:
     sys.path.insert(0, str(SCENE1))
 
 from systemone.common import Question, budget_premise, hypotheses, render_state
-from systemone.train import load_groups, split_probability_calibration, target_vector
+from systemone.train import load_groups, split_probability_calibration, subsample_train_rows, target_vector
 import systemone_data
 
 
@@ -265,6 +265,17 @@ class TrainingDataGuardTest(unittest.TestCase):
             path.write_text(json.dumps(row) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "benchmark row"):
                 load_groups(path)
+
+    def test_train_row_subsample_preserves_all_row_questions(self):
+        groups = []
+        for row in range(8):
+            for qid in ("a", "b"):
+                groups.append({"row": row, "qid": qid})
+        subset = subsample_train_rows(groups, 0.25, seed=13)
+        rows = {group["row"] for group in subset}
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(subset), 4)
+        self.assertTrue(all(sum(1 for group in subset if group["row"] == row) == 2 for row in rows))
 
     def test_probability_calibration_split_is_group_disjoint(self):
         groups = []

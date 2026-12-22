@@ -175,6 +175,27 @@ def length_bucket_shuffle(groups: list[dict[str, Any]], seed: int, bucket_size: 
 
 
 
+def subsample_train_rows(groups: list[dict[str, Any]], fraction: float, seed: int) -> list[dict[str, Any]]:
+    """Select a deterministic row-level fraction while preserving multitask rows.
+
+    Cross-encoder candidate expansion makes a full epoch far more expensive than
+    the row count suggests. Pilot arms can use this bounded subset without
+    splitting leakage groups or dropping individual questions from selected rows.
+    """
+    if fraction >= 1.0:
+        return groups
+    if fraction <= 0.0:
+        raise ValueError("--train-fraction must be positive")
+    rows = sorted({group["row"] for group in groups})
+    random.Random(seed + 4243).shuffle(rows)
+    count = max(1, int(len(rows) * fraction))
+    selected = set(rows[:count])
+    output = [group for group in groups if group["row"] in selected]
+    if not output:
+        raise ValueError("--train-fraction selected no training groups")
+    return output
+
+
 def split_probability_calibration(groups: list[dict[str, Any]], seed: int,
                                   fraction: float = 0.5) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split validation into evaluation and probability-calibration halves by group.
@@ -503,6 +524,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--length-bucket", type=int, default=1024,
                         help="groups per length-sorted shuffle bucket; 0 disables length batching")
     parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--train-fraction", type=float, default=1.0,
+                        help="deterministic row-level train subset fraction for bounded pilot arms")
     parser.add_argument("--seed", type=int, default=13)
     parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--amp-dtype", choices=["auto", "bf16", "fp16", "none"], default="auto")
@@ -527,6 +550,11 @@ def main(argv: list[str] | None = None) -> int:
     data_summary = provenance_summary(args.data)
     groups = load_groups(args.data)
     train, validation, split_method = split_train_validation(groups, args.val_fraction, args.seed)
+    if args.train_fraction != 1.0:
+        before_subset = len(train)
+        train = subsample_train_rows(train, args.train_fraction, args.seed)
+        print(f"[scene1-train] train subset: {len(train)}/{before_subset} question groups "
+              f"(fraction {args.train_fraction})", flush=True)
     if args.eval_limit > 0 and len(validation) > args.eval_limit:
         validation = validation[:args.eval_limit]
     validation_eval, validation_cal = split_probability_calibration(validation, args.seed)
@@ -684,7 +712,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "hyperparameters": {key: value for key, value in vars(args).items()
                             if key in ("epochs", "lr", "batch_groups", "seed", "label_smoothing",
-                                       "max_length", "max_pairs", "amp_dtype", "eval_amp_dtype")},
+                                       "max_length", "max_pairs", "amp_dtype", "eval_amp_dtype",
+                                       "train_fraction")},
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     (args.out / CONFIG_FILE).write_text(json.dumps(config, indent=1) + "\n")
