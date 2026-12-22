@@ -1622,6 +1622,15 @@ def main():
     domain.add_argument("--state-bin", type=Path,
                         default=ROOT / "target/scene1-native/release/scene1-state")
 
+    general = sub.add_parser("build-general", help="build reproducible general multitask replay rows")
+    general.add_argument("--out", type=Path, required=True)
+    general.add_argument("--manifest", type=Path)
+    general.add_argument("--per-source", type=int, default=700)
+    general.add_argument("--injection-rows", type=int, default=500)
+    general.add_argument("--seed", type=int, default=41)
+    general.add_argument("--layout-variation", type=float, default=0.5)
+    general.add_argument("--genre-share", type=float, default=0.3)
+
     combine = sub.add_parser("combine", help="combine SystemOne JSONL files with exact deduplication")
     combine.add_argument("--out", type=Path, required=True)
     combine.add_argument("inputs", nargs="+", type=Path)
@@ -1658,6 +1667,17 @@ def main():
         rows = build_domain_rows(args.cache, args.state_bin)
         write_rows(args.out, rows)
         print(json.dumps(row_stats(rows), indent=2))
+    elif args.command == "build-general":
+        import systemone_general
+
+        rows, manifest = systemone_general.build_general_rows(
+            per_source=args.per_source, injection_rows=args.injection_rows, seed=args.seed,
+            layout_variation=args.layout_variation, genre_share=args.genre_share)
+        write_rows(args.out, rows)
+        if args.manifest:
+            args.manifest.parent.mkdir(parents=True, exist_ok=True)
+            args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(manifest, indent=2))
     elif args.command == "combine":
         rows, duplicates, excluded = combine_rows(
             args.inputs, publishable=not args.allow_restricted,
