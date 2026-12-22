@@ -146,6 +146,27 @@ class KevExportTest(unittest.TestCase):
         self.assertGreater(attack["is_malicious"], 0.5)
         self.assertNotIn("severity", attack)
 
+
+    def test_grouped_dataset_caps_preserve_groups_and_weights(self):
+        rows = []
+        for group in range(4):
+            for member in range(2):
+                rows.append({
+                    "pair_id": f"g{group}",
+                    "split": "train",
+                    "state": {"x": group * 10 + member},
+                    "questions": {"q": {"type": "noul", "instructions": "q?"}},
+                    "targets": {"q": 1.0},
+                    "weight": 1.0,
+                    "provenance": {"dataset": "demo"},
+                })
+        capped, stats = systemone_data.cap_grouped_rows(rows, {"demo": 3}, weights={"demo": 0.5}, seed=13)
+        self.assertEqual(len(capped), 4)
+        groups = {row["pair_id"] for row in capped}
+        self.assertEqual(len(groups), 2)
+        self.assertTrue(all(row["weight"] == 0.5 for row in capped))
+        self.assertEqual(stats["demo"]["selected_rows"], 4)
+
     def test_budget_premise_guarantees_shared_token_budget(self):
         class MergeTokenizer:
             def __call__(self, text, add_special_tokens=False):

@@ -1358,6 +1358,60 @@ def combine_rows(paths, publishable=True, exclude_datasets=()):
     return rows, duplicates, excluded
 
 
+def cap_grouped_rows(rows, caps, weights=None, seed=13):
+    """Deterministically cap datasets without splitting leakage groups.
+
+    ``caps`` maps dataset name to an approximate row cap. Groups are selected
+    with a dataset-specific deterministic shuffle and kept whole, so a cap may
+    be exceeded by one final group. ``weights`` multiplies row weights for a
+    dataset without changing membership.
+    """
+    weights = weights or {}
+    grouped = defaultdict(lambda: defaultdict(list))
+    for index, row in enumerate(rows):
+        dataset = row_dataset(row)
+        grouped[dataset][row.get("pair_id") or f"row:{index}"].append(index)
+    selected = set()
+    stats = {}
+    for dataset, groups in grouped.items():
+        if dataset not in caps:
+            selected.update(index for indices in groups.values() for index in indices)
+            continue
+        cap = int(caps[dataset])
+        digest = int(hashlib.sha256(dataset.encode()).hexdigest()[:8], 16)
+        keys = list(groups)
+        random.Random(seed + digest).shuffle(keys)
+        count = 0
+        chosen = set()
+        for key in keys:
+            indices = groups[key]
+            if count >= cap:
+                break
+            chosen.update(indices)
+            count += len(indices)
+        selected.update(chosen)
+        stats[dataset] = {"requested_cap": cap, "selected_rows": len(chosen), "total_rows": sum(len(v) for v in groups.values())}
+    output = []
+    for index, row in enumerate(rows):
+        if index not in selected:
+            continue
+        if row_dataset(row) in weights:
+            row = dict(row)
+            row["weight"] = round(float(row.get("weight", 1.0)) * float(weights[row_dataset(row)]), 8)
+        output.append(row)
+    return output, stats
+
+
+def parse_named_numbers(values, integer=False):
+    output = {}
+    for item in values or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name:
+            raise ValueError(f"expected NAME=VALUE, got {item!r}")
+        output[name] = int(value) if integer else float(value)
+    return output
+
+
 def row_stats(rows):
     datasets = defaultdict(Counter)
     targets = Counter()
@@ -1639,6 +1693,15 @@ def main():
     combine.add_argument("--exclude-datasets", default="",
                          help="comma-separated dataset names to omit (for example superseded contrast rows)")
 
+    cap = sub.add_parser("cap", help="group-aware deterministic dataset caps and mixture weights")
+    cap.add_argument("input", type=Path)
+    cap.add_argument("--out", type=Path, required=True)
+    cap.add_argument("--cap", action="append", default=[], metavar="DATASET=ROWS",
+                     help="approximate row cap preserving whole pair groups; repeatable")
+    cap.add_argument("--weight", action="append", default=[], metavar="DATASET=WEIGHT",
+                     help="multiply row weights for a dataset; repeatable")
+    cap.add_argument("--seed", type=int, default=13)
+
     audit = sub.add_parser("audit", help="summarize SystemOne rows")
     audit.add_argument("path", type=Path)
 
@@ -1690,6 +1753,15 @@ def main():
         if stats["unknown_license_datasets"]:
             raise ValueError("unknown dataset licences: " + ", ".join(stats["unknown_license_datasets"]))
         print(json.dumps(stats, indent=2))
+    elif args.command == "cap":
+        rows = read_rows(args.input)
+        capped, stats = cap_grouped_rows(
+            rows, parse_named_numbers(args.cap, integer=True),
+            weights=parse_named_numbers(args.weight), seed=args.seed)
+        write_rows(args.out, capped)
+        result = row_stats(capped)
+        result["cap_stats"] = stats
+        print(json.dumps(result, indent=2))
     elif args.command == "export-kev":
         print(json.dumps(export_kev(args.path, args.out_prefix,
                                     split_validation=args.split_validation, seed=args.seed), indent=2))
