@@ -36,6 +36,12 @@ class SystemOneContractTest(unittest.TestCase):
         self.assertAlmostEqual(target[0], 0.85)
         self.assertAlmostEqual(target[1], 0.15)
 
+    def test_noul_soft_target_distribution_uses_semantic_keys(self):
+        question = Question(type="noul", instructions="Is this injected?")
+        _, options = hypotheses(question)
+        self.assertEqual(target_vector(question, options, {"true": 0.25, "false": 0.75}), [0.25, 0.75])
+        self.assertEqual(target_vector(question, options, {"yes": 1.0, "no": 3.0}), [0.25, 0.75])
+
     def test_choice_soft_target_follows_criteria_order(self):
         question = Question(type="choice", instructions="Pick", criteria={"a": "a", "b": "b", "c": "c"})
         _, options = hypotheses(question)

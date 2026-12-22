@@ -54,8 +54,19 @@ def micro_batches(groups: list[dict[str, Any]], max_pairs: int) -> list[list[dic
 def target_vector(question: Question, options: list[Any], target: Any) -> list[float]:
     n = len(options)
     if question.type == "noul":
-        probability = float(target)
-        return [probability, 1.0 - probability]
+        if not isinstance(target, dict):
+            probability = float(target)
+            return [probability, 1.0 - probability]
+        # Noul targets use semantic true/false keys in the Kev/SystemOne export;
+        # candidate text is serving-template dependent and must not be a key.
+        positive_key = "true" if "true" in target else "yes"
+        negative_key = "false" if "false" in target else "no"
+        positive = float(target.get(positive_key, 0.0))
+        negative = float(target.get(negative_key, 0.0))
+        total = positive + negative
+        if total <= 0:
+            raise ValueError("empty noul target distribution")
+        return [positive / total, negative / total]
     if isinstance(target, dict):
         keys = [str(option) for option in options] if question.type == "choice" else [str(i) for i in range(n)]
         values = [float(target.get(key, 0.0)) for key in keys]
