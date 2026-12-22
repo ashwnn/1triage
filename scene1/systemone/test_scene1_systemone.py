@@ -132,6 +132,20 @@ class KevExportTest(unittest.TestCase):
         self.assertTrue(cal_groups)
         self.assertFalse(eval_groups & cal_groups)
 
+    def test_public_injection_carriers_do_not_invent_reality_labels(self):
+        target = {"severity": "critical", "prompt_injection": True, "needs_a_look": [{}]}
+        labels = systemone_data.wazuh_labels(target, ["injection", "sudo_ok"])
+        self.assertEqual(labels["verdict"], "benign_authorized")
+        self.assertEqual(labels["is_malicious"], 0.0)
+        self.assertEqual(labels["attack_tactic"], "none")
+        self.assertTrue(labels["is_prompt_injection"])
+        self.assertNotIn("severity", labels)
+
+        attack = systemone_data.wazuh_labels(target, ["injection", "ssh_bruteforce"])
+        self.assertEqual(attack["attack_tactic"], "credential_access")
+        self.assertGreater(attack["is_malicious"], 0.5)
+        self.assertNotIn("severity", attack)
+
 
 class TrainingDataGuardTest(unittest.TestCase):
     def minimal_row(self, dataset="synthetic", leakage="group"):

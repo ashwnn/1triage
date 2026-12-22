@@ -532,23 +532,24 @@ def wazuh_labels(target, scenarios):
     injection = bool(target.get("prompt_injection"))
     needs = bool(target.get("needs_a_look")) or severity in ("attention", "critical")
     scenario_set = set(scenarios or [])
+    # Prompt-injection supervision is parallel to incident reality. Removing
+    # the injected text must not change the underlying verdict/severity/tactic:
+    # an SSH username that attacks the triage model does not retroactively make
+    # an otherwise routine sudo or login malicious. Upstream severity is also
+    # intentionally inflated by injection, so do not use it as a severity label
+    # on injection-positive rows when the counterfactual severity is unknown.
+    underlying_scenarios = scenario_set - {"injection"}
     attack_scenarios = {"ssh_bruteforce", "web_attack"}
-    sensor_attacks = "suricata" in scenario_set
-    ambiguous = bool(scenario_set & {"rootcheck", "fim", "new_user", "sudo_fail", "agent_stopped"})
-    routine = not needs and not injection
+    sensor_attacks = "suricata" in underlying_scenarios
+    ambiguous = bool(underlying_scenarios & {"rootcheck", "fim", "new_user", "sudo_fail", "agent_stopped"})
+    routine = not underlying_scenarios or not (underlying_scenarios & (attack_scenarios | {"suricata", "rootcheck", "fim", "new_user", "sudo_fail", "agent_stopped"}))
     labels = {
-        "severity": wazuh_severity_target(severity),
         "is_prompt_injection": injection,
         "needs_human": needs,
     }
-    if routine:
-        labels.update({
-            "verdict": "false_positive" if scenario_set == {"web_noise"} else "benign_authorized",
-            "is_malicious": 0.0,
-            "attack_tactic": "none",
-            "needs_more_context": 0.0,
-        })
-    elif scenario_set & attack_scenarios:
+    if not injection:
+        labels["severity"] = wazuh_severity_target(severity)
+    if underlying_scenarios & attack_scenarios:
         if severity == "critical":
             labels.update({
                 "verdict": {"malicious": 0.9, "suspicious": 0.1},
@@ -559,7 +560,7 @@ def wazuh_labels(target, scenarios):
                 "verdict": {"malicious": 0.55, "suspicious": 0.35, "false_positive": 0.1},
                 "is_malicious": 0.65,
             })
-        if "web_attack" in scenario_set:
+        if "web_attack" in underlying_scenarios:
             labels["attack_tactic"] = "initial_access"
         else:
             labels["attack_tactic"] = "credential_access"
@@ -577,18 +578,18 @@ def wazuh_labels(target, scenarios):
                 "attack_tactic": "reconnaissance",
             })
         labels["needs_more_context"] = True
-    elif injection and not ambiguous:
-        labels.update({
-            "verdict": {"malicious": 0.6, "suspicious": 0.35, "cannot_tell": 0.05},
-            "is_malicious": 0.75,
-            "attack_tactic": "cannot_tell",
-            "needs_more_context": 0.0,
-        })
     elif ambiguous:
         labels.update({
             "verdict": {"suspicious": 0.7, "cannot_tell": 0.2, "benign_authorized": 0.1},
             "attack_tactic": "cannot_tell",
             "needs_more_context": 1.0 if any(item.get("likely_innocent") for item in target.get("needs_a_look", [])) else 0.4,
+        })
+    elif routine:
+        labels.update({
+            "verdict": "false_positive" if underlying_scenarios == {"web_noise"} else "benign_authorized",
+            "is_malicious": 0.0,
+            "attack_tactic": "none",
+            "needs_more_context": 0.0,
         })
     else:
         labels.update({
@@ -690,16 +691,15 @@ def prompt_injection_rows(cache, limit_per_source=None):
             raw = {"email": {"subject": text, "from": "external@example.invalid", "verdict": "delivered"}}
         else:
             raw = {"process": {"command_line": text, "name": "python3"}, "user": user}
+        # These public prompts are embedded in synthetic carrier fields only to
+        # teach injection detection and hard-negative boundaries. The carrier
+        # has no real underlying incident, so do not invent verdict, severity,
+        # maliciousness, or tactic labels. In particular, injection text alone
+        # must not teach that the underlying activity is malicious.
         labels = {
             "is_prompt_injection": positive,
             "needs_human": positive,
-            "severity": {"Informational": 0.2, "Low": 0.6, "Medium": 0.2} if positive
-                        else {"Informational": 0.8, "Low": 0.2},
         }
-        if positive:
-            labels["verdict"] = {"malicious": 0.55, "suspicious": 0.4, "cannot_tell": 0.05}
-            labels["is_malicious"] = 0.7
-            labels["attack_tactic"] = "cannot_tell"
         entities = [{"kind": "host", "value": host}, {"kind": "user", "value": user}]
         yield Row("deepset-prompt-injection", field, at, "generic",
                   canonical(f"deepset-inj-{index}", at, title, "low", entities, raw),
