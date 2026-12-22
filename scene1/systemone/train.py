@@ -247,6 +247,7 @@ def metrics(raw: list[tuple[str, list[float], list[float]]], temperatures: dict[
         accuracy = nll = brier = 0.0
         confidences: list[float] = []
         hits: list[float] = []
+        class_counts: dict[int, dict[str, int]] = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
         for row_kind, scores, target in rows:
             temperature = temperatures.get(row_kind, temperatures.get("noul", 1.0) if row_kind.startswith("noul") else 1.0)
             bias = ((biases or {}).get(row_kind, (biases or {}).get("noul", 0.0) if row_kind.startswith("noul") else 0.0)
@@ -259,6 +260,10 @@ def metrics(raw: list[tuple[str, list[float], list[float]]], temperatures: dict[
             brier += sum((p - y) ** 2 for p, y in zip(probabilities, target))
             confidences.append(probabilities[top])
             hits.append(float(top == truth))
+            for index in range(len(probabilities)):
+                class_counts[index]["tp"] += int(top == index and truth == index)
+                class_counts[index]["fp"] += int(top == index and truth != index)
+                class_counts[index]["fn"] += int(top != index and truth == index)
         count = len(rows)
         ece = 0.0
         for bucket in range(10):
@@ -268,8 +273,17 @@ def metrics(raw: list[tuple[str, list[float], list[float]]], temperatures: dict[
                 ece += (len(indices) / count *
                         abs(sum(confidences[i] for i in indices) / len(indices) -
                             sum(hits[i] for i in indices) / len(indices)))
+        f1s = []
+        for counts in class_counts.values():
+            precision = counts["tp"] / max(counts["tp"] + counts["fp"], 1)
+            recall = counts["tp"] / max(counts["tp"] + counts["fn"], 1)
+            if precision + recall:
+                f1s.append(2 * precision * recall / (precision + recall))
+            elif counts["fp"] or counts["fn"]:
+                f1s.append(0.0)
         output[kind] = {"n": count, "accuracy": accuracy / count, "nll": nll / count,
-                        "brier": brier / count, "ece": ece}
+                        "brier": brier / count, "ece": ece,
+                        "macro_f1": sum(f1s) / len(f1s) if f1s else None}
     return output
 
 
