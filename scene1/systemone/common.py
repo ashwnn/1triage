@@ -214,7 +214,30 @@ def budget_premise(tokenizer: Any, premise: str, hyps: list[str], max_length: in
     budget = max(0, max_length - specials - max_hyp)
     if len(premise_ids) <= budget:
         return premise
-    return tokenizer.decode(premise_ids[:budget], skip_special_tokens=True)
+    if budget <= 0:
+        return ""
+    decoded = tokenizer.decode(premise_ids[:budget], skip_special_tokens=True)
+
+    def token_count(value: str) -> int:
+        return len(tokenizer(value, add_special_tokens=False)["input_ids"])
+
+    if token_count(decoded) <= budget:
+        return decoded
+    # Byte-pair merges can make a decoded token prefix re-tokenize longer than
+    # the prefix. The exact character boundary does not matter; candidate
+    # fairness does. Bounded binary search finds a premise prefix that fits the
+    # shared budget instead of shrinking one token at a time.
+    best = ""
+    low, high = 0, len(premise)
+    while low <= high:
+        middle = (low + high) // 2
+        candidate = premise[:middle]
+        if token_count(candidate) <= budget:
+            best = candidate
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
 
 
 def pair_scores(model: Any, logits: Any, positive_index: int) -> Any:

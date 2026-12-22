@@ -11,7 +11,7 @@ SCENE1 = Path(__file__).resolve().parents[1]
 if str(SCENE1) not in sys.path:
     sys.path.insert(0, str(SCENE1))
 
-from systemone.common import Question, hypotheses, render_state
+from systemone.common import Question, budget_premise, hypotheses, render_state
 from systemone.train import load_groups, split_probability_calibration, target_vector
 import systemone_data
 
@@ -145,6 +145,23 @@ class KevExportTest(unittest.TestCase):
         self.assertEqual(attack["attack_tactic"], "credential_access")
         self.assertGreater(attack["is_malicious"], 0.5)
         self.assertNotIn("severity", attack)
+
+    def test_budget_premise_guarantees_shared_token_budget(self):
+        class MergeTokenizer:
+            def __call__(self, text, add_special_tokens=False):
+                # A merge-boundary pathological case: the one-id decode is
+                # "ab", but that text cannot be represented with one token.
+                count = 2 if text == "ab" else len(text)
+                return {"input_ids": [0] * count}
+
+            def decode(self, ids, skip_special_tokens=True):
+                return "ab" if ids else ""
+
+            def num_special_tokens_to_add(self, pair=True):
+                return 0
+
+        tokenizer = MergeTokenizer()
+        self.assertEqual(budget_premise(tokenizer, "ab", ["x"], 2, premise_ids=[0, 0]), "a")
 
 
 class TrainingDataGuardTest(unittest.TestCase):
