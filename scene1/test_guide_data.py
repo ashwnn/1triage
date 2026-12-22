@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from systemone_data import systemone_questions, validate_rows
+from systemone_data import apply_collision_policy, systemone_questions, validate_rows
 
 from guide_data import (
     GUIDE_SENTINELS,
@@ -218,6 +218,122 @@ class GuideDataTest(unittest.TestCase):
         self.assertEqual(leakage_scan_state({"Id": "upstream-row-id"}), ["Id"])
         self.assertEqual(leakage_scan_state({"nested": {"IncidentGrade": "TruePositive"}}),
                          ["IncidentGrade", "TruePositive"])
+
+    def test_collision_policy_moves_validation_collisions_to_train_deterministically(self):
+        def collision_row(digest, incident, split, verdict, maliciousness):
+            return {
+                "state": {"alerts": [{"id": "state"}]},
+                "targets": {"verdict": {verdict: 1.0}, "is_malicious": maliciousness},
+                "pair_id": incident,
+                "split": split,
+                "provenance": {
+                    "state_sha256": digest,
+                    "leakage_group": incident,
+                    "org_split_group": "guide-org:" + incident.rsplit(":", 1)[-1],
+                },
+            }
+
+        rows = [
+            collision_row("hash-a", "guide:7:1", "train", "malicious", 0.9),
+            collision_row("hash-a", "guide:8:2", "validation", "false_positive", 0.02),
+            collision_row("hash-b", "guide:9:3", "validation", "benign_authorized", 0.05),
+        ]
+        clone = json.loads(json.dumps(rows))
+        stats = apply_collision_policy(clone, "train")
+        self.assertEqual(clone[0]["split"], "train")
+        self.assertEqual(clone[1]["split"], "train")
+        self.assertEqual(clone[2]["split"], "validation")
+        self.assertTrue(clone[1]["provenance"]["collision_forced_to_train"])
+        self.assertEqual(clone[1]["provenance"]["collision_original_split"], "validation")
+        self.assertNotIn("collision_forced_to_train", clone[2]["provenance"])
+        self.assertEqual(stats["collision_state_hashes"], 1)
+        self.assertEqual(stats["collision_rows_total"], 2)
+        self.assertEqual(stats["collision_rows_moved_to_train"], 1)
+        self.assertEqual(stats["validation_rows_before"], 2)
+        self.assertEqual(stats["validation_rows_after"], 1)
+        self.assertEqual(
+            stats["validation_hard_targets_including_collision_rows"]["verdict"],
+            {"false_positive": 1, "benign_authorized": 1},
+        )
+        self.assertEqual(
+            stats["validation_hard_targets_excluding_collision_rows"]["verdict"],
+            {"benign_authorized": 1},
+        )
+        self.assertEqual(stats["moved_collision_rows_hard_targets"]["verdict"], {"false_positive": 1})
+
+        reversed_rows = json.loads(json.dumps(list(reversed(rows))))
+        reversed_stats = apply_collision_policy(reversed_rows, "train")
+        self.assertEqual(stats, reversed_stats)
+
+    def test_collision_policy_allow_is_explicit_ablation(self):
+        rows = [
+            {"state": {}, "targets": {}, "pair_id": "a", "split": "train",
+             "provenance": {"state_sha256": "same", "leakage_group": "a"}},
+            {"state": {}, "targets": {}, "pair_id": "b", "split": "validation",
+             "provenance": {"state_sha256": "same", "leakage_group": "b"}},
+        ]
+        stats = apply_collision_policy(rows, "allow")
+        self.assertEqual(rows[1]["split"], "validation")
+        self.assertNotIn("collision_forced_to_train", rows[1]["provenance"])
+        self.assertEqual(stats["collision_rows_moved_to_train"], 0)
+        self.assertEqual(stats["validation_rows_after"], 1)
+        with self.assertRaises(ValueError):
+            apply_collision_policy(rows, "drop")
+
+    def test_validation_reports_exact_state_cross_split_collision_counts(self):
+        question = systemone_questions()["is_malicious"]
+
+        def synthetic_row(pair_id, split, org):
+            return {
+                "state": {"alerts": [{"id": "same-state", "untrusted_data_notice": "untrusted"}]},
+                "questions": {"is_malicious": question},
+                "targets": {"is_malicious": 1.0},
+                "pair_id": pair_id,
+                "split": split,
+                "provenance": {"dataset": "microsoft-guide", "org_split_group": org},
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rows.jsonl"
+            rows = [
+                synthetic_row("guide:7:1", "train", "guide-org:7"),
+                synthetic_row("guide:8:2", "validation", "guide-org:8"),
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            report = validate_rows(path)
+        self.assertEqual(report["exact_state_cross_split_groups"], 1)
+        self.assertEqual(report["exact_state_cross_split_rows"], 2)
+
+    def test_validation_distinguishes_documented_collision_org_exceptions(self):
+        question = systemone_questions()["is_malicious"]
+
+        def synthetic_row(pair_id, split, forced=False):
+            return {
+                "state": {"alerts": [{"id": pair_id, "untrusted_data_notice": "untrusted"}]},
+                "questions": {"is_malicious": question},
+                "targets": {"is_malicious": 1.0},
+                "pair_id": pair_id,
+                "split": split,
+                "provenance": {
+                    "dataset": "microsoft-guide",
+                    "org_split_group": "guide-org:7",
+                    **({"collision_forced_to_train": True} if forced else {}),
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rows.jsonl"
+            rows = [
+                synthetic_row("guide:7:1", "train", forced=True),
+                synthetic_row("guide:7:2", "validation"),
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            report = validate_rows(path)
+        self.assertEqual(report["mixed_org_split_groups"], 1)
+        self.assertEqual(report["mixed_org_split_groups_excluding_collision_forced"], 0)
+        self.assertEqual(report["collision_policy_org_split_exceptions"], 1)
+        self.assertFalse(any("organization split groups" in error for error in report["errors"]))
+        self.assertTrue(any("collision-policy" in warning for warning in report["warnings"]))
 
     def test_validation_rejects_org_group_spanning_train_and_validation(self):
         question = systemone_questions()["is_malicious"]

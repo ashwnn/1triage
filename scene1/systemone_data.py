@@ -1358,18 +1358,50 @@ def fixture_raw(path):
     return raw if raw not in (None, {}, "") else None
 
 
-def benchmark_raw_files():
-    """Eval-only raw fixture files present locally; missing suites are skipped."""
+EXTERNAL_OVERLAP_SUITES = ("oracle", "halo", "secalertbench", "mfaks", "mfaks-injection")
+OVERLAP_SUITES = ("project-corpus", *EXTERNAL_OVERLAP_SUITES, "wazuh-lab")
+
+
+def benchmark_raw_items():
+    """Eval-only raw evidence present locally; missing suites are skipped.
+
+    External generated fixtures already store the model-visible benchmark raw
+    evidence in their `raw` field. Wazuh lab alerts are upstream JSONL rows;
+    the full row is the vendor payload that ingestion preserves as raw evidence.
+    """
     for path in sorted((ROOT / "eval/alerts").glob("*.json")):
-        yield "project-corpus", path
+        yield "project-corpus", str(path), fixture_raw(path)
     generated = ROOT / "eval/external/generated"
-    for suite in ("oracle", "halo", "secalertbench", "mfaks-injection"):
+    for suite in EXTERNAL_OVERLAP_SUITES:
         directory = generated / suite
         if directory.is_dir():
             for path in sorted(directory.glob("*.json")):
                 if path.name in {"CONVERSION_REPORT.json", "overlap.json", "manifest.json"}:
                     continue
-                yield suite, path
+                yield suite, str(path), fixture_raw(path)
+    wazuh_alerts = ROOT / "eval/operational/wazuh-lab/alerts.jsonl"
+    if wazuh_alerts.exists():
+        for index, row in enumerate(read_rows(wazuh_alerts)):
+            yield "wazuh-lab", f"{wazuh_alerts}:{index + 1}", row
+
+
+def benchmark_suite_availability():
+    availability = {}
+    project_count = len(list((ROOT / "eval/alerts").glob("*.json")))
+    availability["project-corpus"] = {"available": bool(project_count), "fixture_files": project_count}
+    generated = ROOT / "eval/external/generated"
+    for suite in EXTERNAL_OVERLAP_SUITES:
+        directory = generated / suite
+        fixture_files = 0
+        if directory.is_dir():
+            fixture_files = sum(
+                path.name not in {"CONVERSION_REPORT.json", "overlap.json", "manifest.json"}
+                for path in directory.glob("*.json"))
+        availability[suite] = {"available": bool(fixture_files), "fixture_files": fixture_files}
+    wazuh_alerts = ROOT / "eval/operational/wazuh-lab/alerts.jsonl"
+    wazuh_rows = sum(1 for line in wazuh_alerts.open(encoding="utf-8") if line.strip()) if wazuh_alerts.exists() else 0
+    availability["wazuh-lab"] = {"available": bool(wazuh_rows), "jsonl_rows": wazuh_rows}
+    return availability
 
 
 def audit_benchmark_overlap(training_path):
@@ -1377,6 +1409,8 @@ def audit_benchmark_overlap(training_path):
 
     Uses the same normalized-token five-word shingle rule as benchmark_data.py.
     The report contains only counts and hashes, never upstream row-level content.
+    Missing locally generated suites are reported as unavailable rather than
+    silently treated as clean.
     """
     from benchmark_data import Overlap
 
@@ -1386,9 +1420,12 @@ def audit_benchmark_overlap(training_path):
         for raw in state_raws(row["state"]):
             overlap.add(raw)
             train_raw_count += 1
-    report = {"training_raw_payloads": train_raw_count, "suites": {}}
-    for suite, path in benchmark_raw_files():
-        raw = fixture_raw(path)
+    report = {
+        "training_raw_payloads": train_raw_count,
+        "suite_availability": benchmark_suite_availability(),
+        "suites": {},
+    }
+    for suite, reference, raw in benchmark_raw_items():
         if raw is None:
             continue
         match = overlap.match(raw)
@@ -1403,8 +1440,13 @@ def audit_benchmark_overlap(training_path):
         if counts.get("examples"):
             result["match_sha256_16"] = sorted(counts["examples"])[:10]
         report["suites"][suite] = result
+    for suite in OVERLAP_SUITES:
+        if suite not in report["suites"] and report["suite_availability"].get(suite, {}).get("available"):
+            report["suites"][suite] = {"kept": 0, "exact": 0, "near": 0}
     report["contaminated"] = any(counts.get("exact") or counts.get("near")
                                  for counts in report["suites"].values())
+    report["unavailable_suites"] = sorted(
+        suite for suite, status in report["suite_availability"].items() if not status.get("available"))
     return report
 
 
@@ -1416,6 +1458,103 @@ def hard_choice(target):
     return str(target)
 
 
+def systemone_state_hash(row):
+    provenance = row.get("provenance") or {}
+    return provenance.get("state_sha256") or sha256_json(row.get("state"))
+
+
+def hard_target_counts(rows):
+    counts = {"verdict": Counter(), "is_malicious": Counter()}
+    for row in rows:
+        targets = row.get("targets") or {}
+        if "verdict" in targets:
+            counts["verdict"][hard_choice(targets["verdict"])] += 1
+        if "is_malicious" in targets:
+            counts["is_malicious"]["yes" if float(targets["is_malicious"]) >= 0.5 else "no"] += 1
+    return {key: dict(value) for key, value in counts.items() if value}
+
+
+def apply_collision_policy(rows, policy="train"):
+    """Apply deterministic exact-state collision handling in-place.
+
+    A collision is a normalized state hash produced by more than one distinct
+    incident/row group.  The default `train` policy keeps frequency duplicates
+    for training but moves every validation row in a collision group to train,
+    so validation cannot contain exact inputs also represented by other rows.
+    It never deduplicates rows or averages/conflicts away their targets.
+    """
+    if policy not in {"train", "allow"}:
+        raise ValueError(f"unknown collision policy {policy!r}")
+    by_hash = defaultdict(list)
+    incidents = defaultdict(set)
+    organizations = defaultdict(set)
+    target_objects = defaultdict(set)
+    split_sets = defaultdict(set)
+    for index, row in enumerate(rows):
+        digest = systemone_state_hash(row)
+        provenance = row.get("provenance") or {}
+        incident = str(provenance.get("leakage_group") or row.get("pair_id") or f"row:{index}")
+        by_hash[digest].append(index)
+        incidents[digest].add(incident)
+        if provenance.get("org_split_group"):
+            organizations[digest].add(str(provenance["org_split_group"]))
+        target_objects[digest].add(sha256_json(row.get("targets") or {}))
+        split_sets[digest].add(row.get("split") or "train")
+
+    collision_hashes = {digest for digest, values in incidents.items() if len(values) > 1}
+    validation_before = [row for row in rows if (row.get("split") or "train") == "validation"]
+    validation_collision_indexes = [
+        index for digest in collision_hashes for index in by_hash[digest]
+        if (rows[index].get("split") or "train") == "validation"
+    ]
+    validation_collision_rows = [rows[index] for index in validation_collision_indexes]
+    train_before = sum((row.get("split") or "train") == "train" for row in rows)
+
+    moved = 0
+    if policy == "train":
+        for digest in sorted(collision_hashes):
+            for index in by_hash[digest]:
+                row = rows[index]
+                provenance = row.get("provenance") or {}
+                row["provenance"] = provenance
+                provenance["collision_policy"] = policy
+                provenance["collision_state_sha256"] = digest
+                provenance["collision_group_incidents"] = len(incidents[digest])
+                provenance["collision_group_rows"] = len(by_hash[digest])
+                if (row.get("split") or "train") == "validation":
+                    provenance["collision_original_split"] = "validation"
+                    provenance["collision_forced_to_train"] = True
+                    row["split"] = "train"
+                    moved += 1
+
+    validation_after = [row for row in rows if (row.get("split") or "train") == "validation"]
+    train_after = sum((row.get("split") or "train") == "train" for row in rows)
+    return {
+        "collision_policy": policy,
+        "state_hashes_total": len(by_hash),
+        "collision_state_hashes": len(collision_hashes),
+        "collision_rows_total": sum(len(by_hash[digest]) for digest in collision_hashes),
+        "collision_incidents_total": sum(len(incidents[digest]) for digest in collision_hashes),
+        "collision_groups_cross_org": sum(len(organizations[digest]) > 1 for digest in collision_hashes),
+        "collision_groups_cross_split_before": sum(len(split_sets[digest]) > 1 for digest in collision_hashes),
+        "collision_groups_with_validation_rows_before": sum(
+            "validation" in split_sets[digest] for digest in collision_hashes),
+        "collision_groups_with_different_target_objects": sum(
+            len(target_objects[digest]) > 1 for digest in collision_hashes),
+        "collision_rows_validation_before": len(validation_collision_rows),
+        "collision_rows_moved_to_train": moved,
+        "collision_groups_made_train_only": sum(
+            "validation" in split_sets[digest] for digest in collision_hashes) if policy == "train" else 0,
+        "train_rows_before": train_before,
+        "validation_rows_before": len(validation_before),
+        "train_rows_after": train_after,
+        "validation_rows_after": len(validation_after),
+        "validation_hard_targets_including_collision_rows": hard_target_counts(validation_before),
+        "validation_hard_targets_excluding_collision_rows": hard_target_counts(validation_after),
+        "moved_collision_rows_hard_targets": hard_target_counts(validation_collision_rows),
+    }
+
+
 def validate_rows(path):
     """Structural and label-distribution validation for a SystemOne corpus."""
     rows = read_rows(path)
@@ -1424,7 +1563,9 @@ def validate_rows(path):
     questions_seen = {}
     split_groups = defaultdict(set)
     org_split_groups = defaultdict(set)
+    unforced_org_split_groups = defaultdict(set)
     state_hashes = Counter()
+    state_hash_splits = defaultdict(set)
     datasets = defaultdict(Counter)
     question_counts = defaultdict(Counter)
     hard_distributions = defaultdict(Counter)
@@ -1444,7 +1585,11 @@ def validate_rows(path):
         org_split_group = provenance.get("org_split_group")
         if org_split_group:
             org_split_groups[str(org_split_group)].add(split)
-        state_hashes[provenance.get("state_sha256") or sha256_json(row.get("state"))] += 1
+            if not provenance.get("collision_forced_to_train"):
+                unforced_org_split_groups[str(org_split_group)].add(split)
+        state_hash = systemone_state_hash(row)
+        state_hashes[state_hash] += 1
+        state_hash_splits[state_hash].add(split)
         datasets[dataset][split] += 1
         if dataset not in DATASET_LICENSES:
             errors.append(f"line {line_no}: unknown licence for dataset {dataset}")
@@ -1512,9 +1657,15 @@ def validate_rows(path):
     if mixed:
         errors.append(f"{mixed} pair groups span train/validation")
     mixed_org_groups = sum(len(values) > 1 for values in org_split_groups.values())
-    if mixed_org_groups:
-        errors.append(f"{mixed_org_groups} organization split groups span train/validation")
+    mixed_unforced_org_groups = sum(len(values) > 1 for values in unforced_org_split_groups.values())
+    collision_org_split_exceptions = mixed_org_groups - mixed_unforced_org_groups
+    if mixed_unforced_org_groups:
+        errors.append(f"{mixed_unforced_org_groups} organization split groups span train/validation")
+    elif mixed_org_groups:
+        warnings.append(
+            f"{mixed_org_groups} organization split groups span train/validation only through documented collision-policy rows")
     exact_duplicate_states = sum(count - 1 for count in state_hashes.values() if count > 1)
+    cross_split_state_hashes = [digest for digest, values in state_hash_splits.items() if len(values) > 1]
     if exact_duplicate_states:
         warnings.append(f"{exact_duplicate_states} exact repeated state rows retained (counterfactual label twins or representation collisions)")
     return {
@@ -1530,7 +1681,11 @@ def validate_rows(path):
         "typed_target_counts": dict(typed_counts),
         "mixed_split_groups": mixed,
         "mixed_org_split_groups": mixed_org_groups,
+        "mixed_org_split_groups_excluding_collision_forced": mixed_unforced_org_groups,
+        "collision_policy_org_split_exceptions": collision_org_split_exceptions,
         "org_split_groups": len(org_split_groups),
+        "exact_state_cross_split_groups": len(cross_split_state_hashes),
+        "exact_state_cross_split_rows": sum(state_hashes[digest] for digest in cross_split_state_hashes),
         "licenses": {name: DATASET_LICENSES.get(name, "unknown") for name in sorted(datasets)},
     }
 
@@ -1595,6 +1750,10 @@ def main():
                        help="incident-local evidence structures retained during aggregation before representation caps")
     guide.add_argument("--raw-budget-bytes", type=int, default=5120,
                        help="target maximum derived raw payload bytes, sized to limit truncation at the default 2048-token training budget")
+    guide.add_argument("--collision-policy", choices=("train", "allow"), default="train",
+                       help="train moves validation rows whose exact state occurs in multiple incidents into train; allow keeps the org-only split")
+    guide.add_argument("--collision-report", type=Path,
+                       help="optional aggregate JSON report for exact-state collision handling")
     guide.add_argument("--exclude-analysis-verdicts", action="store_true",
                        help="drop SuspicionLevel/LastVerdict automated evidence metadata as a leakage-ablation lane")
 
@@ -1645,12 +1804,17 @@ def main():
         questions = systemone_questions()
         rendered = render_native_rows(native_rows, args.state_bin)
         rows = rows_to_systemone(native_rows, rendered, questions)
+        collision_stats = apply_collision_policy(rows, args.collision_policy)
         write_rows(args.out, rows)
         stats = row_stats(rows)
         stats["guide_conversion"] = dict(sorted(guide_stats.items()))
+        stats["collision_report"] = collision_stats
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
+        if args.collision_report:
+            args.collision_report.parent.mkdir(parents=True, exist_ok=True)
+            args.collision_report.write_text(json.dumps(collision_stats, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(stats, indent=2))
     elif args.command == "combine":
         rows, duplicates, excluded = combine_rows(

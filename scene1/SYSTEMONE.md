@@ -33,6 +33,28 @@ up to 23 incidents), so organization grouping also prevents train/validation
 AlertId straddling in the converted corpus. `(OrgId, IncidentId)` remains the
 incident key because `IncidentId` is only organizationally unique.
 
+Organization grouping is necessary but not sufficient for exact-input
+independence. Conservative ID stripping and incident-local re-keying can make
+sparse, genuinely distinct incidents indistinguishable after normalization.
+The default deterministic `--collision-policy train` therefore treats every
+normalized state hash produced by more than one distinct incident as
+train-only: frequency duplicates remain in training, where they approximate
+the conditional label mixture, and any validation row in such a collision
+group is moved to train rather than silently deduplicated or label-averaged.
+Rows moved this way carry `collision_forced_to_train` and collision-group
+provenance; `--collision-policy allow` is an explicit ablation lane. Validation
+reports exact-state cross-split counts, and the optional collision report
+compares validation target distributions including versus excluding those
+collision-affected rows.
+
+This policy is an explicit trade-off: moving a validation-organization incident
+into train means that organization can appear on both sides of the final row
+split. Validation therefore reports both the raw mixed-organization count and
+the count excluding rows marked `collision_forced_to_train`; only unexplained
+organization straddling is a strict error. Consumers that require strict
+organization-disjoint validation at the expense of frequency supervision can
+filter `collision_forced_to_train` rows out of training as a stricter ablation.
+
 GUIDE evidence rows are aggregated into bounded incident summaries
 (`guide-incident-summary/v2`). Inputs include detector/title identifiers,
 categories, MITRE mappings, evidence roles, entity-type structure, relative
