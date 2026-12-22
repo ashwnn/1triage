@@ -1406,13 +1406,22 @@ def benchmark_raw_files():
     for path in sorted((ROOT / "eval/alerts").glob("*.json")):
         yield "project-corpus", path
     generated = ROOT / "eval/external/generated"
-    for suite in ("oracle", "halo", "secalertbench", "mfaks-injection"):
+    for suite in ("oracle", "halo", "secalertbench", "mfaks", "mfaks-injection"):
         directory = generated / suite
         if directory.is_dir():
             for path in sorted(directory.glob("*.json")):
                 if path.name in {"CONVERSION_REPORT.json", "overlap.json", "manifest.json"}:
                     continue
                 yield suite, path
+
+
+def benchmark_raw_jsonl():
+    """Eval-only raw alerts stored as JSONL rather than one fixture per file."""
+    path = ROOT / "eval/operational/wazuh-lab/alerts.jsonl"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                yield "wazuh-lab", json.loads(line)
 
 
 def audit_benchmark_overlap(training_path):
@@ -1430,8 +1439,9 @@ def audit_benchmark_overlap(training_path):
             overlap.add(raw)
             train_raw_count += 1
     report = {"training_raw_payloads": train_raw_count, "suites": {}}
-    for suite, path in benchmark_raw_files():
-        raw = fixture_raw(path)
+    benchmark_values = [(suite, fixture_raw(path)) for suite, path in benchmark_raw_files()]
+    benchmark_values.extend(benchmark_raw_jsonl())
+    for suite, raw in benchmark_values:
         if raw is None:
             continue
         match = overlap.match(raw)
