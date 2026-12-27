@@ -1,3 +1,4 @@
 PyYAML==6.0.2
 pydantic==2.14.4
 tokenizers==0.22.2
+pyarrow==18.1.0

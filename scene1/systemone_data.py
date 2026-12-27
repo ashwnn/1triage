@@ -40,6 +40,7 @@ DATASET_LICENSES = {
     "ait-ads": "CC-BY-4.0",
     "opensec-triage": "CC-BY-4.0",
     "openjev": "CC0-1.0",
+    "witfoo-precinct6": "Apache-2.0",
     "deepset-prompt-injection": "Apache-2.0",
     "amazon": "Apache-2.0",
     "clinc": "CC-BY-3.0",
