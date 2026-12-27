@@ -164,7 +164,7 @@ fn choice_answer_reconstructs_weighted_score() {
         } => {
             // Weighted mean: (2*0.3 + 3*0.6 + 4*0.1) / 1.0 = 2.8
             assert!((score - 2.8).abs() < 1e-9, "got {score}");
-            assert_eq!(label.as_deref(), Some("High"), "round(2.8) = 3 → High");
+            assert_eq!(label.as_deref(), Some("High"), "argmax mass is High");
             assert!(
                 (probabilities["3"] - 0.6).abs() < 1e-9,
                 "ordinal-keyed probabilities"
@@ -225,7 +225,7 @@ async fn downconverting_provider_converts_wire_and_answer() {
         response["answers"]["severity"] = json!({
             "type": "choice",
             "choice": "High",
-            "probabilities": {"High": 0.7, "Medium": 0.3},
+            "probabilities": {"High": 0.45, "Medium": 0.35, "Low": 0.2},
             "confidence": 0.8
         });
         TestResponse::json(response)
@@ -250,11 +250,15 @@ async fn downconverting_provider_converts_wire_and_answer() {
             probabilities,
             confidence,
         } => {
-            let expected = (3.0 * 0.7 + 2.0 * 0.3) / 1.0;
+            let expected = 3.0 * 0.45 + 2.0 * 0.35 + 1.0 * 0.2;
             assert!((score - expected).abs() < 1e-9, "got {score}");
-            assert_eq!(label.as_deref(), Some("High"));
-            assert_eq!(probabilities["3"], 0.7);
-            assert_eq!(*confidence, Some(0.8));
+            assert_eq!(
+                label.as_deref(),
+                Some("High"),
+                "argmax High wins even though round(expected score) is Medium"
+            );
+            assert_eq!(probabilities["3"], 0.45);
+            assert_eq!(*confidence, Some(0.45));
         }
         other => panic!("expected reconstructed score answer, got {other:?}"),
     }

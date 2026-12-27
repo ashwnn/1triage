@@ -356,6 +356,7 @@ fn validate_adapter_keys(config: &Value) -> Result<()> {
             "timeout",
             "calibrated",
             "wire_format",
+            "context_window",
             "auth",
             "token",
             "bearer_token",
@@ -454,6 +455,13 @@ fn build_adapter(name: &str, config: &Value) -> Result<Arc<dyn DecisionProvider>
                 None | Some("canonical") => LocalWireFormat::Canonical,
                 Some(other) => bail!("unsupported local wire_format `{other}`"),
             };
+            if let Some(value) = config.get("context_window") {
+                let context_window = value
+                    .as_u64()
+                    .filter(|value| *value > 0)
+                    .ok_or_else(|| anyhow!("`context_window` must be a positive integer"))?;
+                local.context_window = Some(context_window);
+            }
             local.auth_token = auth_token(config).map(triage_providers::SecretString::new);
             Ok(Arc::new(LocalProvider::new(local)?))
         }
@@ -1006,6 +1014,43 @@ mod tests {
         let mut yaml: Value = serde_yaml::from_str(&compose).unwrap();
         interpolate_with(&mut yaml, &lookup).unwrap();
         assert!(yaml["services"].as_mapping().is_some());
+    }
+
+    #[test]
+    fn local_context_window_is_validated_and_exposed() {
+        let yaml = parse(
+            r#"
+providers:
+  adapters:
+    scene1-systemone:
+      type: local
+      endpoint: "http://127.0.0.1:8091/v1/systemone"
+      model: "scene1-systemone"
+      wire_format: systemone
+      context_window: 2048
+  routing:
+    default: scene1-systemone
+"#,
+        );
+        let provider = build_provider(&yaml).unwrap();
+        assert_eq!(provider.capabilities().context_window, Some(2048));
+
+        let bad = parse(
+            r#"
+providers:
+  adapters:
+    scene1-systemone:
+      type: local
+      endpoint: "http://127.0.0.1:8091/v1/systemone"
+      model: "scene1-systemone"
+      wire_format: systemone
+      context_window: 0
+  routing:
+    default: scene1-systemone
+"#,
+        );
+        let error = format!("{:#}", build_provider(&bad).err().unwrap());
+        assert!(error.contains("context_window"), "{error}");
     }
 
     #[test]
