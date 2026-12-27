@@ -21,6 +21,8 @@ providers:
       wire_format: systemone
       timeout: "60s"
       calibrated: false
+      # Declared serving metadata only; the sidecar may enforce the real limit.
+      context_window: 2048
   routing:
     default: scene1-systemone
     fallback_chain: []

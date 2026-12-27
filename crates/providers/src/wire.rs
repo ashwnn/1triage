@@ -218,6 +218,34 @@ fn optional_confidence(
     }
 }
 
+fn max_probability(probabilities: &BTreeMap<String, f64>) -> Option<f64> {
+    probabilities
+        .values()
+        .copied()
+        .reduce(f64::max)
+        .filter(|value| value.is_finite())
+}
+
+fn ordinal_argmax(probabilities: &BTreeMap<String, f64>) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (key, probability) in probabilities {
+        let Ok(index) = key.parse::<usize>() else {
+            continue;
+        };
+        let replace = match best {
+            None => true,
+            Some((best_index, best_probability)) => {
+                *probability > best_probability
+                    || (*probability == best_probability && index < best_index)
+            }
+        };
+        if replace {
+            best = Some((index, *probability));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
 /// Parse a probabilities container accepting two shapes:
 ///
 /// - object map: `{"malicious": 0.8, ...}` or `{"0": 0.1, ...}`
@@ -372,7 +400,12 @@ pub fn parse_answer(
                 Some(value) => parse_probabilities(value, endpoint, &context)?,
                 None => BTreeMap::new(),
             };
-            let confidence = optional_confidence(object, endpoint, &context)?;
+            let reported_confidence = optional_confidence(object, endpoint, &context)?;
+            // SystemOne reports distribution spread, while 1triage policy and
+            // logprob providers use the selected option's probability. Prefer
+            // the distribution at the adapter boundary so identical answers
+            // have identical uncertainty semantics across serving paths.
+            let confidence = probabilities.get(&choice).copied().or(reported_confidence);
             Ok(Answer::Choice {
                 choice,
                 probabilities,
@@ -393,13 +426,33 @@ pub fn parse_answer(
                 Some(value) => parse_probabilities(value, endpoint, &context)?,
                 None => BTreeMap::new(),
             };
-            // Label precedence: explicit canonical `label`, then legend lookup
-            // at the rounded ordinal.
-            let label = match object.get("label").and_then(Value::as_str) {
-                Some(label) => Some(label.to_string()),
-                None => legend_label(object.get("legend"), raw_score),
-            };
-            let confidence = optional_confidence(object, endpoint, &context)?;
+            // Pack contract: the label is the argmax ordinal, not the rounded
+            // probability-weighted mean. Numeric ordinal distributions are
+            // authoritative; explicit labels and legends are fallbacks for
+            // endpoints that omit distributions.
+            let explicit_label = object
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let argmax_index = ordinal_argmax(&probabilities);
+            let argmax_label = argmax_index.and_then(|index| {
+                if let Some(QuestionSpec {
+                    kind: QuestionKind::Score { scale },
+                    ..
+                }) = spec
+                {
+                    if let Some(label) = scale.get(index) {
+                        return Some(label.clone());
+                    }
+                }
+                legend_index_label(object.get("legend"), index)
+            });
+            let label = argmax_label
+                .or(explicit_label)
+                .or_else(|| argmax_index.map(|index| index.to_string()))
+                .or_else(|| legend_label(object.get("legend"), raw_score));
+            let reported_confidence = optional_confidence(object, endpoint, &context)?;
+            let confidence = max_probability(&probabilities).or(reported_confidence);
             Ok(Answer::Score {
                 score: raw_score,
                 label,
@@ -421,22 +474,26 @@ pub fn parse_answer(
     }
 }
 
-fn legend_label(legend: Option<&Value>, score: f64) -> Option<String> {
-    let legend = legend?;
-    let rounded = score.round();
-    let key = if rounded == rounded.trunc() && rounded.abs() < 1e15 {
-        format!("{}", rounded as i64)
-    } else {
-        return None;
-    };
-    match legend {
-        Value::Object(map) => map.get(&key).and_then(Value::as_str).map(str::to_string),
+fn legend_index_label(legend: Option<&Value>, index: usize) -> Option<String> {
+    match legend? {
+        Value::Object(map) => map
+            .get(&index.to_string())
+            .and_then(Value::as_str)
+            .map(str::to_string),
         Value::Array(entries) => entries
-            .get(rounded.max(0.0) as usize)
+            .get(index)
             .and_then(Value::as_str)
             .map(str::to_string),
         _ => None,
     }
+}
+
+fn legend_label(legend: Option<&Value>, score: f64) -> Option<String> {
+    let rounded = score.round();
+    if rounded != rounded.trunc() || rounded < 0.0 || rounded.abs() >= 1e15 {
+        return None;
+    }
+    legend_index_label(legend, rounded as usize)
 }
 
 // ---------------------------------------------------------------------------

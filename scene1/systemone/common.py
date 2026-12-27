@@ -78,6 +78,7 @@ class Usage(BaseModel):
 
 class SystemOneResponse(BaseModel):
     model: str
+    model_version: str | None = None
     answers: dict[str, NoulAnswer | ChoiceAnswer | ScoreAnswer]
     usage: Usage = Field(default_factory=Usage)
     latency_ms: float | None = None
@@ -278,9 +279,9 @@ def local_dir(path: str, revision: str | None = None) -> str:
         return path
     from huggingface_hub import snapshot_download
 
-    snapshot = snapshot_download(path, revision=revision, allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt"])
+    snapshot = snapshot_download(path, revision=revision, allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.jinja"])
     if not any(Path(snapshot).glob("*.safetensors")):
-        snapshot = snapshot_download(path, revision=revision, allow_patterns=["*.json", "*.bin", "*.model", "*.txt"])
+        snapshot = snapshot_download(path, revision=revision, allow_patterns=["*.json", "*.bin", "*.model", "*.txt", "*.jinja"])
     return snapshot
 
 

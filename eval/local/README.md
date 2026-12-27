@@ -30,6 +30,10 @@ their own licences.
 
 Model binaries are **not** in the repository.
 
+For Scene1 SystemOne cross-encoder checkpoints served through
+`/v1/systemone` (no llama-server or logprob emulation), see
+[`SYSTEMONE.md`](SYSTEMONE.md).
+
 ## Models
 
 All three are Q4_K_M GGUF quantizations, ungated, downloadable without

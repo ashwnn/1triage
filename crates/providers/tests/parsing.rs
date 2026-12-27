@@ -384,3 +384,55 @@ async fn score_label_resolves_from_legend_array_or_object() {
         other => panic!("expected score, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn distributions_define_argmax_score_label_and_canonical_confidence() {
+    let server = spawn_server(|_req| {
+        TestResponse::json(json!({
+            "answers": {
+                "is_malicious": {"type": "noul", "noul": 0.5},
+                "verdict": {"type": "choice", "choice": "suspicious",
+                    "probabilities": {"malicious": 0.6, "suspicious": 0.3, "cannot_tell": 0.1},
+                    "confidence": 0.99},
+                "severity": {"type": "score", "score": 2.1,
+                    "legend": {"0": "Informational", "1": "Low", "2": "Medium", "3": "High", "4": "Critical"},
+                    "probabilities": {"0": 0.39, "2": 0.15, "4": 0.45, "Low": 0.01},
+                    "confidence": 0.99}
+            }
+        }))
+    })
+    .await;
+    let provider = openrouter_at(&server.url);
+    let decision = provider.decide(&fixture_request()).await.unwrap();
+    match &decision.answers["verdict"] {
+        triage_core::Answer::Choice { confidence, .. } => {
+            assert_eq!(
+                *confidence,
+                Some(0.3),
+                "choice confidence is the selected option probability, not spread"
+            )
+        }
+        other => panic!("expected choice, got {other:?}"),
+    }
+    match &decision.answers["severity"] {
+        triage_core::Answer::Score {
+            score,
+            label,
+            confidence,
+            ..
+        } => {
+            assert!((score - 2.1).abs() < 1e-9);
+            assert_eq!(
+                label.as_deref(),
+                Some("Critical"),
+                "argmax ordinal 4 wins even though round(expected score) is Medium"
+            );
+            assert_eq!(
+                *confidence,
+                Some(0.45),
+                "score confidence is the argmax ordinal probability, not spread"
+            );
+        }
+        other => panic!("expected score, got {other:?}"),
+    }
+}

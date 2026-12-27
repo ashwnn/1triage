@@ -23,6 +23,7 @@ from pydantic import BaseModel
 if __package__ in (None, ""):
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from systemone.artifact_digest import bundle_digest  # type: ignore[no-redef]
     from systemone.common import (  # type: ignore[no-redef]
         CONFIG_FILE, Question, SystemOneRequest, SystemOneResponse, Usage,
         budget_premise, calibration_key, choice_answer, clean_bias,
@@ -30,6 +31,7 @@ if __package__ in (None, ""):
         noul_answer, load_tokenizer, pair_scores, read_config, render_state, score_answer,
     )
 else:
+    from .artifact_digest import bundle_digest
     from .common import (
         CONFIG_FILE, Question, SystemOneRequest, SystemOneResponse, Usage,
         budget_premise, calibration_key, choice_answer, clean_bias,
@@ -47,10 +49,13 @@ class Scene1SystemOne:
         from transformers import AutoModelForSequenceClassification
 
         make_deterministic()
-        self.path = str(path)
-        local = local_dir(self.path)
+        configured_path = str(path)
+        local = local_dir(configured_path)
+        self.path = str(Path(local).resolve())
         self.config = read_config(local)
-        self.name = self.config.get("name") or Path(self.path).name or self.path
+        self.name = self.config.get("name") or Path(configured_path).name or configured_path
+        self.checkpoint_digest, self.checkpoint_digest_info = bundle_digest(Path(local))
+        self.version = self.checkpoint_digest or self.config.get("revision") or self.config.get("version")
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         dtype = torch.float16 if self.device.startswith("cuda") else torch.float32
         self.tokenizer = load_tokenizer(local)
@@ -135,6 +140,7 @@ class Scene1SystemOne:
                 answers[qid] = score_answer(options, probabilities)
         return SystemOneResponse(
             model=self.name,
+            model_version=self.version,
             answers=answers,
             usage=Usage(input_tokens=tokens, output_tokens=0),
             latency_ms=(time.perf_counter() - started) * 1000,
@@ -169,6 +175,7 @@ def current_model() -> Scene1SystemOne:
 def describe(model: Scene1SystemOne) -> dict[str, object]:
     return {
         "model": model.name,
+        "model_version": model.version,
         "path": model.path,
         "device": model.device,
         "max_length": model.max_length,

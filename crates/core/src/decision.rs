@@ -155,7 +155,7 @@ pub enum Answer {
     Score {
         /// Probability-weighted score, normally `0..N-1`.
         score: f64,
-        /// Human-readable nearest label.
+        /// Human-readable argmax label.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
         /// Per-level probabilities indexed by ordinal or label.

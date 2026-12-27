@@ -352,7 +352,7 @@ pub fn unscored_record(
         effective_answers: BTreeMap::new(),
         policy: None,
         latency_ms: 0.0,
-        latency_unknown: false,
+        latency_unknown: true,
         usage: UsageLite::default(),
         model: None,
         state_bytes: 0,
@@ -945,6 +945,14 @@ mod tests {
             ScoreStatus::ProviderError,
             "timeout",
             "y".into(),
+        );
+        assert!(
+            skipped.latency_unknown,
+            "non-attempts have no measured latency"
+        );
+        assert!(
+            error.latency_unknown,
+            "pipeline construction failures have no measured latency"
         );
         let out = effective_records(vec![skipped.clone(), scored.clone(), error.clone()]);
         assert_eq!(out, vec![scored]);

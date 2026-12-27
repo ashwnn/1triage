@@ -148,10 +148,17 @@ pub fn choice_answer_to_score(scale: &[String], answer: &Answer) -> Option<Answe
         ordinal_probabilities.insert(index.to_string(), normalized);
         score += index as f64 * normalized;
     }
-    let nearest = score.round().clamp(0.0, (scale.len() - 1) as f64) as usize;
+    let winner = mass
+        .iter()
+        .enumerate()
+        .max_by(|(left_index, left), (right_index, right)| {
+            left.total_cmp(right).then(right_index.cmp(left_index))
+        })
+        .map(|(index, _)| index)
+        .unwrap_or(0);
     Some(Answer::Score {
         score,
-        label: scale.get(nearest).cloned(),
+        label: scale.get(winner).cloned(),
         probabilities: ordinal_probabilities,
         confidence: *confidence,
     })
