@@ -201,8 +201,9 @@ and `devin/witfoo-ingestion-prototype`. The only commit on
 `devin/kenning-v4-pilot-fixes` (optional validation autocast) is already in
 the parent as an equivalent change.
 
-Not merged (superseded early prototypes, kept on the remote for reference):
-`devin/systemone-trainer-prototype` (replaced by `scene1/systemone/train.py`),
-`devin/systemone-serving-prototype` (replaced by `scene1/systemone/serve.py`)
-and `devin/systemone-eval-prototype` (replaced by the native benchmark
-harness).
+Not merged (superseded early prototypes). Their branches were deleted; the
+commits are kept as tags: `archive/devin/systemone-trainer-prototype`
+(replaced by `scene1/systemone/train.py`),
+`archive/devin/systemone-serving-prototype` (replaced by
+`scene1/systemone/serve.py`) and `archive/devin/systemone-eval-prototype`
+(replaced by the native benchmark harness).
