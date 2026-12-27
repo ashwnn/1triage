@@ -42,6 +42,27 @@ labels are CC BY-SA, and the Sentinel/Sigma examples use template titles as
 provenance, not query bodies. Review source terms before redistributing any
 derivative artifact.
 
+Microsoft GUIDE conversion is a separate SystemOne prototype. After placing
+the anonymously downloaded Kaggle zip under `target/guide/`, generate a bounded
+pilot with:
+
+```sh
+python scene1/systemone_data.py build-guide \
+  --zip target/guide/microsoft-security-incident-prediction.zip \
+  --out target/guide/systemone-guide-pilot.jsonl \
+  --report target/guide/systemone-guide-pilot-report.json \
+  --collision-report target/guide/systemone-guide-pilot-collisions.json \
+  --sample-modulus 147 --max-incidents 5000
+```
+
+This consumes only upstream train evidence, uses organization-grouped
+validation, strips outcome/action/queue labels, normalizes anonymized sentinel
+placeholders, and writes all generated rows to gitignored `target/`. The
+default `--collision-policy train` keeps repeated exact states for training
+but moves collision-affected validation rows to train; use
+`--collision-policy allow` only as an explicit ablation. See
+`scene1/SYSTEMONE.md` for licence, attribution, and leakage semantics.
+
 ## Untuned baseline
 
 ```sh

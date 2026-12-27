@@ -51,6 +51,7 @@ class Row:
     split: str | None = None
     weight: float = 1.0
     meta: dict | None = None
+    provenance: dict = field(default_factory=dict)
 
     def native(self):
         return {"source": self.source, "payload": self.payload, "facts": self.facts}
