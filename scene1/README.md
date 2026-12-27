@@ -6,6 +6,9 @@ existing 1triage normalizers; the decision endpoint sees only
 is a separate artifact; it does not merge alerts, close cases, or alter
 policy.
 
+SystemOne model status, corpus provenance and next steps are in
+`docs/handoff/scene1-systemone.md`.
+
 ## Build the datasets
 
 From the repository root, with Python 3.11+ and Rust:
