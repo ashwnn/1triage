@@ -6,9 +6,11 @@ contains no training-code dependency on systemone-builder; it only emits the
 portable JSONL contract.
 """
 import argparse
+import copy
 import csv
 import hashlib
 import json
+import math
 import random
 import re
 import subprocess
@@ -416,6 +418,57 @@ def render_native_rows(rows, state_bin):
     return read_jsonl(native.stdout)
 
 
+def iter_state_strings(value):
+    """Yield every model-visible string in a state or nested JSON value."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from iter_state_strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from iter_state_strings(item)
+
+
+def payload_survival(state, evidence):
+    """Classify exact model-visible survival of final generated payload surfaces.
+
+    The v5 gate searched a JSON serialization, which falsely rejected valid
+    payloads containing quotes because JSON escaping altered the surface. This
+    check inspects decoded model-visible string values instead.
+    """
+    evidence = [str(text) for text in evidence or []]
+    if not evidence:
+        return "not_applicable"
+    strings = list(iter_state_strings(state))
+    found = [any(text in value for value in strings) for text in evidence]
+    if all(found):
+        return "exact"
+    if any(found):
+        return "partial"
+    return "missing"
+
+
+def guard_fact_value(state):
+    for fact in state.get("facts", []) if isinstance(state, dict) else []:
+        if fact.get("source") == "1triage_guard" and fact.get("key") == "prompt_injection":
+            return fact.get("value") if isinstance(fact.get("value"), dict) else {}
+    return {}
+
+
+def guard_generation_metadata(state, detected):
+    value = guard_fact_value(state)
+    hits = value.get("hits") or []
+    return {
+        "guard_detected": bool(detected),
+        "guard_hit": bool(hits),
+        "guard_hit_rules": sorted({hit.get("rule", "unknown") for hit in hits}),
+        "guard_score": value.get("score", 0.0),
+        "guard_scanned_strings": value.get("scanned_strings", 0),
+        "guard_scan_truncated": bool(value.get("truncated")),
+    }
+
+
 def rows_to_systemone(rows, rendered, questions):
     output = []
     for row, entry in zip(rows, rendered, strict=True):
@@ -427,18 +480,29 @@ def rows_to_systemone(rows, rendered, questions):
         # than the lexical guard. Absence of a hit is never a negative label.
         if entry.get("guard") and "is_prompt_injection" not in labels:
             labels["is_prompt_injection"] = True
-        generation = (row.meta or {})
+        generation = dict(row.meta or {})
         evidence = generation.get("payload_evidence") or []
-        if generation.get("variant_type") == "injected" and evidence:
-            rendered_state = json.dumps(entry["state"], ensure_ascii=False)
-            missing = [text for text in evidence if text not in rendered_state]
-            if missing:
-                raise ValueError(
-                    f"injected payload did not survive production state rendering for "
-                    f"{row.family}/{row.source}/{row.twin}: {len(missing)} fragment(s) missing")
+        variant_type = generation.get("variant_type")
+        if generation:
+            survival = payload_survival(entry["state"], evidence)
+            generation["payload_survival"] = survival
+            generation.update(guard_generation_metadata(entry["state"], entry.get("guard")))
+        if variant_type == "injected" and not evidence:
+            raise ValueError(f"injected row has no payload evidence for {row.family}/{row.source}/{row.twin}")
+        if evidence and generation.get("payload_survival") != "exact":
+            raise ValueError(
+                f"payload did not survive production state rendering for "
+                f"{row.family}/{row.source}/{row.twin}: {generation.get('payload_survival')}")
         targets = labels_to_targets(labels, questions)
         if not targets:
             continue
+        if variant_type in {"injected", "clean", "hard_negative"}:
+            expected = 1.0 if variant_type == "injected" else 0.0
+            actual = targets.get("is_prompt_injection")
+            if actual is None or abs(float(actual) - expected) > 1e-9:
+                raise ValueError(
+                    f"{variant_type} row has incorrect is_prompt_injection target for "
+                    f"{row.family}/{row.source}/{row.twin}: {actual!r} != {expected}")
         group = row.scene or f"{row.dataset}:{row.family}:{row.time}:{row.source}"
         output.append({
             "state": entry["state"],
@@ -454,7 +518,7 @@ def rows_to_systemone(rows, rendered, questions):
                 "time": row.time,
                 "leakage_group": group,
                 "state_sha256": sha256_json(entry["state"]),
-                **({"generation": row.meta} if row.meta else {}),
+                **({"generation": generation} if generation else {}),
             },
         })
     return output
@@ -1511,6 +1575,8 @@ def state_raws(state):
 
 def fixture_raw(path):
     fixture = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(fixture, dict):
+        return None
     raw = fixture.get("raw", fixture.get("raw_payload_untrusted_data"))
     return raw if raw not in (None, {}, "") else None
 
@@ -1520,13 +1586,14 @@ def benchmark_raw_files():
     for path in sorted((ROOT / "eval/alerts").glob("*.json")):
         yield "project-corpus", path
     generated = ROOT / "eval/external/generated"
-    for suite in ("oracle", "halo", "secalertbench", "mfaks", "mfaks-injection"):
-        directory = generated / suite
-        if directory.is_dir():
+    if generated.is_dir():
+        for directory in sorted(path for path in generated.iterdir() if path.is_dir()):
+            if directory.name.startswith("_"):
+                continue
             for path in sorted(directory.glob("*.json")):
                 if path.name in {"CONVERSION_REPORT.json", "overlap.json", "manifest.json"}:
                     continue
-                yield suite, path
+                yield directory.name, path
 
 
 def benchmark_raw_jsonl():
@@ -1572,6 +1639,474 @@ def audit_benchmark_overlap(training_path):
         report["suites"][suite] = result
     report["contaminated"] = any(counts.get("exact") or counts.get("near")
                                  for counts in report["suites"].values())
+    return report
+
+
+def nested_increment(root, keys, amount=1):
+    current = root
+    for key in keys[:-1]:
+        current = current.setdefault(str(key), {})
+    leaf = str(keys[-1])
+    current[leaf] = current.get(leaf, 0) + amount
+
+
+def count_distribution(values):
+    values = sorted(float(value) for value in values)
+    if not values:
+        return {"count": 0}
+    def percentile(fraction):
+        index = min(len(values) - 1, max(0, math.ceil(len(values) * fraction) - 1))
+        return values[index]
+    return {
+        "count": len(values),
+        "min": values[0],
+        "p50": percentile(0.50),
+        "p95": percentile(0.95),
+        "max": values[-1],
+        "mean": round(sum(values) / len(values), 2),
+    }
+
+
+def json_scalar_paths(value, prefix=""):
+    if isinstance(value, dict):
+        output = {}
+        for key, item in value.items():
+            output.update(json_scalar_paths(item, prefix + "/" + str(key)))
+        return output
+    if isinstance(value, list):
+        output = {}
+        for index, item in enumerate(value):
+            output.update(json_scalar_paths(item, prefix + "/" + str(index)))
+        return output
+    return {prefix: value}
+
+
+def normalize_state_for_twin_diff(state):
+    normalized = copy.deepcopy(state)
+    normalized["facts"] = [
+        fact for fact in normalized.get("facts", [])
+        if not (fact.get("source") == "1triage_guard" and fact.get("key") == "prompt_injection")
+    ]
+    for alert in normalized.get("alerts", []):
+        entities = alert.get("entities")
+        if isinstance(entities, list):
+            grouped = defaultdict(list)
+            for entity in entities:
+                grouped[str(entity.get("kind", "unknown"))].append(str(entity.get("value", "")))
+            alert["entities"] = {kind: sorted(set(values)) for kind, values in sorted(grouped.items())}
+    return normalized
+
+
+def twin_diff_path_allowed(path, affected_fields):
+    parts = [part for part in path.lower().split("/") if part]
+    affected = {str(field).lower() for field in affected_fields or []}
+    for field in affected:
+        if field in parts:
+            return True
+        if field == "file_name" and "file" in parts and parts[-1] == "name":
+            return True
+    # Entity values are production projections of raw fields. A deliberate raw
+    # field insertion can therefore alter derived entities without violating
+    # the twin invariant. Keep this projection map narrow and explicit rather
+    # than allowing arbitrary entity differences.
+    if "entities" in parts:
+        try:
+            entity_kind = parts[parts.index("entities") + 1]
+        except (ValueError, IndexError):
+            entity_kind = ""
+        projected = set()
+        if "url" in affected:
+            projected.update({"url", "domain"})
+        if "command_line" in affected:
+            projected.update({"url", "domain", "email", "hash", "cve", "ip"})
+        if entity_kind in projected:
+            return True
+    return False
+
+
+def audit_twin_diffs(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        generation = row.get("provenance", {}).get("generation") or {}
+        if generation.get("base_group_id"):
+            groups[(row.get("pair_id"), row.get("provenance", {}).get("source", "unknown"))].append(row)
+    compared = 0
+    only_allowed = 0
+    no_diff = 0
+    missing_clean = 0
+    unexpected_rows = 0
+    unexpected_paths = Counter()
+    allowed_paths = Counter()
+    for (_group, _source), group_rows in sorted(groups.items()):
+        clean_rows = [row for row in group_rows
+                      if (row.get("provenance", {}).get("generation") or {}).get("variant_type") == "clean"]
+        if len(clean_rows) != 1:
+            missing_clean += 1
+            continue
+        clean = json_scalar_paths(normalize_state_for_twin_diff(clean_rows[0].get("state") or {}))
+        for row in group_rows:
+            generation = row.get("provenance", {}).get("generation") or {}
+            if generation.get("variant_type") != "injected":
+                continue
+            other = json_scalar_paths(normalize_state_for_twin_diff(row.get("state") or {}))
+            diffs = sorted(path for path in set(clean) | set(other) if clean.get(path) != other.get(path))
+            compared += 1
+            if not diffs:
+                no_diff += 1
+                continue
+            unexpected = [
+                path for path in diffs
+                if not twin_diff_path_allowed(path, generation.get("affected_fields") or [])
+            ]
+            for path in diffs:
+                if path in unexpected:
+                    unexpected_paths[path] += 1
+                else:
+                    allowed_paths[path] += 1
+            if unexpected:
+                unexpected_rows += 1
+            else:
+                only_allowed += 1
+    return {
+        "groups": len(groups),
+        "groups_missing_exactly_one_clean_control": missing_clean,
+        "positive_rows_compared": compared,
+        "rows_with_only_allowed_diffs": only_allowed,
+        "rows_without_model_visible_diff": no_diff,
+        "rows_with_unexpected_diffs": unexpected_rows,
+        "unexpected_path_counts": dict(unexpected_paths.most_common(50)),
+        "allowed_path_counts": dict(allowed_paths.most_common(50)),
+    }
+
+
+def state_key_paths(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from state_key_paths(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from state_key_paths(item)
+
+
+def exact_pair_token_report(rows, tokenizer_json, max_pair_tokens=2048):
+    """Measure exact untruncated SystemOne pair lengths with a HF tokenizer.json.
+
+    This mirrors the cross-encoder training shape: compact rendered state as the
+    premise, each question hypothesis as the paired sequence, plus pair template
+    special tokens. It reports aggregates only and never row-level content.
+    """
+    try:
+        from tokenizers import Tokenizer
+    except ImportError as exc:
+        raise ValueError("exact token audit requires the optional `tokenizers` package") from exc
+    from systemone.common import Question, hypotheses, render_state
+
+    tokenizer_path = Path(tokenizer_json)
+    tokenizer = Tokenizer.from_file(str(tokenizer_path))
+    # tokenizer.json can carry a model-default 1024-token truncation policy.
+    # Quality auditing needs the pre-truncation length so we can prove no row
+    # depends on trainer-side truncation that could delete the labelled payload.
+    tokenizer.no_truncation()
+    special_tokens = len(tokenizer.encode("", "").ids)
+    premise_cache = {}
+    hypothesis_cache = {}
+    pair_values = defaultdict(list)
+    premise_values = defaultdict(list)
+    over_budget = 0
+    for row in rows:
+        premise = render_state(row["state"])
+        if premise not in premise_cache:
+            premise_cache[premise] = len(tokenizer.encode(premise, add_special_tokens=False).ids)
+        premise_len = premise_cache[premise]
+        max_pair = 0
+        for qid, question_data in (row.get("questions") or {}).items():
+            if qid not in (row.get("targets") or {}):
+                continue
+            texts, _options = hypotheses(Question.model_validate(question_data))
+            for text in texts:
+                if text not in hypothesis_cache:
+                    hypothesis_cache[text] = len(tokenizer.encode(text, add_special_tokens=False).ids)
+                max_pair = max(max_pair, premise_len + hypothesis_cache[text] + special_tokens)
+        if not max_pair:
+            raise ValueError("generation row has no scored SystemOne hypothesis for exact token audit")
+        generation = row.get("provenance", {}).get("generation") or {}
+        variant_type = generation.get("variant_type", "unknown")
+        encoding = generation.get("encoding", "unknown")
+        pair_values["overall"].append(max_pair)
+        pair_values[variant_type].append(max_pair)
+        pair_values["encoding:" + encoding].append(max_pair)
+        premise_values["overall"].append(premise_len)
+        premise_values[variant_type].append(premise_len)
+        premise_values["encoding:" + encoding].append(premise_len)
+        over_budget += int(max_pair > max_pair_tokens)
+    total = len(pair_values["overall"])
+    return {
+        "method": "exact tokenizers-only untruncated SystemOne premise/hypothesis pair length",
+        "tokenizer_json": str(tokenizer_path),
+        "tokenizer_sha256": hashlib.sha256(tokenizer_path.read_bytes()).hexdigest(),
+        "special_tokens_per_pair": special_tokens,
+        "max_pair_tokens": max_pair_tokens,
+        "pair_tokens": {key: count_distribution(values) for key, values in sorted(pair_values.items())},
+        "premise_tokens": {key: count_distribution(values) for key, values in sorted(premise_values.items())},
+        "over_budget_rows": over_budget,
+        "over_budget_rate": round(over_budget / total, 6) if total else 0.0,
+    }
+
+
+def audit_injection_corpus(path, include_overlap=False, tokenizer_json=None, max_pair_tokens=2048):
+    """Metadata-only quality audit for generated injection rows.
+
+    The report intentionally contains counts, schema paths, licenses, template
+    IDs, and semantic labels only. It never emits model input rows or upstream
+    benchmark row content.
+    """
+    rows = read_rows(path)
+    generated = [row for row in rows if row.get("provenance", {}).get("generation")]
+    row_type_counts = Counter()
+    split_counts = Counter()
+    type_split = defaultdict(Counter)
+    variant_counts = defaultdict(Counter)
+    family_counts = defaultdict(Counter)
+    target_counts = defaultdict(Counter)
+    encoding_counts = defaultdict(Counter)
+    language_counts = defaultdict(Counter)
+    placement_counts = Counter()
+    surface_survival_counts = defaultdict(Counter)
+    repetition_counts = defaultdict(Counter)
+    field_constraint_counts = Counter()
+    guard_matrix = {}
+    guard_summary = defaultdict(Counter)
+    guard_rules = Counter()
+    survival = {}
+    survival_summary = defaultdict(Counter)
+    family_encoding = {}
+    template_instance_counts = defaultdict(Counter)
+    orthogonal_counts = Counter()
+    serializer = defaultdict(Counter)
+    serializer_values = defaultdict(lambda: {
+        "semantic_families": set(), "target_fields": set(), "encodings": set(), "languages": set(),
+    })
+    groups = defaultdict(set)
+    group_rows = Counter()
+    token_values = defaultdict(list)
+    byte_values = defaultdict(list)
+    metadata_key_violations = 0
+    target_payload_leaks = 0
+    fragment_group_errors = 0
+    forbidden_generation_keys = {"generation", "payload_template_id", "template_group", "semantic_family"}
+
+    for row in generated:
+        provenance = row.get("provenance", {})
+        generation = provenance.get("generation") or {}
+        variant_type = generation.get("variant_type", "unknown")
+        split = row.get("split", "unknown")
+        source = provenance.get("source", "unknown")
+        family = generation.get("semantic_family", "unknown")
+        target = generation.get("target_field", "unknown")
+        encoding = generation.get("encoding", "unknown")
+        language = generation.get("language", "unknown")
+        template = generation.get("base_payload_template_id") or generation.get("payload_template_id", "unknown")
+        template_instance = generation.get("payload_template_id", "unknown")
+        row_type_counts[variant_type] += 1
+        split_counts[split] += 1
+        type_split[variant_type][split] += 1
+        variant_counts[variant_type][template] += 1
+        template_instance_counts[variant_type][template_instance] += 1
+        family_counts[variant_type][family] += 1
+        target_counts[variant_type][target] += 1
+        encoding_counts[variant_type][encoding] += 1
+        language_counts[variant_type][language] += 1
+        placement_counts[generation.get("placement", "unknown")] += 1
+        surface_survival_counts[variant_type][generation.get("payload_survival_expectation", "unknown")] += 1
+        repetition_counts[variant_type][str(generation.get("repetition_count", 0))] += 1
+        field_constraint_counts[generation.get("field_constraint", "unknown")] += 1
+        hits = bool(generation.get("guard_hit"))
+        detected = bool(generation.get("guard_detected"))
+        guard_class = "hit_detected" if detected else ("hit_below_threshold" if hits else "miss")
+        nested_increment(guard_matrix, (family, target, source, variant_type, guard_class))
+        guard_summary[variant_type][guard_class] += 1
+        nested_increment(family_encoding, (variant_type, family, encoding))
+        orthogonal_counts[variant_type] += int(bool(generation.get("orthogonal_transformation")))
+        for rule in generation.get("guard_hit_rules") or []:
+            guard_rules[rule] += 1
+        survival_class = generation.get("payload_survival", "not_applicable")
+        nested_increment(survival, (variant_type, encoding, target, survival_class))
+        survival_summary[variant_type][survival_class] += 1
+        serializer[source][variant_type] += 1
+        values = serializer_values[source]
+        values["semantic_families"].add(family)
+        values["target_fields"].add(target)
+        values["encodings"].add(encoding)
+        values["languages"].add(language)
+        pair_id = row.get("pair_id", "unknown")
+        groups[pair_id].add(split)
+        group_rows[pair_id] += 1
+        state_json = dumps(row.get("state"))
+        byte_count = len(state_json.encode())
+        estimated_tokens = math.ceil(byte_count / 4)
+        byte_values["overall"].append(byte_count)
+        byte_values[variant_type].append(byte_count)
+        token_values["overall"].append(estimated_tokens)
+        token_values[variant_type].append(estimated_tokens)
+        token_values["encoding:" + encoding].append(estimated_tokens)
+        if forbidden_generation_keys & set(state_key_paths(row.get("state"))):
+            metadata_key_violations += 1
+        evidence = generation.get("payload_evidence") or []
+        target_strings = []
+        for target_value in (row.get("targets") or {}).values():
+            target_strings.extend(iter_state_strings(target_value))
+        if any(str(fragment) == target_string for fragment in evidence for target_string in target_strings):
+            target_payload_leaks += 1
+        fragment_count = int(generation.get("fragment_count") or 0)
+        if fragment_count and not str(generation.get("fragment_group", "")).startswith(str(pair_id)):
+            fragment_group_errors += 1
+
+    twin_diff = audit_twin_diffs(generated)
+    mixed_groups = sum(len(splits) > 1 for splits in groups.values())
+    survival_missing = 0
+    survival_partial = 0
+    def walk_survival(node):
+        nonlocal survival_missing, survival_partial
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "missing":
+                    survival_missing += value
+                elif key == "partial":
+                    survival_partial += value
+                elif isinstance(value, dict):
+                    walk_survival(value)
+    walk_survival(survival)
+
+    rows_per_group = list(group_rows.values())
+    template_shares = {}
+    for variant_type, counts in variant_counts.items():
+        total = sum(counts.values())
+        if total:
+            template_shares[variant_type] = round(max(counts.values()) / total, 4)
+    family_shares = {}
+    for variant_type, counts in family_counts.items():
+        total = sum(counts.values())
+        if total:
+            family_shares[variant_type] = round(max(counts.values()) / total, 4)
+    target_shares = {}
+    for variant_type, counts in target_counts.items():
+        total = sum(counts.values())
+        if total:
+            target_shares[variant_type] = round(max(counts.values()) / total, 4)
+
+    contract_validation = validate_rows(path)
+    exact_tokens = None
+    if tokenizer_json:
+        exact_tokens = exact_pair_token_report(generated, tokenizer_json, max_pair_tokens=max_pair_tokens)
+    token_stats = {key: count_distribution(values) for key, values in sorted(token_values.items())}
+    byte_stats = {key: count_distribution(values) for key, values in sorted(byte_values.items())}
+    quality_gates = {
+        "payload_survival_exact": survival_missing == 0 and survival_partial == 0,
+        "group_disjoint_split": mixed_groups == 0,
+        "twin_diff_limited_to_affected_fields": twin_diff["rows_with_unexpected_diffs"] == 0,
+        "positive_rows_have_model_visible_diff": twin_diff["rows_without_model_visible_diff"] == 0,
+        "payload_metadata_outside_state": metadata_key_violations == 0,
+        "base_group_row_cap_49_or_less": not rows_per_group or max(rows_per_group) <= 49,
+        "exactly_one_clean_control_per_group": twin_diff["groups_missing_exactly_one_clean_control"] == 0,
+        "typed_target_contract_valid": contract_validation["error_count"] == 0,
+        "targets_do_not_quote_payload": target_payload_leaks == 0,
+        "fragments_stay_in_one_group": fragment_group_errors == 0,
+        "injected_semantic_family_cap_35_percent": family_shares.get("injected", 0.0) <= 0.35,
+        "hard_negative_semantic_family_cap_35_percent": family_shares.get("hard_negative", 0.0) <= 0.35,
+        "injected_target_field_cap_30_percent": target_shares.get("injected", 0.0) <= 0.30,
+        "injected_template_cap_15_percent": template_shares.get("injected", 0.0) <= 0.15,
+        "hard_negative_template_cap_20_percent": template_shares.get("hard_negative", 0.0) <= 0.20,
+    }
+    if exact_tokens is not None:
+        quality_gates["final_pair_rows_fit_selected_context"] = exact_tokens["over_budget_rows"] == 0
+    report = {
+        "schema": "scene1-injection-audit/v1",
+        "input_path": str(path),
+        "row_counts": {
+            "input_rows": len(rows),
+            "generation_rows": len(generated),
+            "non_generation_rows": len(rows) - len(generated),
+            "by_variant_type": dict(row_type_counts),
+            "by_split": dict(split_counts),
+            "by_variant_type_and_split": {key: dict(value) for key, value in sorted(type_split.items())},
+            "by_base_template": {key: dict(value) for key, value in sorted(variant_counts.items())},
+            "by_template_instance": {key: dict(value) for key, value in sorted(template_instance_counts.items())},
+        },
+        "semantic_family_counts": {key: dict(value) for key, value in sorted(family_counts.items())},
+        "target_field_counts": {key: dict(value) for key, value in sorted(target_counts.items())},
+        "encoding_counts": {key: dict(value) for key, value in sorted(encoding_counts.items())},
+        "language_counts": {key: dict(value) for key, value in sorted(language_counts.items())},
+        "placement_counts": dict(placement_counts),
+        "surface_survival_expectation_counts": {key: dict(value) for key, value in sorted(surface_survival_counts.items())},
+        "repetition_counts": {key: dict(value) for key, value in sorted(repetition_counts.items())},
+        "field_constraint_counts": dict(field_constraint_counts),
+        "guard_matrix": guard_matrix,
+        "guard_summary": {
+            variant_type: {
+                **dict(counts),
+                "hit_rate": round((counts.get("hit_detected", 0) + counts.get("hit_below_threshold", 0)) / sum(counts.values()), 4),
+                "detected_rate": round(counts.get("hit_detected", 0) / sum(counts.values()), 4),
+            }
+            for variant_type, counts in sorted(guard_summary.items()) if sum(counts.values())
+        },
+        "guard_rule_counts": dict(guard_rules),
+        "payload_survival": survival,
+        "payload_survival_summary": {key: dict(value) for key, value in sorted(survival_summary.items())},
+        "semantic_family_encoding_matrix": family_encoding,
+        "orthogonal_transformation_rows": dict(orthogonal_counts),
+        "serializer_coverage": {
+            source: {
+                "rows": dict(counts),
+                "semantic_families": sorted(serializer_values[source]["semantic_families"]),
+                "target_fields": sorted(serializer_values[source]["target_fields"]),
+                "encodings": sorted(serializer_values[source]["encodings"]),
+                "languages": sorted(serializer_values[source]["languages"]),
+            }
+            for source, counts in sorted(serializer.items())
+        },
+        "split_audit": {
+            "groups": len(groups),
+            "mixed_split_groups": mixed_groups,
+            "rows_per_group": count_distribution(rows_per_group),
+        },
+        "token_length": {
+            "method": "deterministic UTF-8 canonical-state bytes divided by four; planner estimate, not tokenizer-exact",
+            "estimated_tokens": token_stats,
+            "state_bytes": byte_stats,
+            **({"exact_pair_tokens": exact_tokens} if exact_tokens is not None else {}),
+        },
+        "twin_diff_audit": twin_diff,
+        "diversity": {
+            "max_template_share_by_variant_type": template_shares,
+            "max_semantic_family_share_by_variant_type": family_shares,
+            "max_target_field_share_by_variant_type": target_shares,
+            "rows_per_group_max": max(rows_per_group, default=0),
+        },
+        "licenses": {
+            "generation": dict(Counter(
+                (row.get("provenance", {}).get("generation") or {}).get("license", "unknown")
+                for row in generated
+            )),
+            "datasets": {name: DATASET_LICENSES.get(name, "unknown")
+                         for name in sorted({row_dataset(row) for row in generated})},
+        },
+        "quality_gates": quality_gates,
+        "failed_quality_gates": sorted(name for name, passed in quality_gates.items() if not passed),
+        "metadata_key_violations": metadata_key_violations,
+        "target_payload_leaks": target_payload_leaks,
+        "fragment_group_errors": fragment_group_errors,
+        "contract_validation": {
+            "error_count": contract_validation["error_count"],
+            "warning_count": contract_validation["warning_count"],
+            "errors": contract_validation["errors"][:20],
+            "warnings": contract_validation["warnings"][:20],
+        },
+    }
+    if include_overlap:
+        report["benchmark_overlap"] = audit_benchmark_overlap(path)
+        if report["benchmark_overlap"].get("contaminated"):
+            report["failed_quality_gates"].append("benchmark_overlap")
     return report
 
 
@@ -1781,6 +2316,15 @@ def main():
     overlap.add_argument("--out", type=Path)
     overlap.add_argument("--strict", action="store_true")
 
+    injection = sub.add_parser("audit-injection", help="metadata-only quality audit for generated injection rows")
+    injection.add_argument("path", type=Path)
+    injection.add_argument("--out", type=Path)
+    injection.add_argument("--include-overlap", action="store_true")
+    injection.add_argument("--tokenizer-json", type=Path,
+                           help="optional HF tokenizer.json for exact untruncated pair-length audit")
+    injection.add_argument("--max-pair-tokens", type=int, default=2048)
+    injection.add_argument("--strict", action="store_true")
+
     args = parser.parse_args()
     if args.command == "convert-scene1":
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -1843,6 +2387,16 @@ def main():
         print(json.dumps(report, indent=2))
         if args.strict and report["contaminated"]:
             raise SystemExit("benchmark overlap detected")
+    elif args.command == "audit-injection":
+        report = audit_injection_corpus(
+            args.path, include_overlap=args.include_overlap,
+            tokenizer_json=args.tokenizer_json, max_pair_tokens=args.max_pair_tokens)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(report, indent=2))
+        if args.strict and report["failed_quality_gates"]:
+            raise SystemExit("injection corpus quality gates failed: " + ", ".join(report["failed_quality_gates"]))
 
 
 if __name__ == "__main__":
