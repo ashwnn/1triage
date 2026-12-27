@@ -263,11 +263,43 @@ impl PolicySet {
     /// explanation data. If any runtime error occurred and no rule matched, the
     /// outcome is fail-open escalation even when the configured fallback is
     /// annotate/drop; deterministic mistakes must not silently suppress alerts.
+    /// Provider refusals are fail-open for the same reason: a missing answer
+    /// must not become a chain of false comparisons and a quiet default drop.
     pub fn evaluate(
         &self,
         answers: &BTreeMap<String, Answer>,
         facts: &[Fact],
     ) -> Result<PolicyOutcome, PolicyError> {
+        let refusals: Vec<String> = answers
+            .iter()
+            .filter_map(|(name, answer)| match answer {
+                // Refusal text comes from a provider/model boundary and may be
+                // attacker-controlled. The typed answer keeps it for audit;
+                // policy explanations use only question names.
+                Answer::Refusal { .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        if !refusals.is_empty() {
+            return Ok(self.outcome(
+                PolicyAction::Escalate,
+                "fail-open".to_string(),
+                None,
+                "provider refusal; escalated fail-open".to_string(),
+                PolicyExplanation {
+                    expression: None,
+                    result: None,
+                    inputs: BTreeMap::new(),
+                    missing_paths: Vec::new(),
+                    errors: vec![format!(
+                        "provider refusal fallback: fail-open escalation ({})",
+                        refusals.join(", ")
+                    )],
+                    default: false,
+                },
+            ));
+        }
+
         let context = Context { answers, facts };
         let mut evaluation_errors = Vec::new();
 
@@ -1069,5 +1101,35 @@ policies:
         let encoded = serde_yaml::to_string(&config).unwrap();
         assert!(encoded.contains("default: annotate"));
         assert!(PolicySet::from_config(config).is_ok());
+    }
+
+    #[test]
+    fn provider_refusal_fails_open_instead_of_defaulting_quietly() {
+        let set = PolicySet::from_yaml(
+            r#"
+shadow_mode: false
+policies:
+  - name: drop-benign
+    when: verdict == "false_positive"
+    action: drop
+  - default: annotate
+"#,
+        )
+        .unwrap();
+        let answers = BTreeMap::from([(
+            "verdict".to_string(),
+            Answer::Refusal {
+                reason: Some("safety".into()),
+            },
+        )]);
+        let outcome = set.evaluate(&answers, &[]).unwrap();
+        assert_eq!(outcome.action, PolicyAction::Escalate);
+        assert_eq!(outcome.requested_action, PolicyAction::Escalate);
+        assert_eq!(outcome.policy_name, "fail-open");
+        assert!(outcome.explanation.errors[0].contains("verdict"));
+        assert!(
+            !outcome.explanation.errors[0].contains("safety"),
+            "policy explanations do not echo provider-controlled refusal text"
+        );
     }
 }

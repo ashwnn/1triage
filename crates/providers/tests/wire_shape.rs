@@ -100,7 +100,11 @@ async fn openrouter_posts_exact_systemone_wire_shape() {
         } => {
             assert_eq!(choice, "malicious");
             assert_eq!(probabilities["malicious"], 0.84);
-            assert_eq!(*confidence, Some(0.67));
+            assert_eq!(
+                *confidence,
+                Some(0.84),
+                "confidence is the selected option probability, not SystemOne spread"
+            );
         }
         other => panic!("expected choice answer, got {other:?}"),
     }
@@ -114,7 +118,11 @@ async fn openrouter_posts_exact_systemone_wire_shape() {
             assert!((score - 3.4).abs() < 1e-9);
             assert_eq!(label.as_deref(), Some("High"), "legend ordinal 3 is High");
             assert_eq!(probabilities["4"], 0.3);
-            assert_eq!(*confidence, Some(0.99));
+            assert_eq!(
+                *confidence,
+                Some(0.5),
+                "score confidence is the argmax ordinal probability, not spread"
+            );
         }
         other => panic!("expected score answer, got {other:?}"),
     }
@@ -323,7 +331,11 @@ async fn azure_openai_posts_questions_array_shape() {
         } => {
             assert!((score - 2.8).abs() < 1e-9);
             assert_eq!(probabilities["3"], 0.5, "array entries keyed by ordinal");
-            assert_eq!(*confidence, Some(0.6));
+            assert_eq!(
+                *confidence,
+                Some(0.5),
+                "distribution mass overrides spread confidence"
+            );
         }
         other => panic!("expected score, got {other:?}"),
     }

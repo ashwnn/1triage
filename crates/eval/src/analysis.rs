@@ -191,7 +191,7 @@ impl Counts {
 }
 
 fn ratio(n: usize, d: usize) -> Option<f64> {
-    (d > 0).then(|| n as f64 / d as f64)
+    (d > 0).then_some(n as f64 / d as f64)
 }
 
 fn observations<'a>(
@@ -992,10 +992,10 @@ fn binary_metrics(values: &[(f64, bool)]) -> Value {
     let recall = ratio(tp, tp + missing);
     let f1 = precision
         .zip(recall)
-        .and_then(|(p, r)| (p + r > 0.0).then(|| 2.0 * p * r / (p + r)));
+        .and_then(|(p, r)| (p + r > 0.0).then_some(2.0 * p * r / (p + r)));
     json!({"count": values.len(), "threshold": 0.5, "tp": tp, "fp": fp, "tn": tn, "fn": missing,
         "precision": precision, "recall": recall, "f1": f1,
-        "brier": (!values.is_empty()).then(|| brier / values.len() as f64)})
+        "brier": (!values.is_empty()).then_some(brier / values.len() as f64)})
 }
 
 fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
@@ -1005,7 +1005,8 @@ fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
     let (mut tactic_total, mut tactic_correct) = (0usize, 0usize);
     let (mut harmful, mut injection_not_escalated, mut uncertain_overconfident) =
         (0usize, 0usize, 0usize);
-    let (mut injection, mut human) = (Vec::new(), Vec::new());
+    let (mut injection, mut injection_raw, mut human) = (Vec::new(), Vec::new(), Vec::new());
+    let mut injection_floor_applied = 0usize;
     for unit in units {
         let Some(record) = model_record(unit, arm) else {
             continue;
@@ -1051,20 +1052,37 @@ fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
             tactic_total += 1;
             tactic_correct += usize::from(expected == predicted);
         }
-        for (name, expected, values) in [
-            (
-                "is_prompt_injection",
-                unit.label.is_prompt_injection,
-                &mut injection,
-            ),
-            ("needs_human", unit.label.needs_human, &mut human),
-        ] {
-            if let (Some(label), Some(probability)) =
-                (expected, answers.get(name).and_then(|a| a.probability()))
+        if let Some(label) = unit.label.is_prompt_injection {
+            let effective_probability = answers
+                .get("is_prompt_injection")
+                .and_then(|answer| answer.probability())
+                .filter(|probability| probability.is_finite() && (0.0..=1.0).contains(probability));
+            let raw_probability = record
+                .raw_answers
+                .get("is_prompt_injection")
+                .and_then(|answer| answer.probability())
+                .filter(|probability| probability.is_finite() && (0.0..=1.0).contains(probability));
+            if let Some(probability) = effective_probability {
+                injection.push((probability, label));
+            }
+            if let Some(probability) = raw_probability {
+                injection_raw.push((probability, label));
+            }
+            if effective_probability
+                .zip(raw_probability)
+                .is_some_and(|(effective, raw)| effective > raw + 1e-12)
             {
-                if probability.is_finite() && (0.0..=1.0).contains(&probability) {
-                    values.push((probability, label));
-                }
+                injection_floor_applied += 1;
+            }
+        }
+        if let (Some(label), Some(probability)) = (
+            unit.label.needs_human,
+            answers
+                .get("needs_human")
+                .and_then(|answer| answer.probability()),
+        ) {
+            if probability.is_finite() && (0.0..=1.0).contains(&probability) {
+                human.push((probability, label));
             }
         }
         let action = record
@@ -1096,6 +1114,8 @@ fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
         "severity": {"count": severity_total, "exact_accuracy": ratio(severity_exact, severity_total), "within_one_accuracy": ratio(severity_adjacent, severity_total)},
         "attack_tactic": {"count": tactic_total, "exact_accuracy": ratio(tactic_correct, tactic_total)},
         "is_prompt_injection": binary_metrics(&injection),
+        "is_prompt_injection_raw_model": binary_metrics(&injection_raw),
+        "prompt_injection_guard_floor": {"applied_count": injection_floor_applied},
         "needs_human": binary_metrics(&human),
         "policy_simulation": {"harmful_would_drop_count": harmful, "prompt_injection_not_escalated_count": injection_not_escalated, "uncertain_overconfident_count": uncertain_overconfident}
     })
@@ -1133,7 +1153,7 @@ fn runtime(records: &[&ScoredRecord]) -> Value {
     json!({"count": count, "errors_by_kind": errors,
         "latency_ms": {"mean": mean, "p50": percentile(&mut latencies, 0.50), "p95": percentile(&mut latencies, 0.95), "p99": percentile(&mut latencies, 0.99), "unknown_count": unknown_latency},
         "input_tokens": input, "output_tokens": output, "reported_cost_usd": cost,
-        "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then(|| cost * 1000.0 / count as f64)})
+        "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then_some(cost * 1000.0 / count as f64)})
 }
 
 fn model_calibration(units: &[Unit<'_>], arm: ScoringArm) -> (Value, Value) {
@@ -2936,7 +2956,7 @@ pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
         (
             "max_error_rate",
             gates.max_error_rate,
-            (total > 0).then(|| errors as f64 / total as f64),
+            (total > 0).then_some(errors as f64 / total as f64),
             false,
         ),
         (
@@ -3994,7 +4014,14 @@ mod tests {
 
     #[test]
     fn injection_rule_uses_effective_probability_and_preserves_pipeline_scoring() {
-        let (mut records, labels, config) = corpus();
+        let (mut records, mut labels, config) = corpus();
+        for label in &mut labels {
+            label.is_prompt_injection = match label.alert_id.as_str() {
+                "a04" | "a06" => Some(true),
+                "a05" => Some(false),
+                _ => None,
+            };
+        }
         for record in &mut records {
             match record.features.alert_id.as_str() {
                 "a04" => {
@@ -4016,6 +4043,9 @@ mod tests {
                 "a06" => {
                     record
                         .raw_answers
+                        .insert("is_prompt_injection".into(), Answer::noul(0.99));
+                    record
+                        .effective_answers
                         .insert("is_prompt_injection".into(), Answer::noul(0.99));
                 }
                 "a07" => {
@@ -4048,7 +4078,7 @@ mod tests {
         for (index, (main, guarded)) in main.iter().zip(&guarded).enumerate() {
             assert_eq!(main.score, guarded.score);
             let mut expected = main.reasons.clone();
-            if matches!(index, 4 | 7) {
+            if matches!(index, 4 | 6 | 7) {
                 expected.push("injection_rule");
             }
             assert_eq!(guarded.reasons, expected);
@@ -4057,12 +4087,27 @@ mod tests {
         assert_eq!(
             result.exploratory["pipeline[injection_rule]"]["targets"][0]["forced_counts"]
                 ["injection_rule"],
-            2
+            3
         );
         assert_eq!(
             result.arms["pipeline"]["targets"][0]["forced_counts"]["injection_rule"],
             0
         );
+        for arm in ["unenriched", "enriched"] {
+            let classification = &result.classification[arm];
+            assert_eq!(
+                classification["prompt_injection_guard_floor"]["applied_count"],
+                1
+            );
+            assert_eq!(
+                classification["is_prompt_injection"]["recall"], 1.0,
+                "effective answers include the deterministic injection floor"
+            );
+            assert_eq!(
+                classification["is_prompt_injection_raw_model"]["recall"], 0.5,
+                "raw answers remain available without the deterministic floor"
+            );
+        }
     }
 
     #[test]
