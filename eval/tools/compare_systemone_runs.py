@@ -524,7 +524,8 @@ def render_markdown(report: dict) -> str:
     for item in report["fairness"]:
         if item["status"] == "pass":
             continue
-        lines.append(f"| `{item['id']}` | {item['effective_severity']} | {str(item['detail']).replace('|', '\\|')} |")
+        detail = str(item["detail"]).replace("|", "\\|")
+        lines.append(f"| `{item['id']}` | {item['effective_severity']} | {detail} |")
     if all(item["status"] == "pass" for item in report["fairness"]):
         lines.append("| all | pass | all strict provenance, coverage, and input checks passed |")
     lines += ["", "## Primary native metrics", "", "| System | Arm | Recall | Workload reduction | Benign workload reduction | Delta vs deterministic | Delta CI | P(delta<=0) | Missed |", "| --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |"]
