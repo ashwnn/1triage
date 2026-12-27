@@ -176,7 +176,7 @@ MERAKI_FLOW_TIME = re.compile(r"\b1\s+(\d{10}(?:\.\d+)?)\s+\S+\s+flows\b")
 MONTHS = {name: index for index, name in enumerate(
     ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
 IP_LIKE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
-ORG_MARKER = re.compile(r"\bORG-\d{4}\b")
+ORG_MARKER = re.compile(r"ORG-\d{4}\b")
 
 
 def sha256_text(value: str) -> str:

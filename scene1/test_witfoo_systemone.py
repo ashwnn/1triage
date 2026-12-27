@@ -81,7 +81,7 @@ class WitFooEvidenceTest(unittest.TestCase):
     def test_payload_is_canonical_and_uses_parser_identity_not_rule_outcome(self):
         row = synthetic_signal(
             matched_rules='["do not expose"]',
-            message_sanitized="synthetic ORG-0004 telemetry message",
+            message_sanitized="synthetic \\tORG-0004 telemetry message",
         )
         payload = witfoo.witfoo_payload(row, row["timestamp"], 4096)
         self.assertEqual(payload["schema"], "1triage.ingest/v1")
