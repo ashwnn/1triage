@@ -191,7 +191,7 @@ impl Counts {
 }
 
 fn ratio(n: usize, d: usize) -> Option<f64> {
-    (d > 0).then(|| n as f64 / d as f64)
+    (d > 0).then_some(n as f64 / d as f64)
 }
 
 fn observations<'a>(
@@ -992,10 +992,10 @@ fn binary_metrics(values: &[(f64, bool)]) -> Value {
     let recall = ratio(tp, tp + missing);
     let f1 = precision
         .zip(recall)
-        .and_then(|(p, r)| (p + r > 0.0).then(|| 2.0 * p * r / (p + r)));
+        .and_then(|(p, r)| (p + r > 0.0).then_some(2.0 * p * r / (p + r)));
     json!({"count": values.len(), "threshold": 0.5, "tp": tp, "fp": fp, "tn": tn, "fn": missing,
         "precision": precision, "recall": recall, "f1": f1,
-        "brier": (!values.is_empty()).then(|| brier / values.len() as f64)})
+        "brier": (!values.is_empty()).then_some(brier / values.len() as f64)})
 }
 
 fn classification(units: &[Unit<'_>], arm: ScoringArm) -> Value {
@@ -1153,7 +1153,7 @@ fn runtime(records: &[&ScoredRecord]) -> Value {
     json!({"count": count, "errors_by_kind": errors,
         "latency_ms": {"mean": mean, "p50": percentile(&mut latencies, 0.50), "p95": percentile(&mut latencies, 0.95), "p99": percentile(&mut latencies, 0.99), "unknown_count": unknown_latency},
         "input_tokens": input, "output_tokens": output, "reported_cost_usd": cost,
-        "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then(|| cost * 1000.0 / count as f64)})
+        "missing_cost_count": missing_cost, "cost_per_1k_alerts": (count > 0).then_some(cost * 1000.0 / count as f64)})
 }
 
 fn model_calibration(units: &[Unit<'_>], arm: ScoringArm) -> (Value, Value) {
@@ -2956,7 +2956,7 @@ pub fn evaluate_gates(analysis: &Analysis, gates: &Gates) -> Vec<GateFailure> {
         (
             "max_error_rate",
             gates.max_error_rate,
-            (total > 0).then(|| errors as f64 / total as f64),
+            (total > 0).then_some(errors as f64 / total as f64),
             false,
         ),
         (

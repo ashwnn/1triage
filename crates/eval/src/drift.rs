@@ -107,7 +107,7 @@ pub fn prevalence_drift(
     let p2 = test_pos as f64 / test_total as f64;
     let pooled = (cal_pos + test_pos) as f64 / (cal_total + test_total) as f64;
     let se = (pooled * (1.0 - pooled) * (1.0 / cal_total as f64 + 1.0 / test_total as f64)).sqrt();
-    let z_score = (se > 0.0).then(|| (p2 - p1) / se);
+    let z_score = (se > 0.0).then_some((p2 - p1) / se);
     Some(PrevalenceDrift {
         calibration_rate: p1,
         test_rate: p2,

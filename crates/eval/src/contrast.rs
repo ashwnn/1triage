@@ -95,7 +95,7 @@ pub fn contrast_pairs(
             (*arm).into(),
             ContrastAccuracy {
                 count: pairs.len(),
-                accuracy: (!pairs.is_empty()).then(|| correct / pairs.len() as f64),
+                accuracy: (!pairs.is_empty()).then_some(correct / pairs.len() as f64),
                 pairs,
                 unscored,
             },
