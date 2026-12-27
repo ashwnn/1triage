@@ -36,6 +36,7 @@ DATASET_LICENSES = {
     "soc-alert-attack": "Apache-2.0",
     "wazuh-analyst-v2": "CC-BY-4.0",
     "ait-ads": "CC-BY-4.0",
+    "witfoo-precinct6": "Apache-2.0",
     "deepset-prompt-injection": "Apache-2.0",
     "amazon": "Apache-2.0",
     "clinc": "CC-BY-3.0",
@@ -1406,7 +1407,7 @@ def benchmark_raw_files():
     for path in sorted((ROOT / "eval/alerts").glob("*.json")):
         yield "project-corpus", path
     generated = ROOT / "eval/external/generated"
-    for suite in ("oracle", "halo", "secalertbench", "mfaks-injection"):
+    for suite in ("oracle", "halo", "secalertbench", "mfaks", "mfaks-injection"):
         directory = generated / suite
         if directory.is_dir():
             for path in sorted(directory.glob("*.json")):
